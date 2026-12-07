@@ -330,8 +330,10 @@ are in `context/tool-failures.md`. The Forge Pi extension adds a one-line
 
 ## USAi key management and rotation
 
-- `set-key` prompts for the key with hidden input. It rejects keys passed as an
-  argument or piped in. The key is written only to `secrets/usai-api-key` (`0600`).
+- `set-key` (and `./engineer key`) reads the key from a hidden prompt in a
+  terminal, or from standard input when piped (for example from an agent or
+  secret helper). It rejects keys passed as command-line arguments. The key is
+  written only to `secrets/usai-api-key` (`0600`).
 - The private `pi/models.json` points the `usai` provider at `scripts/usai-key.py`,
   which Pi runs for each model request. The key is never placed in the
   environment of Pi or of the shell commands it runs, and config files never

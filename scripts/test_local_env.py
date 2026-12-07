@@ -1277,11 +1277,22 @@ class LocalEnvironmentTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 local_env.supervisor()
 
-    def test_key_handoff_requires_terminal(self):
-        with patch.object(local_env.sys.stdin, "isatty", return_value=False):
-            with self.assertRaisesRegex(RuntimeError, "terminal"):
-                local_env.set_key()
-        self.assertFalse((self.state / "secrets/usai-api-key").exists())
+    def test_key_handoff_accepts_piped_stdin_and_rejects_invalid_pipe(self):
+        for invalid in ("", "   \n", "two-lines\nsecond-line\n"):
+            with self.subTest(invalid=invalid), \
+                    patch.object(local_env.sys, "stdin", io.StringIO(invalid)):
+                with self.assertRaisesRegex(RuntimeError, "one nonempty token"):
+                    local_env.set_key()
+            self.assertFalse((self.state / "secrets/usai-api-key").exists())
+        output = io.StringIO()
+        with patch.object(local_env.sys, "stdin", io.StringIO("piped-test-only-token\n")), \
+                patch.object(local_env.getpass, "getpass", side_effect=AssertionError("tty prompt")), \
+                contextlib.redirect_stdout(output):
+            local_env.set_key()
+        path = self.state / "secrets/usai-api-key"
+        self.assertEqual(local_env.load_usai_key(), "piped-test-only-token")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("piped-test-only-token", output.getvalue())
 
     def test_private_only_key_handoff_does_not_read_or_change_global_profiles(self):
         self.cli_providers()
