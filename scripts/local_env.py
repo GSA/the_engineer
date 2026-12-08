@@ -937,12 +937,15 @@ def validate_key(key):
     return key
 
 
+def read_key(prompt="USAi API key (hidden): "):
+    raw = getpass.getpass(prompt) if sys.stdin.isatty() else sys.stdin.read()
+    return validate_key(raw)
+
+
 def set_key(*, private_only=False):
     settings()
     private_dir(STATE / "secrets")
-    if not sys.stdin.isatty():
-        raise RuntimeError("run set-key in your terminal; do not pass a key as an argument or pipe")
-    key = validate_key(getpass.getpass("USAi API key (hidden): "))
+    key = read_key()
     path = STATE / "secrets/usai-api-key"
     if path.exists() or path.is_symlink():
         private_read(path)
@@ -2825,7 +2828,10 @@ def main():
         "verify-handoff", help="check a Forge Kata workspace's task, Pi, AgentsView and roborev linkage")
     handoff.add_argument("workspace", help="Forge workspace ID")
     handoff.add_argument("--commit", help="commit whose review to check (default: worktree HEAD)")
-    key = commands.add_parser("set-key", help="prompt privately for the USAi key; never supply it on the command line")
+    key = commands.add_parser(
+        "set-key",
+        help="read the USAi key from a hidden terminal prompt or stdin; never supply it on the command line",
+    )
     key.add_argument("--private-only", action="store_true", help="do not link/change existing global Pi credentials")
     commands.add_parser("configure-agentsview-pricing",
                         help="price guarded USAi Sol deployments as their catalog models")

@@ -286,11 +286,11 @@ def require_installed():
 
 
 def save_key(ask):
-    if not sys.stdin.isatty():
-        raise RuntimeError("run ./engineer key in a terminal; a key is never accepted as an argument or pipe")
     require_installed()
-    print("Paste your USAi API key. It stays hidden while you type and is never shown again.")
-    key = local_env.validate_key(getpass.getpass("USAi API key: "))
+    interactive = sys.stdin.isatty()
+    if interactive:
+        print("Paste your USAi API key. It stays hidden while you type and is never shown again.")
+    key = local_env.read_key("USAi API key: ")
     base_url = copilot_env.usai_base_url()
     models = None
     try:
@@ -302,7 +302,7 @@ def save_key(ask):
         raise RuntimeError(f"USAi could not check the key ({error}). Nothing was saved.") from None
     except (urllib.error.URLError, OSError, TimeoutError):
         print("Could not reach USAi to check the key (are you on the network or VPN?).")
-        if not ask("Save the key anyway and check it later?", False):
+        if not interactive or not ask("Save the key anyway and check it later?", False):
             raise RuntimeError("Nothing was saved. Connect to the network, then run ./engineer key again.") from None
     local_env.private_dir(local_env.STATE / "secrets")
     local_env.private_write(local_env.STATE / "secrets/usai-api-key", key + "\n", replace=True)

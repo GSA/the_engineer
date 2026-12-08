@@ -142,10 +142,27 @@ class KeyTests(EngineerTestCase):
         self.save(fetch, answers(True))
         self.assertTrue((self.state / "secrets/usai-api-key").exists())
 
-    def test_key_needs_a_terminal(self):
-        with patch.object(engineer.sys.stdin, "isatty", return_value=False):
-            with self.assertRaisesRegex(RuntimeError, "terminal"):
-                engineer.save_key(answers())
+    def test_key_accepts_piped_stdin_and_refuses_offline_save_without_tty(self):
+        output = io.StringIO()
+        with patch.object(engineer.sys, "stdin", io.StringIO("piped-test-only-token\n")), \
+                patch.object(engineer.local_env.getpass, "getpass", side_effect=AssertionError("tty prompt")), \
+                patch.object(engineer.local_env, "fetch_usai_models",
+                             return_value=["claude-sonnet-5.5", "gpt-6.1-sol-latest-guardrails-defaultv2"]), \
+                contextlib.redirect_stdout(output):
+            engineer.save_key(answers(True))
+        path = self.state / "secrets/usai-api-key"
+        self.assertEqual(path.read_text(), "piped-test-only-token\n")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("piped-test-only-token", output.getvalue())
+        self.assertNotIn("Paste your USAi API key", output.getvalue())
+        path.unlink()
+        with patch.object(engineer.sys, "stdin", io.StringIO("piped-test-only-token\n")), \
+                patch.object(engineer.local_env, "fetch_usai_models",
+                             side_effect=urllib.error.URLError("no route")), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "Nothing was saved"):
+                engineer.save_key(answers(True))
+        self.assertFalse(path.exists())
 
 
 class ModelMenuTests(unittest.TestCase):
