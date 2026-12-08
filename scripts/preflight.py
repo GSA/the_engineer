@@ -57,12 +57,21 @@ class Probes:
     """Every read that leaves the repository; tests replace these methods."""
 
     def roborev_jobs(self, repo, branch):
-        code, out, err = _run(["roborev", "job", "list", "--repo", str(repo), "--branch", branch,
-                               "--json", "--limit", "200"], repo)
-        if code != 0:
-            raise RuntimeError((err or out).strip().splitlines()[-1] if (err or out).strip()
-                               else f"roborev exited {code}")
-        return json.loads(out or "[]")
+        """Finished and pending review jobs of this worktree and branch.
+
+        Reads the running daemon's jobs API directly: the roborev CLI starts or
+        restarts a daemon when none answers, which a read-only check must not do.
+        """
+        local_env = _load("local_env", "local_env.py")
+        query = {"branch": branch, "limit": 200}
+        jobs = []
+        while True:
+            page = local_env.handoff_get("roborev", f"/jobs?{urllib.parse.urlencode(query)}")
+            jobs += [job for job in page.get("jobs") or []
+                     if Path(job.get("worktree_path") or repo).resolve() == Path(repo).resolve()]
+            if not page.get("has_more") or not page.get("next_cursor"):
+                return jobs
+            query["cursor"] = page["next_cursor"]
 
     def kata_show(self, ref, repo):
         code, out, err = _run(["kata", "show", ref, "--json"], repo)
@@ -195,8 +204,13 @@ def check_evidence(repo, base, task, ref):
                  "capture --walkthrough / evidence and publish (context/demo-capture.md).")
 
 
+# Job types that review a commit or range; fix, task, insights and classifier
+# jobs produce no review of the branch.
+REVIEW_JOB_TYPES = ("review", "range")
+
+
 def covering_jobs(jobs, head):
-    reviews = [job for job in jobs if job.get("job_type") != "fix"]
+    reviews = [job for job in jobs if job.get("job_type") in REVIEW_JOB_TYPES]
     done = [job for job in reviews if job.get("status") == "done"]
 
     def ends_at_head(job):
@@ -221,10 +235,12 @@ def check_review(repo, branch, head, probes):
         note = "; review loop flagged: stop, summarize open findings and hand off"
     elif budget.get("branchReviews"):
         note = f"; branch review budget used ({budget['branchReviews']})"
-    open_fail = [job for job in covered if job.get("verdict") == "F" and not job.get("closed")]
+    # An unresolved failing review blocks delivery even after HEAD moves past it.
+    open_fail = [job for job in reviews
+                 if job.get("status") == "done" and job.get("verdict") == "F" and not job.get("closed")]
     if open_fail:
         ids = ", ".join(str(job["id"]) for job in open_fail)
-        return check("review", "fail", f"HEAD review job {ids} has open findings{note}",
+        return check("review", "fail", f"review job {ids} has open findings{note}",
                      f"Confirm each finding, fix task-scoped medium+ ones, then roborev respond {open_fail[0]['id']} "
                      "and close it when resolved.")
     if covered:

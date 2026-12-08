@@ -565,11 +565,36 @@ class PreflightTests(unittest.TestCase):
             "open findings": (FakeProbes([self.job(verdict="F", closed=False)]), "fail"),
             "resolved findings": (FakeProbes([self.job(verdict="F", closed=True)]), "pass"),
             "fix job only": (FakeProbes([self.job(job_type="fix")]), "fail"),
+            "task job only": (FakeProbes([self.job(job_type="task")]), "fail"),
+            "open findings on an earlier commit": (FakeProbes([
+                self.job(id=3, git_ref="0" * 12, verdict="F", closed=False), self.job()]), "fail"),
+            "resolved earlier findings": (FakeProbes([
+                self.job(id=3, git_ref="0" * 12, verdict="F", closed=True), self.job()]), "pass"),
             "roborev down": (FakeProbes(roborev_error="connection refused"), "fail"),
         }
         for label, (probes, expected) in cases.items():
             with self.subTest(label):
                 self.assertEqual(self.statuses(self.preflight(probes=probes))["review"], expected)
+
+    def test_roborev_probe_reads_the_daemon_api_and_never_runs_the_cli(self):
+        preflight = self.gates._load_preflight()
+        pages = [{"jobs": [{"id": 1, "worktree_path": str(self.repo)}, {"id": 2, "worktree_path": "/elsewhere"}],
+                  "has_more": True, "next_cursor": "c1"},
+                 {"jobs": [{"id": 3}], "has_more": False}]
+        queries = []
+
+        def fake_get(service, path, headers=None):
+            queries.append((service, path))
+            return pages[len(queries) - 1]
+
+        local_env = unittest.mock.Mock(handoff_get=fake_get)
+        with unittest.mock.patch.object(preflight, "_load", return_value=local_env), \
+                unittest.mock.patch.object(preflight.subprocess, "run") as run:
+            jobs = preflight.Probes().roborev_jobs(self.repo, "feature/x")
+        self.assertEqual([job["id"] for job in jobs], [1, 3])
+        self.assertTrue(all(service == "roborev" for service, _ in queries))
+        self.assertIn("cursor=c1", queries[1][1])
+        run.assert_not_called()
 
     def test_review_reports_budget_and_loop_flag_from_git_dir(self):
         git_dir = Path(run_git(self.repo, "rev-parse", "--absolute-git-dir"))
