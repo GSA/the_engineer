@@ -1126,6 +1126,8 @@ class InstallerTests(unittest.TestCase):
                     if time.monotonic() >= deadline:
                         self.fail(f"Isolated AgentsView readiness timed out: {log.read_text()}")
                     time.sleep(0.1)
+            copilot = next(provider for provider in settings["session_providers"] if provider["id"] == "copilot")
+            self.assertEqual(copilot["dirs"], [str(state / "copilot")])
             pi = next(provider for provider in settings["session_providers"] if provider["id"] == "pi")
             self.assertEqual(pi["dirs"], [str(state / "pi/sessions")])
             for provider in settings["session_providers"]:

@@ -21,16 +21,19 @@ All ports derive from `DEFAULT_PORTS` in `scripts/local_env.py` plus
 `dist/install.py` uses the shifted ports. A second WSL2 distro shares this
 `127.0.0.1`, so it uses offset `1000` (`docs/try-in-a-second-wsl-distro.md`).
 
-AgentsView prices guarded USAi Sol deployments through
+AgentsView prices guarded and underscore USAi deployments through
 `custom_model_pricing.<model>.price_as` in `agentsview/config.toml`.
 `local_env.py configure-agentsview-pricing` (run by `dist/install.py`)
-appends the `GUARDED_SOL_PRICE_AS` mappings and refuses conflicting entries.
+appends the `USAI_PRICE_AS` mappings (`GUARDED_SOL_PRICE_AS` alias retained)
+and refuses conflicting entries.
 
 AgentsView tracks Direct API sessions (`[agents.direct-api]` in
 `agentsview/config.toml`) from `~/.agentsview/direct-api` in the real home and
 `<state>/home/.agentsview/direct-api` for the service's home; `configure-tracking`
-and `configure-private-pi-tracking` write both. The agentsview submodule URL is
-upstream `kenn-io/agentsview`, and its pin tracks upstream `main`.
+and `configure-private-pi-tracking` write both, and fresh private installs also
+track private `./engineer copilot` sessions under `<state>/copilot`. The
+agentsview submodule URL is upstream `kenn-io/agentsview`, and its pin tracks
+upstream `main`.
 
 `base_environment()` passes CA and proxy variables through to Forge, Pi agents and
 services and defaults the CA variables to the system bundle shared with

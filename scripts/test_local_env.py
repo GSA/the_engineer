@@ -131,9 +131,15 @@ class NetworkEnvironmentTests(unittest.TestCase):
 
     def test_base_and_kata_environments_carry_the_network_variables(self):
         state = self.root / "state"
+        isolated_env = {
+            key: value for key, value in os.environ.items()
+            if key not in local_env.CA_BUNDLE_VARIABLES + local_env.PROXY_VARIABLES
+            and key != "NODE_OPTIONS"
+        }
+        isolated_env["HTTPS_PROXY"] = "http://proxy.invalid:3128"
         with patch.object(local_env, "STATE", state), \
                 patch.object(local_env.host_setup_module(), "SYSTEM_CA_BUNDLE", self.bundle), \
-                patch.dict(os.environ, {"HTTPS_PROXY": "http://proxy.invalid:3128"}):
+                patch.dict(os.environ, isolated_env, clear=True):
             base = local_env.base_environment(roborev_executable=self.root / "bin/roborev")
             kata = local_env.kata_environment()
         for env in (base, kata):
@@ -1493,15 +1499,40 @@ class LocalEnvironmentTests(unittest.TestCase):
         config_path = self.state / "agentsview/config.toml"
         config = local_env.tomllib.loads(config_path.read_text())
         self.assertEqual(config["archive_content"], "usage")
-        self.assertEqual(config["agents"], {"pi": {"dirs": [str(self.state / "pi/sessions")]},
-                                            "direct-api": {"dirs": direct_api}})
+        self.assertEqual(config["agents"], {
+            "copilot": {"dirs": [str(self.state / "copilot")]},
+            "pi": {"dirs": [str(self.state / "pi/sessions")]},
+            "direct-api": {"dirs": direct_api},
+        })
+        self.assertFalse((self.state / "copilot").exists())
         self.assertEqual(config_path.stat().st_mode & 0o777, 0o600)
         metadata = self.state / "agentsview-tracking.json"
-        self.assertEqual(json.loads(metadata.read_text())["pi_dirs"], [str(self.state / "pi/sessions")])
+        saved_metadata = json.loads(metadata.read_text())
+        self.assertEqual(saved_metadata["copilot_dir"], str(self.state / "copilot"))
+        self.assertEqual(saved_metadata["pi_dirs"], [str(self.state / "pi/sessions")])
         before = (config_path.read_bytes(), metadata.read_bytes())
         with contextlib.redirect_stdout(io.StringIO()):
             local_env.configure_private_pi_tracking()
         self.assertEqual(before, (config_path.read_bytes(), metadata.read_bytes()))
+
+    def test_configure_agentsview_pricing_is_idempotent_and_rejects_conflicts(self):
+        config_path = self.state / "agentsview/config.toml"
+        local_env.private_write(config_path, 'archive_content = "usage"\n')
+        with contextlib.redirect_stdout(io.StringIO()):
+            local_env.configure_agentsview_pricing()
+        config = local_env.tomllib.loads(config_path.read_text())
+        self.assertEqual(
+            config["custom_model_pricing"],
+            {model: {"price_as": target} for model, target in local_env.USAI_PRICE_AS.items()},
+        )
+        before = config_path.read_bytes()
+        with contextlib.redirect_stdout(io.StringIO()):
+            local_env.configure_agentsview_pricing()
+        self.assertEqual(config_path.read_bytes(), before)
+        conflicting = 'archive_content = "usage"\n[custom_model_pricing."gpt-6-luna-guardrails-high"]\nprice_as = "gpt-5.2"\n'
+        local_env.private_write(config_path, conflicting, replace=True)
+        with self.assertRaisesRegex(RuntimeError, "gpt-6-luna-guardrails-high differs"):
+            local_env.configure_agentsview_pricing()
 
     def test_private_pi_tracking_preserves_existing_configured_sources(self):
         copilot, pi, config = self.tracking_sources()

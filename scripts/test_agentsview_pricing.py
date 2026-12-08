@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Black-box tests for AgentsView's guarded-Sol pricing configuration.
+"""Black-box tests for AgentsView's USAi alias pricing configuration.
 
-AgentsView runs as plain upstream with no carried patches. Guarded-Sol
-deployments are priced through upstream `custom_model_pricing.price_as`
-(kenn-io/agentsview#2951); `local_env.py configure-agentsview-pricing` writes
-the `gpt-*-sol-latest-guardrails-defaultv2` mappings. These tests run the built
+AgentsView runs as plain upstream with no carried patches. Guarded and
+underscore USAi deployments are priced through upstream
+`custom_model_pricing.price_as` (kenn-io/agentsview#2951); `local_env.py
+configure-agentsview-pricing` writes `USAI_PRICE_AS`. These tests run the built
 binary against synthetic Pi sessions in a throwaway data directory with the
 same mappings, so they survive upstream refactors of internal Go APIs.
 
@@ -67,7 +67,7 @@ class AgentsviewPricingTests(unittest.TestCase):
                 "\n".join(json.dumps(line) for line in lines) + "\n")
         (tmp / "data/config.toml").write_text("".join(
             f'[custom_model_pricing."{model}"]\nprice_as = "{target}"\n\n'
-            for model, target in local_env.GUARDED_SOL_PRICE_AS.items()))
+            for model, target in local_env.USAI_PRICE_AS.items()))
         env = dict(os.environ, HOME=str(tmp / "home"), AGENTSVIEW_DATA_DIR=str(tmp / "data"),
                    COPILOT_DIR=str(tmp / "copilot"), PI_DIR=str(tmp / "pi"),
                    AGENTSVIEW_NO_DAEMON="1")
@@ -85,16 +85,18 @@ class AgentsviewPricingTests(unittest.TestCase):
                 models[item["modelName"]] = entry + item["cost"]["microdollars"]
         return report["totals"]["totalCost"]["microdollars"], models
 
-    def test_guarded_sol_deployments_price_like_base_model(self):
-        for base in ("gpt-5.6-sol", "gpt-6-sol", "gpt-6.1-sol"):
-            with self.subTest(base=base):
-                guarded = base + "-latest-guardrails-defaultv2"
+    def test_usai_aliases_price_like_base_models(self):
+        base_costs = {}
+        for alias, base in local_env.USAI_PRICE_AS.items():
+            with self.subTest(alias=alias, base=base):
+                if base not in base_costs:
+                    _, base_models = self.usage(pi_models=(base,))
+                    self.assertGreater(base_models[base], 0, f"base model {base} must be priced")
+                    base_costs[base] = base_models[base]
                 # One model per run: Pi sessions with identical content collapse.
-                _, base_models = self.usage(pi_models=(base,))
-                _, guarded_models = self.usage(pi_models=(guarded,))
-                self.assertGreater(base_models[base], 0, "base model must be priced")
-                self.assertEqual(guarded_models[guarded], base_models[base],
-                                 f"{guarded} must price exactly like {base}")
+                _, alias_models = self.usage(pi_models=(alias,))
+                self.assertEqual(alias_models[alias], base_costs[base],
+                                 f"{alias} must price exactly like {base}")
 
     def test_unknown_guardrails_suffix_stays_unpriced(self):
         # Aliases are exact; an unrecognised suffix must not be silently guessed.

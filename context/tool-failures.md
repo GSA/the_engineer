@@ -16,9 +16,10 @@ AgentsView is not a source: its `tool_result_events` hold 486 `errored` rows
 
 ## Reading the numbers
 
-- Tool failure rate is 5.5% of Pi calls and 1.5% of Copilot calls. Most Pi
-  failures are `bash` exiting nonzero (failing tests, `roborev` exit 1, `grep`
-  with no match). Those are task outcomes, not tool misuse, and need no fix.
+- Tool failure rate is 4.5% of Pi calls and 1.3% of Copilot calls (down from
+  the initial 5.5% / 1.5% baseline). Most Pi failures are `bash` exiting
+  nonzero (failing tests, `roborev` exit 1, `grep` with no match). Those are
+  task outcomes, not tool misuse, and need no fix.
 - Kata itself is a small share (7 Pi failures and 1 Copilot failure), but each
   one is a wasted turn and the messages did not always say how to recover.
 - The largest agent-recoverable causes are path errors (`missing-path`, mostly

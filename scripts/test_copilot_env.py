@@ -45,6 +45,8 @@ class CopilotEnvironmentTests(unittest.TestCase):
         self.configure()
         home = self.state / "copilot"
         self.assertEqual(home.stat().st_mode & 0o777, 0o700)
+        self.assertTrue((home / "session-state").is_dir())
+        self.assertEqual((home / "session-state").stat().st_mode & 0o777, 0o700)
         servers = json.loads((home / "mcp-config.json").read_text())["mcpServers"]
         self.assertEqual(set(servers), {"kata", "kenn-forge"})
         self.assertEqual(servers["kata"]["env"]["KATA_SERVER"], local_env.KATA_URL)
@@ -119,6 +121,10 @@ class CopilotEnvironmentTests(unittest.TestCase):
             copilot_env.copilot_launch(["--api-key", "x"])
 
     def test_check_reports_skip_when_copilot_was_never_configured(self):
+        local_env.private_dir(self.state / "agentsview")
+        with patch.object(local_env, "direct_api_dirs", return_value=[str(self.root / "direct-api")]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            local_env.configure_private_pi_tracking()
         self.assertEqual(copilot_env.check()[0], "SKIP")
         self.configure()
         self.assertEqual(copilot_env.check()[0], "PASS")

@@ -79,6 +79,7 @@ def configure_copilot(model=None):
     model = validate_copilot_model(model) if model else copilot_model()
     home = copilot_home()
     local_env.private_dir(home)
+    local_env.private_dir(home / "session-state")
     path = home / "mcp-config.json"
     saved = json.loads(local_env.private_read(path)) if path.exists() else {}
     servers = saved.get("mcpServers", {})
