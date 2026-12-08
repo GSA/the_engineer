@@ -10,6 +10,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 
 
 HERE = Path(__file__).resolve().parent
@@ -439,6 +440,256 @@ class SyntheticTaskDemoTests(unittest.TestCase):
             self.assertEqual(code2, 2)
             payload2 = json.loads(out2.getvalue())
             self.assertFalse(payload2["allowed"])
+
+
+class FakeProbes:
+    """Replaces every outside read of the preflight (roborev, Kata, Forge)."""
+
+    def __init__(self, jobs=(), task=None, health=None, forge=None, roborev_error=None):
+        self.jobs = list(jobs)
+        self.task = task
+        self.health = health or ({"name": "kata-daemon", "ok": True, "detail": "up"},
+                                 {"name": "kata-project", "ok": True, "detail": "proj"})
+        self.forge = forge or {}
+        self.roborev_error = roborev_error
+
+    def roborev_jobs(self, repo, branch):
+        if self.roborev_error:
+            raise RuntimeError(self.roborev_error)
+        return self.jobs
+
+    def kata_show(self, ref, repo):
+        if self.task is None:
+            raise RuntimeError("issue not found")
+        return self.task
+
+    def kata_health(self, repo):
+        return self.health
+
+    def forge_get(self, path):
+        if path not in self.forge:
+            raise OSError(f"no fake for {path}")
+        return self.forge[path]
+
+
+class PreflightTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = init_temp_repo(Path(self.tmp.name))
+        run_git(self.repo, "switch", "-q", "-c", "feature/x")
+        (self.repo / "src.py").write_text("print('x')\n", encoding="utf-8")
+        run_git(self.repo, "add", "src.py")
+        run_git(self.repo, "commit", "-q", "-m", "Add source")
+        self.head = run_git(self.repo, "rev-parse", "HEAD")
+        self.gates = load_module()
+
+    def job(self, **overrides):
+        job = {"id": 7, "git_ref": f"{self.head[:12]}", "status": "done", "job_type": "range",
+               "verdict": "P", "closed": True}
+        return {**job, **overrides}
+
+    def preflight(self, probes=None, **kwargs):
+        kwargs.setdefault("base", "main")
+        kwargs.setdefault("environ", {})
+        return self.gates.run_preflight(self.repo, probes=probes or FakeProbes([self.job()]), **kwargs)
+
+    def statuses(self, report):
+        return {item["name"]: item["status"] for item in report["checks"]}
+
+    def test_clean_reviewed_feature_branch_is_ready(self):
+        report = self.preflight()
+        statuses = self.statuses(report)
+        self.assertEqual(report["schema"], "engineer.preflight/v1")
+        self.assertEqual(report["branch"], "feature/x")
+        self.assertEqual(statuses["git-branch"], "pass")
+        self.assertEqual(statuses["git-worktree"], "pass")
+        self.assertEqual(statuses["git-base"], "pass")
+        self.assertEqual(statuses["temporary-plans"], "pass")
+        self.assertEqual(statuses["review"], "pass")
+        self.assertEqual(statuses["kata-task"], "skip")
+        self.assertEqual(statuses["forge-workspace"], "skip")
+        self.assertTrue(report["ready"], report)
+        self.assertEqual(report["next_steps"].count(""), 0)
+
+    def test_main_branch_is_blocked_with_a_feature_branch_step(self):
+        run_git(self.repo, "switch", "-q", "main")
+        report = self.preflight()
+        self.assertFalse(report["ready"])
+        self.assertEqual(self.statuses(report)["git-branch"], "fail")
+        self.assertTrue(any("feature branch" in step for step in report["next_steps"]))
+
+    def test_dirty_worktree_and_unpushed_work_are_reported(self):
+        (self.repo / "scratch.txt").write_text("x", encoding="utf-8")
+        report = self.preflight()
+        self.assertFalse(report["ready"])
+        self.assertEqual(self.statuses(report)["git-worktree"], "fail")
+
+    def test_branch_with_no_commits_ahead_is_blocked(self):
+        run_git(self.repo, "reset", "-q", "--hard", "main")
+        report = self.preflight(probes=FakeProbes([self.job(git_ref=run_git(self.repo, "rev-parse", "HEAD")[:12])]))
+        self.assertEqual(self.statuses(report)["git-base"], "fail")
+
+    def test_branch_behind_base_warns_without_blocking(self):
+        run_git(self.repo, "switch", "-q", "main")
+        (self.repo / "other.txt").write_text("o", encoding="utf-8")
+        run_git(self.repo, "add", "other.txt")
+        run_git(self.repo, "commit", "-q", "-m", "Move main")
+        run_git(self.repo, "switch", "-q", "feature/x")
+        report = self.preflight()
+        self.assertEqual(self.statuses(report)["git-base"], "warn")
+        self.assertTrue(report["ready"])
+
+    def test_missing_base_falls_back_to_main_with_a_note(self):
+        report = self.preflight(base="origin/nope")
+        self.assertEqual(report["base"], "main")
+        base = next(item for item in report["checks"] if item["name"] == "git-base")
+        self.assertIn("origin/nope", base["detail"])
+        self.assertEqual(base["status"], "warn")
+
+    def test_temporary_plan_blocks_delivery(self):
+        plans = self.repo / ".local" / "plans"
+        plans.mkdir(parents=True)
+        (plans / "plan.md").write_text("# plan\n", encoding="utf-8")
+        report = self.preflight()
+        self.assertFalse(report["ready"])
+        self.assertEqual(self.statuses(report)["temporary-plans"], "fail")
+        self.assertIn(".local/plans/plan.md", next(
+            item["detail"] for item in report["checks"] if item["name"] == "temporary-plans"))
+
+    def test_review_states(self):
+        cases = {
+            "none": (FakeProbes([]), "fail"),
+            "older commit only": (FakeProbes([self.job(git_ref="0" * 12)]), "warn"),
+            "queued for head": (FakeProbes([self.job(status="queued")]), "warn"),
+            "open findings": (FakeProbes([self.job(verdict="F", closed=False)]), "fail"),
+            "resolved findings": (FakeProbes([self.job(verdict="F", closed=True)]), "pass"),
+            "fix job only": (FakeProbes([self.job(job_type="fix")]), "fail"),
+            "task job only": (FakeProbes([self.job(job_type="task")]), "fail"),
+            "open findings on an earlier commit": (FakeProbes([
+                self.job(id=3, git_ref="0" * 12, verdict="F", closed=False), self.job()]), "fail"),
+            "resolved earlier findings": (FakeProbes([
+                self.job(id=3, git_ref="0" * 12, verdict="F", closed=True), self.job()]), "pass"),
+            "roborev down": (FakeProbes(roborev_error="connection refused"), "fail"),
+        }
+        for label, (probes, expected) in cases.items():
+            with self.subTest(label):
+                self.assertEqual(self.statuses(self.preflight(probes=probes))["review"], expected)
+
+    def test_roborev_probe_reads_the_daemon_api_and_never_runs_the_cli(self):
+        preflight = self.gates._load_preflight()
+        pages = [{"jobs": [{"id": 1, "worktree_path": str(self.repo)}, {"id": 2, "worktree_path": "/elsewhere"}],
+                  "has_more": True, "next_cursor": "c1"},
+                 {"jobs": [{"id": 3}], "has_more": False}]
+        queries = []
+
+        def fake_get(service, path, headers=None):
+            queries.append((service, path))
+            return pages[len(queries) - 1]
+
+        local_env = unittest.mock.Mock(handoff_get=fake_get)
+        with unittest.mock.patch.object(preflight, "_load", return_value=local_env), \
+                unittest.mock.patch.object(preflight.subprocess, "run") as run:
+            jobs = preflight.Probes().roborev_jobs(self.repo, "feature/x")
+        self.assertEqual([job["id"] for job in jobs], [1, 3])
+        self.assertTrue(all(service == "roborev" for service, _ in queries))
+        self.assertIn("cursor=c1", queries[1][1])
+        run.assert_not_called()
+
+    def test_review_reports_budget_and_loop_flag_from_git_dir(self):
+        git_dir = Path(run_git(self.repo, "rev-parse", "--absolute-git-dir"))
+        (git_dir / "forge-roborev-budget.json").write_text(
+            json.dumps({"feature/x": {"branchReviews": 1, "escalation": "loop"}}), encoding="utf-8")
+        item = next(i for i in self.preflight()["checks"] if i["name"] == "review")
+        self.assertIn("review loop flagged", item["detail"])
+
+    def test_kata_task_health_and_evidence_for_flagged_tasks(self):
+        task = {"issue": {"status": "open", "owner": "me", "metadata": {"jira.key": "ABC-1"}}, "labels": []}
+        report = self.preflight(probes=FakeProbes([self.job()], task=task), kata_ref="proj#abcd")
+        statuses = self.statuses(report)
+        self.assertEqual(statuses["kata-task"], "pass")
+        self.assertEqual(statuses["kata-health"], "pass")
+        self.assertEqual(statuses["change-evidence"], "warn")
+        self.assertTrue(report["ready"])
+
+    def test_unflagged_task_and_docs_only_changes_need_no_evidence(self):
+        task = {"issue": {"status": "open", "owner": "me", "metadata": {}}, "labels": []}
+        report = self.preflight(probes=FakeProbes([self.job()], task=task), kata_ref="proj#abcd")
+        self.assertEqual(self.statuses(report)["change-evidence"], "pass")
+
+    def test_kata_failures(self):
+        down = FakeProbes([self.job()], health=({"name": "kata-daemon", "ok": False, "detail": "unreachable",
+                                                  "action": "restart kata"}, None))
+        report = self.preflight(probes=down)
+        self.assertFalse(report["ready"])
+        self.assertIn("restart kata", report["next_steps"])
+        missing = self.preflight(probes=FakeProbes([self.job()]), kata_ref="proj#nope")
+        self.assertEqual(self.statuses(missing)["kata-task"], "fail")
+        closed = {"issue": {"status": "closed", "owner": "me", "metadata": {}}, "labels": []}
+        self.assertEqual(self.statuses(self.preflight(probes=FakeProbes([self.job()], task=closed),
+                                                      kata_ref="proj#x"))["kata-task"], "warn")
+
+    def test_forge_workspace_targets_are_summarized(self):
+        forge = {
+            "/workspaces/abc123": {"worktree_path": str(self.repo), "git_head_ref": "feature/x"},
+            "/workspaces/abc123/targets": {"targets": [{"type": "kata"}, {"type": "pr"}]},
+        }
+        task = {"issue": {"status": "open", "owner": "me", "metadata": {}}, "labels": []}
+        report = self.preflight(probes=FakeProbes([self.job()], task=task, forge=forge),
+                                workspace="abc123", kata_ref="proj#abcd")
+        item = next(i for i in report["checks"] if i["name"] == "forge-workspace")
+        self.assertEqual(item["status"], "pass")
+        self.assertIn("1 Kata target(s), 1 PR target(s)", item["detail"])
+
+    def test_forge_workspace_is_detected_from_override_and_missing_kata_target_warns(self):
+        (self.repo / "AGENTS.override.md").write_text("- Workspace ID: abc123\n", encoding="utf-8")
+        run_git(self.repo, "add", "-f", "AGENTS.override.md")
+        run_git(self.repo, "commit", "-q", "-m", "Override")
+        forge = {
+            "/workspaces/abc123": {"worktree_path": str(self.repo), "git_head_ref": "feature/x"},
+            "/workspaces/abc123/targets": {"targets": []},
+        }
+        task = {"issue": {"status": "open", "owner": "me", "metadata": {}}, "labels": []}
+        head = run_git(self.repo, "rev-parse", "HEAD")
+        report = self.preflight(probes=FakeProbes([self.job(git_ref=head[:12])], task=task, forge=forge),
+                                kata_ref="proj#abcd")
+        self.assertEqual(self.statuses(report)["forge-workspace"], "warn")
+        self.assertTrue(report["ready"])
+
+    def test_explicit_workspace_that_cannot_be_read_blocks(self):
+        report = self.preflight(workspace="deadbeef")
+        self.assertEqual(self.statuses(report)["forge-workspace"], "fail")
+        self.assertFalse(report["ready"])
+
+    def test_not_a_repository_is_a_blocked_report(self):
+        with tempfile.TemporaryDirectory() as empty, unittest.mock.patch.dict(
+                "os.environ", {"GIT_CEILING_DIRECTORIES": str(Path(empty).parent)}):
+            report = self.gates.run_preflight(empty, probes=FakeProbes(), environ={})
+        self.assertFalse(report["ready"])
+        self.assertEqual(report["checks"][0]["name"], "git-repo")
+
+    def test_agent_policy_surfaces_name_the_preflight_command(self):
+        root = HERE.parent
+        for path in ("scripts/pi-coder-contract.md", "scripts/pi-extensions/forge-workspace/prompts.ts",
+                     "context/tools.md", "docs/advanced.md"):
+            with self.subTest(path=path):
+                self.assertIn("workflow-gates.py preflight", (root / path).read_text(encoding="utf-8"))
+
+    def test_cli_json_and_exit_codes(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), unittest.mock.patch.object(
+                self.gates, "run_preflight", return_value={"ready": True, "checks": [], "next_steps": []}):
+            self.assertEqual(self.gates.main(["preflight", "--repo", str(self.repo), "--json"]), 0)
+        self.assertTrue(json.loads(out.getvalue())["ready"])
+        out = io.StringIO()
+        blocked = {"ready": False, "checks": [{"name": "x", "status": "fail", "detail": "d", "next_step": "do it"}],
+                   "next_steps": ["do it"]}
+        with contextlib.redirect_stdout(out), unittest.mock.patch.object(
+                self.gates, "run_preflight", return_value=blocked):
+            self.assertEqual(self.gates.main(["preflight", "--repo", str(self.repo)]), 1)
+        self.assertIn("FAIL x: d", out.getvalue())
+        self.assertIn("fix: do it", out.getvalue())
+        self.assertIn("BLOCKED", out.getvalue())
 
 
 if __name__ == "__main__":

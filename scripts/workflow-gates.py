@@ -924,6 +924,20 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
     return report
 
 
+def _load_preflight():
+    spec = importlib.util.spec_from_file_location("preflight", HERE / "preflight.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def run_preflight(repo, *, base="origin/main", workspace="", kata_ref="", probes=None, environ=None) -> dict:
+    """Read-only delivery readiness report (see scripts/preflight.py)."""
+    return _load_preflight().run_preflight(
+        str(repo), base, workspace, kata_ref, plans_check=check_temporary_plans, probes=probes, environ=environ
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -961,6 +975,15 @@ def main(argv: list[str] | None = None) -> int:
     pub_cmd.add_argument("--human-operator", action="store_true")
     pub_cmd.add_argument("--targets-registered", action="store_true")
 
+    preflight_cmd = subparsers.add_parser(
+        "preflight", help="Read-only check that a workspace is ready to push and open a PR"
+    )
+    preflight_cmd.add_argument("--repo", type=Path, default=Path("."))
+    preflight_cmd.add_argument("--base", default="origin/main")
+    preflight_cmd.add_argument("--workspace", default="", help="Forge workspace ID (default: detected)")
+    preflight_cmd.add_argument("--kata", default="", help="Kata task reference (default: KATA_REF)")
+    preflight_cmd.add_argument("--json", action="store_true")
+
     demo_cmd = subparsers.add_parser("demo", help="Run the full synthetic local task gate demonstration")
     demo_cmd.add_argument("--receipt", type=Path, default=None)
 
@@ -996,6 +1019,9 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(json.dumps(result, indent=2))
             return 0 if result["allowed"] else 2
+        if args.command == "preflight":
+            report = run_preflight(args.repo, base=args.base, workspace=args.workspace, kata_ref=args.kata)
+            return _load_preflight().main_report(report, args.json)
         if args.command == "demo":
             result = run_synthetic_demo(receipt_path=args.receipt)
             print(json.dumps(result, indent=2))

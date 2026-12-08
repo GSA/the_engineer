@@ -20,6 +20,8 @@ List live work with `kata list` or
   `publish`) is merged (PR #42); awaits owner review before closure.
 - `kt2r`: a repository admin enables GitHub branch protection on `main` for
   `the_engineer` and `the_librarian`; owner/admin action.
+- `25c1` (P1): `./engineer preflight` / `workflow-gates.py preflight` (read-only delivery
+  readiness report) is implemented on its PR; awaits owner review before closure.
 - `430a` (P2): upstream Forge change for explicit, evidence-backed Kata
   closure after a confirmed PR merge.
 - `3c2c` (P3): AgentsView retention, approved USAi alias pricing and client

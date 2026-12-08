@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import urllib.error
 
 import engineer
@@ -64,13 +64,22 @@ class CommandLineTests(EngineerTestCase):
     def test_every_documented_verb_is_routed_and_none_takes_a_secret(self):
         parser = engineer.build_parser()
         for verb in ("install", "doctor", "start", "stop", "status", "key", "models", "login",
-                     "add-repo", "pi", "copilot", "update", "uninstall"):
+                     "add-repo", "pi", "copilot", "preflight", "update", "uninstall"):
             with self.subTest(verb=verb):
                 self.assertIn(verb, parser.format_help())
         for verb, option in (("install", "--key"), ("key", "--key"), ("install", "--api-key")):
             with self.subTest(option=option), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit):
                     parser.parse_args([verb, option, "secret"])
+
+    def test_preflight_passes_its_options_to_the_gate_script_and_reports_its_exit(self):
+        for code, expected in ((0, 0), (1, 1)):
+            with self.subTest(code=code), patch.object(
+                    engineer, "run", return_value=Mock(returncode=code)) as run:
+                self.assertEqual(engineer.main(["preflight", "--json", "--base", "main"]), expected)
+            argv = run.call_args.args[0]
+            self.assertEqual(argv[1:], [str(engineer.ROOT / "scripts/workflow-gates.py"), "preflight",
+                                        "--base", "main", "--json"])
 
     def test_errors_are_one_plain_line_without_a_traceback(self):
         with patch.object(engineer, "doctor", side_effect=RuntimeError("something is off")), \
