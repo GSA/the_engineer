@@ -389,6 +389,35 @@ class GateTests(unittest.TestCase):
                 self.assertRaisesRegex(upgrade.UpgradeError, "expected bbbbbbbbb"):
             upgrade.gate(timeout=0)
 
+    def test_gate_accepts_exact_release_tags_and_enforces_revision_when_present(self):
+        head = "0af191d6ebfa6c1102bb8005fa90c442bace4270"
+        git_out = lambda _repo, *args: head if args[:2] == ("rev-parse", "HEAD") else "v0.11.0"
+        status = {
+            "kata_service": {"version": "v0.26.0-2-g0af191d6"},
+            "roborev_service": {"version": "v0.11.0"},
+            "agentsview_service": {"version": "v0.11.0"},
+            "forge_service": {"version": "v0.11.0", "revision": head},
+        }
+        with patch.object(upgrade, "sh", side_effect=lambda command, **kw:
+                          json.dumps(status) if command[-1] == "status" else ""), \
+                patch.object(upgrade, "git", side_effect=git_out), \
+                contextlib.redirect_stdout(io.StringIO()):
+            upgrade.gate(timeout=0)
+
+        stale_revision = {**status, "forge_service": {"version": "v0.11.0", "revision": "deadbeef00"}}
+        with patch.object(upgrade, "sh", side_effect=lambda command, **kw:
+                          json.dumps(stale_revision) if command[-1] == "status" else ""), \
+                patch.object(upgrade, "git", side_effect=git_out), \
+                self.assertRaisesRegex(upgrade.UpgradeError, "forge runs v0.11.0, expected 0af191d6e"):
+            upgrade.gate(timeout=0)
+
+        off_tag = {**status, "roborev_service": {"version": "v0.11.0-50-gfff8f859"}}
+        with patch.object(upgrade, "sh", side_effect=lambda command, **kw:
+                          json.dumps(off_tag) if command[-1] == "status" else ""), \
+                patch.object(upgrade, "git", side_effect=git_out), \
+                self.assertRaisesRegex(upgrade.UpgradeError, "roborev runs v0.11.0-50-gfff8f859"):
+            upgrade.gate(timeout=0)
+
     def test_gate_reports_failed_acceptance(self):
         def sh(command, **kw):
             raise upgrade.UpgradeError("accept exited 1")

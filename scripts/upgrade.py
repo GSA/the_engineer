@@ -421,7 +421,18 @@ def candidate_pi(version):
 
 def running_versions():
     status = json.loads(sh(local_env_command("status"), capture=True, timeout=60))
-    return {name: (status.get(f"{name}_service") or {}).get("version", "") for name in SERVICES}
+    return {name: status.get(f"{name}_service") or {} for name in SERVICES}
+
+
+def matches_source(repo, reported, revision=""):
+    """Check whether a service or binary version matches ``repo`` HEAD (including exact tags)."""
+    head = git(repo, "rev-parse", "HEAD")
+    if revision:
+        return revision == head or revision.startswith(head[:7])
+    if head[:7] in reported:
+        return True
+    described = git(repo, "describe", "--tags", "--always", "HEAD")
+    return bool(described) and described in reported.split()
 
 
 def gate(timeout=180, interval=5):
@@ -437,9 +448,12 @@ def gate(timeout=180, interval=5):
         else:
             versions = running_versions()
             for name, source in SERVICE_SOURCES.items():
-                head = git(ROOT / source, "rev-parse", "HEAD")
-                if head[:7] not in versions[name]:
-                    problems.append(f"{name} runs {versions[name] or 'nothing'}, expected {head[:9]}")
+                repo = ROOT / source
+                entry = versions[name]
+                reported = entry.get("version", "")
+                if not matches_source(repo, reported, entry.get("revision", "")):
+                    head = git(repo, "rev-parse", "HEAD")
+                    problems.append(f"{name} runs {reported or 'nothing'}, expected {head[:9]}")
         if not problems:
             log("gate passed: acceptance green and services run the checked-out revisions")
             return
@@ -606,9 +620,10 @@ def check_candidate(config, smoke):
     path = tree()
     for name, binary in zip(SERVICE_SOURCES, shipped(config)):
         candidate = in_tree(binary)
-        head = git(path / SERVICE_SOURCES[name], "rev-parse", "HEAD")
+        repo = path / SERVICE_SOURCES[name]
         reported = sh([candidate, "version"], capture=True, timeout=30)
-        if head[:7] not in reported:
+        if not matches_source(repo, reported):
+            head = git(repo, "rev-parse", "HEAD")
             raise UpgradeError(f"{candidate} reports {reported.strip()!r}, not source {head[:9]}")
     # Suites and smoke resolve `pi` from PATH, so they exercise the pinned candidate.
     pi_dir = candidate_pi(read_pins(path)["pi"])

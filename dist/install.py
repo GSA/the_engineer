@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 
 
 ROOT = Path(__file__).resolve().parent.parent
-PI_VERSION = "1.5.2"
+PI_VERSION = "1.8.0"
 PROJECTS = ("forge", "kata", "roborev", "agentsview", "superpowers")
 MANAGED_SERVICES = ("kata", "agentsview", "roborev", "forge")
 # Without the developer tools (Forge, Kata, roborev) only the AgentsView usage dashboard runs.
