@@ -129,6 +129,18 @@ class NetworkEnvironmentTests(unittest.TestCase):
         self.assertEqual(env["NODE_OPTIONS"], "--use-openssl-ca")
         self.assertNotIn("NODE_OPTIONS", self.network({"NODE_OPTIONS": "--inspect"}))
 
+    def test_base_environment_exposes_rtk_with_private_state_and_no_telemetry(self):
+        state = self.root / "state"
+        with patch.object(local_env, "STATE", state):
+            env = local_env.base_environment(roborev_executable=self.root / "bin/roborev")
+        self.assertEqual(local_env.RTK_VERSION, "1.3.0")
+        self.assertIn(str(local_env.RTK_BINARY.parent), env["PATH"].split(os.pathsep))
+        self.assertEqual(local_env.RTK_BINARY.name, "rtk")
+        self.assertIn("rtk-1.3.0", str(local_env.RTK_BINARY))
+        self.assertEqual(env["RTK_TELEMETRY_DISABLED"], "1")
+        self.assertEqual(env["RTK_DB_PATH"], str(state / "rtk/history.db"))
+        self.assertEqual(Path(env["RTK_DB_PATH"]).parent.parent, state)
+
     def test_base_and_kata_environments_carry_the_network_variables(self):
         state = self.root / "state"
         with patch.object(local_env, "STATE", state), \

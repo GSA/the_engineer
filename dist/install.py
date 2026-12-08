@@ -691,7 +691,7 @@ def install(checkout, corpus, choice, librarian_executable=None,
     print("\nInitializing repositories at the platform's exact gitlink revisions...")
     with RECEIPT.phase("sources"):
         run(["bash", "scripts/bootstrap-sources.sh"], cwd=checkout, env=child)
-    print("\nInstalling workspace-local Go/Bun/GitHub CLI toolchains...")
+    print("\nInstalling workspace-local Go/Bun/GitHub CLI/jq/RTK toolchains...")
     with RECEIPT.phase("toolchains"):
         run(["bash", "scripts/bootstrap-toolchains.sh"], cwd=checkout, env=child)
     print("\nBuilding services...")

@@ -60,7 +60,7 @@ accepted with `--corpus PATH`. Partial bindings fail rather than guessing.
 Node or Pi; `--check` lists what is missing. It does:
 
 1. Initialize the pinned Forge, Kata, roborev, AgentsView and Superpowers
-   submodules and the workspace-local Go, Bun, GitHub CLI and jq toolchains.
+   submodules and the workspace-local Go, Bun, GitHub CLI, jq and RTK (Apache-2.0 `rtk-oss`) toolchains.
 2. Build the four applications.
 3. Link `~/.local/bin/kata` and select the loopback daemon in
    `~/.kata/config.toml`, link `~/.local/bin/roborev` and `~/.roborev`. It
