@@ -922,3 +922,112 @@ test("PR evidence commands use the runtime script and the PR's own base", async 
     expect(text).toContain(`python3 ${script} publish <bundle> --pr 42`);
     expect(text).not.toContain("python3 scripts/demo-capture.py");
 });
+
+// RTK (Apache-2.0 rtk-oss) compresses noisy bash output. The rewrite runs last:
+// the publication and review-budget gates judge the command the agent wrote.
+function rtkFixture({ exit = 0, rewrite = (c) => `rtk ${c}`, env = {} } = {}) {
+    const bin = join(cwd, "rtkbin");
+    mkdirSync(bin, { recursive: true });
+    const log = join(cwd, "rtk-calls.log");
+    writeFileSync(join(bin, "rtk"), `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, telemetry: process.env.RTK_TELEMETRY_DISABLED }) + "\\n");
+const command = args[args.indexOf("--") + 1];
+const rewrite = ${rewrite.toString()};
+const out = rewrite(command);
+if (out !== null) process.stdout.write(out);
+process.exit(out === null ? 1 : ${exit});
+`, { mode: 0o700 });
+    process.env.PATH = `${bin}:${saved.PATH}`;
+    process.env.RTK_TELEMETRY_DISABLED = "1";
+    process.env.RTK_DB_PATH = join(cwd, "rtk", "history.db");
+    delete process.env.ENGINEER_DISABLE_RTK;
+    Object.assign(process.env, env);
+    return () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+}
+const bashCall = async (h, command, ctx = makeCtx({ mode: "print" })) => {
+    const input = { command };
+    const outcome = await h.tool_call({ toolName: "bash", toolCallId: "r1", input }, ctx);
+    return { outcome, input };
+};
+
+test("rtk rewrites an allowed bash command in place and marks telemetry off", async () => {
+    const calls = rtkFixture();
+    const { outcome, input } = await bashCall(load(), "git status");
+    expect(outcome).toBeUndefined();
+    expect(input.command).toBe("rtk git status");
+    expect(calls()).toEqual([{ args: ["rewrite", "--", "git status"], telemetry: "1" }]);
+});
+
+test("rtk exit code 3 (defer approval to the host) still rewrites; no rewrite and denials leave the command alone", async () => {
+    rtkFixture({ exit: 3 });
+    expect((await bashCall(load(), "git status")).input.command).toBe("rtk git status");
+    rtkFixture({ rewrite: () => null });
+    expect((await bashCall(load(), "echo hi")).input.command).toBe("echo hi");
+    rtkFixture({ exit: 2 });
+    expect((await bashCall(load(), "git status")).input.command).toBe("git status");
+    rtkFixture({ rewrite: (c) => c });
+    expect((await bashCall(load(), "rtk git status")).input.command).toBe("rtk git status");
+});
+
+test("rtk is skipped when absent, disabled, or private state is not configured", async () => {
+    const calls = rtkFixture();
+    process.env.ENGINEER_DISABLE_RTK = "1";
+    expect((await bashCall(load(), "git status")).input.command).toBe("git status");
+    delete process.env.ENGINEER_DISABLE_RTK;
+    delete process.env.RTK_DB_PATH;
+    expect((await bashCall(load(), "git status")).input.command).toBe("git status");
+    process.env.RTK_DB_PATH = join(cwd, "rtk", "history.db");
+    process.env.RTK_TELEMETRY_DISABLED = "0";
+    expect((await bashCall(load(), "git status")).input.command).toBe("git status");
+    process.env.RTK_TELEMETRY_DISABLED = "1";
+    process.env.PATH = saved.PATH;
+    expect((await bashCall(load(), "git status")).input.command).toBe("git status");
+    expect(calls()).toEqual([]);
+});
+
+test("a PR merge is judged on the original command before rtk ever sees it", async () => {
+    const calls = rtkFixture();
+    const declined = await bashCall(load(), "gh pr merge 29 --merge", makeCtx({ confirm: () => false }));
+    expect(declined.outcome.block).toBe(true);
+    expect(declined.input.command).toBe("gh pr merge 29 --merge");
+    expect((await bashCall(load(), "cd . && sudo gh pr merge 29")).outcome.block).toBe(true);
+    const approved = await bashCall(load(), "gh pr merge 29 --merge", makeCtx({ confirm: () => true }));
+    expect(approved.outcome).toBeUndefined();
+    expect(approved.input.command).toBe("gh pr merge 29 --merge");
+    expect(confirms).toHaveLength(2);
+    expect(calls()).toEqual([]);
+});
+
+test("the roborev budget is judged on the original command before rtk ever sees it", async () => {
+    const calls = rtkFixture();
+    const h = load();
+    const first = await bashCall(h, "roborev review --branch --wait");
+    expect(first.outcome).toBeUndefined();
+    expect(first.input.command).toBe("roborev review --branch --wait");
+    const second = await bashCall(h, "git status && roborev review --branch");
+    expect(second.outcome.block).toBe(true);
+    expect(second.input.command).toBe("git status && roborev review --branch");
+    expect(calls()).toEqual([]);
+});
+
+test("PR creation and edits keep their command so the PR summary and evidence hooks still match", async () => {
+    const calls = rtkFixture();
+    for (const command of ["gh pr create --fill", "git push -u origin HEAD && gh pr edit 3 --body-file b.md"]) {
+        expect((await bashCall(load(), command)).input.command).toBe(command);
+    }
+    expect(calls()).toEqual([]);
+});
+
+test("a rewrite that would introduce a gated command is discarded", async () => {
+    rtkFixture({ rewrite: () => "gh pr merge 29" });
+    const { outcome, input } = await bashCall(load(), "git status");
+    expect(outcome).toBeUndefined();
+    expect(input.command).toBe("git status");
+});
+
+test("a failing or hanging rtk leaves the command untouched", async () => {
+    rtkFixture({ rewrite: () => { throw new Error("boom"); } });
+    expect((await bashCall(load(), "git status")).input.command).toBe("git status");
+});
