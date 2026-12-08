@@ -3,8 +3,8 @@
 The [README](../README.md) covers everyday use through `./engineer`. This page
 documents the lower-level `scripts/local_env.py` commands that `./engineer`
 wraps, optional components (Librarian, task context, Jira intake, demos) and
-maintenance. Pinned versions: Pi `1.5.2`
-(`@earendil-works/pi-coding-agent@1.5.2`).
+maintenance. Pinned versions: Pi `1.8.0`
+(`@earendil-works/pi-coding-agent@1.8.0`).
 
 ## Host checks
 

@@ -9,10 +9,10 @@ URLs are in `README.md` ("Everyday use"); API and MCP ports in
 
 | Service (running version) | Systemd unit | Persistent data under `.local/environment/` |
 | --- | --- | --- |
-| Kata (`v0.23.0-70-gb7f8195f`) | `engineer-kata.service` | `kata/kata.db` |
-| roborev (`v0.75.0-50-gfff8f859`) | `engineer-roborev.service` | `roborev/config.toml`, `roborev/reviews.db` |
-| AgentsView (`v0.47.0-219-g7dd1b41d7`) | `engineer-agentsview.service` | `agentsview/data/sessions.db` |
-| Forge (`v0.8.0-25-g87184d01`) | `engineer-forge.service` | `forge/config.toml`, `forge/forge.db` |
+| Kata (`v0.26.0-2-gaea21117`) | `engineer-kata.service` | `kata/kata.db` |
+| roborev (`v0.78.0-1-g4d51f9cc`) | `engineer-roborev.service` | `roborev/config.toml`, `roborev/reviews.db` |
+| AgentsView (`v0.50.0-81-gc45babd09`) | `engineer-agentsview.service` | `agentsview/data/sessions.db` |
+| Forge (`v0.11.0`) | `engineer-forge.service` | `forge/config.toml`, `forge/forge.db` |
 
 All ports derive from `DEFAULT_PORTS` in `scripts/local_env.py` plus
 `ENGINEER_PORT_OFFSET` (default `0`). `setup` saves a nonzero offset as
@@ -129,7 +129,7 @@ review page (no Forge Reviews tab), reported as `GAP native-review-ui`.
 
 ## Pi and subagent configuration
 
-Pi is pinned to `PI_VERSION = "1.5.2"` in both `scripts/local_env.py` and
+Pi is pinned to `PI_VERSION = "1.8.0"` in both `scripts/local_env.py` and
 `dist/install.py`; `verify_pi()` rejects any other `--version`. When the saved
 `pi_executable` is upgraded in place, rerunning `setup` with the same arguments
 rewrites only the stale `pi_version` in `environment.json` after `verify_pi()`

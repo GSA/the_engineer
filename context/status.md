@@ -21,7 +21,10 @@ List live work with `kata list` or
 - `kt2r`: a repository admin enables GitHub branch protection on `main` for
   `the_engineer` and `the_librarian`; owner/admin action.
 - `25c1` (P1): `./engineer preflight` / `workflow-gates.py preflight` (read-only delivery
-  readiness report) is implemented on its PR; awaits owner review before closure.
+  readiness report) is merged (PR #59); awaits owner review before closure.
+- `bkja` (P2): submodule and Pi pin upgrade (`forge v0.11.0`, `kata v0.26.0-2`,
+  `roborev v0.78.0-1`, `agentsview v0.50.0-81`, `pi 1.8.0`, `pi-subagents 0.90.0`)
+  plus exact-tag `upgrade.py` gate support.
 - `430a` (P2): upstream Forge change for explicit, evidence-backed Kata
   closure after a confirmed PR merge.
 - `3c2c` (P3): AgentsView retention, approved USAi alias pricing and client

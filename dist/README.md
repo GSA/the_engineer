@@ -14,7 +14,7 @@ bundle.
 
 - `scripts/host_setup.py` installs missing Ubuntu packages with `sudo apt-get`
   after asking. It also installs Node.js 24.11.1 (SHA-256 pinned, only when no
-  Node 24.11+ is on `PATH`), Pi `1.5.2` and, optionally, Copilot CLI `1.0.111`
+  Node 24.11+ is on `PATH`), Pi `1.8.0` and, optionally, Copilot CLI `1.0.111`
   under `~/.local/engineer/`, links `fdfind` as `~/.local/bin/fd`, offers to set
   `[boot] systemd=true` in `/etc/wsl.conf` on WSL, and writes one marked block
   in `~/.bashrc`.
