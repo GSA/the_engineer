@@ -469,6 +469,8 @@ def base_environment(roborev_executable=None):
         "RTK_TELEMETRY_DISABLED": "1",
         "RTK_DB_PATH": str(STATE / "rtk/history.db"),
     }
+    if os.environ.get("ENGINEER_DISABLE_RTK", "").strip() == "1":
+        env["ENGINEER_DISABLE_RTK"] = "1"  # the caller's opt-out reaches Pi
     env.update(network_environment())
     if PYDEPS_DIR.is_dir():
         existing_py = os.environ.get("PYTHONPATH", "").strip()

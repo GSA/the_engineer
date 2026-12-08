@@ -229,18 +229,20 @@ def evaluate_case(case, rtk, repo, env, runs):
     result.update(rewritten=rewritten, rewrite_exit=rewrite_exit, raw_exit=raw_code,
                   raw_bytes=len(raw_output), raw_tokens=estimate_tokens(len(raw_output)),
                   raw_ms=round(raw_ms, 1))
+    expected_exit = case.expect_exit is None or raw_code == case.expect_exit
     if rewritten is None:
+        # Unfiltered commands run as written; the fixture must still behave.
+        missing_facts = [fact for fact in case.facts if fact not in raw_output.decode("utf-8", "replace")]
         result.update(status="pass-through", rtk_exit=raw_code, rtk_bytes=len(raw_output),
                       rtk_tokens=estimate_tokens(len(raw_output)), rtk_ms=round(raw_ms, 1),
-                      reduction_pct=0.0, exit_preserved=True, facts_retained=True, missing_facts=[])
+                      reduction_pct=0.0, exit_preserved=len(raw_codes) == 1 and expected_exit,
+                      facts_retained=not missing_facts, missing_facts=missing_facts)
         return result
     rtk_output, rtk_codes, rtk_ms, _ = measure(rewritten, cwd, env, runs)
     rtk_code = max(rtk_codes)
     text = rtk_output.decode("utf-8", "replace")
     missing_facts = [fact for fact in case.facts if fact not in text]
-    exit_preserved = len(raw_codes) == 1 and len(rtk_codes) == 1 and raw_code == rtk_code
-    if case.expect_exit is not None and raw_code != case.expect_exit:
-        exit_preserved = False
+    exit_preserved = len(raw_codes) == 1 and len(rtk_codes) == 1 and raw_code == rtk_code and expected_exit
     result.update(
         status="rewritten", rtk_exit=rtk_code, rtk_bytes=len(rtk_output),
         rtk_tokens=estimate_tokens(len(rtk_output)), rtk_ms=round(rtk_ms, 1),

@@ -141,6 +141,16 @@ class NetworkEnvironmentTests(unittest.TestCase):
         self.assertEqual(env["RTK_DB_PATH"], str(state / "rtk/history.db"))
         self.assertEqual(Path(env["RTK_DB_PATH"]).parent.parent, state)
 
+    def test_rtk_opt_out_reaches_the_pi_environment_only_when_set(self):
+        state = self.root / "state"
+        executable = self.root / "bin/roborev"
+        with patch.object(local_env, "STATE", state):
+            with patch.dict(os.environ, {"ENGINEER_DISABLE_RTK": "1"}):
+                self.assertEqual(local_env.base_environment(executable)["ENGINEER_DISABLE_RTK"], "1")
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("ENGINEER_DISABLE_RTK", None)
+                self.assertNotIn("ENGINEER_DISABLE_RTK", local_env.base_environment(executable))
+
     def test_base_and_kata_environments_carry_the_network_variables(self):
         state = self.root / "state"
         with patch.object(local_env, "STATE", state), \

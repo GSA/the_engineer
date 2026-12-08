@@ -67,6 +67,33 @@ class RewriteTests(unittest.TestCase):
         self.assertEqual(evaluation.rtk_rewrite(rtk, "rtk git status", self.env)[0], None)
 
 
+class PassThroughTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.rtk = fake_rtk(self.root, "exit 1\n")  # never rewrites
+        self.env = {"PATH": os.environ["PATH"]}
+
+    def evaluate(self, case):
+        return evaluation.evaluate_case(case, self.rtk, self.root, self.env, runs=1)
+
+    def test_an_unfiltered_command_with_its_expected_exit_and_facts_passes(self):
+        result = self.evaluate(evaluation.Case("ok", "echo fact-one; exit 1", ["fact-one"], expect_exit=1))
+        self.assertEqual(result["status"], "pass-through")
+        self.assertTrue(result["exit_preserved"] and result["facts_retained"])
+
+    def test_an_unexpected_exit_code_fails_the_report(self):
+        result = self.evaluate(evaluation.Case("bad exit", "echo fact-one; exit 127", ["fact-one"], expect_exit=0))
+        self.assertFalse(result["exit_preserved"])
+        self.assertFalse(evaluation.summarize([result])["exit_codes_preserved"])
+
+    def test_a_missing_fact_fails_the_report(self):
+        result = self.evaluate(evaluation.Case("bad fact", "echo other", ["fact-one"], expect_exit=0))
+        self.assertEqual(result["missing_facts"], ["fact-one"])
+        self.assertFalse(evaluation.summarize([result])["key_facts_retained"])
+
+
 class SessionScanTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
