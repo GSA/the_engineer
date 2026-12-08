@@ -1504,9 +1504,7 @@ class LocalEnvironmentTests(unittest.TestCase):
             "pi": {"dirs": [str(self.state / "pi/sessions")]},
             "direct-api": {"dirs": direct_api},
         })
-        self.assertTrue((self.state / "copilot/session-state").is_dir())
-        self.assertEqual((self.state / "copilot").stat().st_mode & 0o777, 0o700)
-        self.assertEqual((self.state / "copilot/session-state").stat().st_mode & 0o777, 0o700)
+        self.assertFalse((self.state / "copilot").exists())
         self.assertEqual(config_path.stat().st_mode & 0o777, 0o600)
         metadata = self.state / "agentsview-tracking.json"
         saved_metadata = json.loads(metadata.read_text())

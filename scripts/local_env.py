@@ -1714,8 +1714,6 @@ def agentsview_environment():
 def configure_private_pi_tracking():
     settings()
     copilot = STATE / "copilot"
-    private_dir(copilot)
-    private_dir(copilot / "session-state")
     sessions = STATE / "pi/sessions"
     private_dir(sessions)
     path = STATE / "agentsview/config.toml"
