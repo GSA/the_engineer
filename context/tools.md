@@ -11,7 +11,7 @@ URLs are in `README.md` ("Everyday use"); API and MCP ports in
 | --- | --- | --- |
 | Kata (`v0.26.0-2-gaea21117`) | `engineer-kata.service` | `kata/kata.db` |
 | roborev (`v0.78.0-1-g4d51f9cc`) | `engineer-roborev.service` | `roborev/config.toml`, `roborev/reviews.db` |
-| AgentsView (`v0.50.0-86-g3bbfa3958`) | `engineer-agentsview.service` | `agentsview/data/sessions.db` |
+| AgentsView (`v0.50.0-89-g39cd4083d`) | `engineer-agentsview.service` | `agentsview/data/sessions.db` |
 | Forge (`v0.11.0`) | `engineer-forge.service` | `forge/config.toml`, `forge/forge.db` |
 
 All ports derive from `DEFAULT_PORTS` in `scripts/local_env.py` plus
