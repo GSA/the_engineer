@@ -35,6 +35,65 @@ Reviews tab only for pull-request workspaces; open the printed roborev review
 link instead.
 
 
+## Bash output compression (RTK)
+
+Pi's `bash` tool output (git, search, listing and test commands) is a top driver
+of context growth. Engineer bundles RTK's Apache-2.0 **`rtk-oss`** edition
+(`v1.3.0`, `rtk-oss-x86_64-unknown-linux-musl.tar.gz`, SHA-256
+`e24a74d05cc66fe7e4eaa31421198314bbb68ad434570141808c58ee2bf4035a`, the hook core
+and command filters with no BUSL code) in `.local/tools/rtk-1.3.0/bin/rtk`
+through `scripts/bootstrap-toolchains.sh`, which verifies the checksum, the
+Apache license text and the version. The mixed-license `rtk-<target>` and
+`rtk-proxy-<target>` assets are never fetched.
+
+`base_environment()` puts `rtk` on `PATH` and sets `RTK_TELEMETRY_DISABLED=1`
+and `RTK_DB_PATH=.local/environment/rtk/history.db`, so RTK sends nothing and
+keeps its tracking database in private state. The Forge workspace extension
+(`scripts/pi-extensions/forge-workspace/rtk.ts`) asks `rtk rewrite -- <command>`
+for a compact form of each allowed `bash` call and swaps it in
+(`git status` becomes `rtk git status`, same exit code). The publication guard
+(`gh pr merge`) and the roborev review budget judge the command the agent
+wrote, before any rewrite; PR create/edit and `roborev` commands keep their
+text; a rewrite that would introduce a gated command is dropped. The command is
+left untouched when `rtk` is absent, telemetry or `RTK_DB_PATH` is not
+configured, `rtk` fails, or `ENGINEER_DISABLE_RTK=1` is set. When `rtk` has the
+full output it saves a recall ID (`rtk recall <id>`) for the omitted detail.
+
+`python3 scripts/eval_rtk_savings.py [--runs N] [--json] [--sessions-dir DIR]`
+measures the savings offline with no model traffic. It builds a synthetic
+repository in a temporary directory and runs each command raw and rewritten,
+reporting bytes, estimated tokens (`ceil(bytes/4)`), percent saved,
+median wall-clock overhead, exit-code preservation and key-fact retention
+(for example the failing test name and assertion text); it exits nonzero if an
+exit code or fact is lost. `--sessions-dir` rewrites (never runs) the `bash`
+calls recorded in Pi session JSONL files and reports the share RTK would
+compress; paths containing `falcon` are never read.
+
+Measured with `rtk-oss` 1.3.0 on the synthetic fixture (5 runs, medians):
+
+| Command | Raw B | RTK B | Saved |
+| --- | ---: | ---: | ---: |
+| `git status` | 611 | 217 | 64.5% |
+| `git log -n 30` | 5,090 | 2,070 | 59.3% |
+| `git diff` (dense line changes) | 20,558 | 20,401 | 0.8% |
+| `ls -la src` | 2,633 | 1,000 | 62.0% |
+| `grep -rn 'value=' src` | 57,838 | 12,627 | 78.2% |
+| `find . -name '*.txt'` | 812 | 587 | 27.7% |
+| `wc -l src/*.txt` | 972 | 688 | 29.2% |
+| `pytest` (30 pass) | 99 | 27 | 72.7% |
+| `pytest` (1 fails) | 674 | 239 | 64.5% |
+| `go test -v` (30 pass) | 2,579 | 33 | 98.7% |
+| `go test -v` (1 fails) | 2,684 | 181 | 93.3% |
+| `python3 -m unittest` (pass and fail) | 129 / 664 | unchanged | 0% (no RTK filter) |
+
+Total: 95,343 to 38,863 bytes (23,840 to 9,721 estimated tokens), 59.2% saved
+across the 13 commands (59.7% on the 11 RTK rewrites). Every exit code (`0` and
+`1`) and key fact (failing test names and assertion text) was preserved; RTK
+adds roughly 10 ms per command. Scanning 2,663 recorded `bash` calls from 124
+sanitized Engineer workspace sessions, 49.1% (1,308) had an RTK rewrite, mostly
+`grep`, `git`, `ls`, `rg` and file reads. Savings depend on the output: tiny
+diffs and unfiltered commands such as `python3 -m unittest` pass through.
+
 ## Initialize the platform in another repository
 
 Prerequisites: the four services are up (`python3 scripts/local_env.py status`)
@@ -443,6 +502,7 @@ guidance are in `context/demo-capture.md`.
 
 ## Maintenance
 
+- **Measure RTK savings:** `python3 scripts/eval_rtk_savings.py` (see "Bash output compression (RTK)").
 - **Run tests:** the commands in [dist/README.md](../dist/README.md#maintainer-checks),
   plus `python -m unittest discover -s tests -p 'test_context_*.py'` in the
   `engineer-task-context` virtual environment.

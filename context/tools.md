@@ -198,6 +198,7 @@ adversarial pairing via `--review-model`:
   - Enforces the roborev review budget on bash `roborev` commands (`roborev-budget.ts`); rules in `context/engineering-workflow.md#enforced-review-budget`.
   - Filters parent repo `AGENTS.md` files from child worktrees under `.local/environment/forge/worktrees/`.
   - Overrides `superpowers:brainstorming`, `superpowers:writing-plans`, and `superpowers:finishing-a-development-branch` so workspace agents execute autonomously without mid-task approval stops, share the bounded delivery review policy in `context/engineering-workflow.md`, format PR descriptions via `gemini-4-argon` (recording body-free token usage as an AgentsView Direct API session file in `$AGENTSVIEW_DIRECT_API_DIR`, default `~/.agentsview/direct-api`), and register PR/Kata targets with Forge. Coder, finishing and formatter prompts share content-led guidance: no size tiers or paragraph/bullet quotas, concise prose for focused changes, optional lists/sections for independent concerns, and retained task references and actionable caveats.
+  - Compresses allowed `bash` calls with RTK (`rtk.ts`): after the publication guard and roborev budget judge the original command, `rtk rewrite -- <cmd>` (exit 0 or 3) swaps in the compact form. PR create/edit and `roborev` commands are left alone, and the rewrite is skipped when `rtk` is absent, `RTK_TELEMETRY_DISABLED` is not `1`, `RTK_DB_PATH` is unset, or `ENGINEER_DISABLE_RTK=1`.
   - Seeds `.local/environment/home/.gitconfig` and `.config/git/ignore`, and exposes `jq` (`.local/tools/jq-1.7.1/bin`) and shared Python test dependencies (`.local/tools/pydeps`) on `PATH`/`PYTHONPATH`.
 
 ## Task-bound evidence consumer and seam scanner
@@ -254,9 +255,16 @@ entry would shadow the registered provider. The receipt records
 `configured_mcp_servers: 0` alongside `model_requests: 0` as that isolation
 evidence.
 
+## RTK bash output compression
+
+- Toolchain: Apache-2.0 `rtk-oss` `v1.3.0` (`rtk-oss-x86_64-unknown-linux-musl.tar.gz`, SHA-256 `e24a74d05cc66fe7e4eaa31421198314bbb68ad434570141808c58ee2bf4035a`, no BUSL code) at `.local/tools/rtk-1.3.0/bin/rtk` (`RTK_BINARY` in `scripts/local_env.py`), installed and verified by `scripts/bootstrap-toolchains.sh`. Use only the `rtk-oss` assets.
+- Environment (`base_environment()`): `rtk` on `PATH`, `RTK_TELEMETRY_DISABLED=1`, `RTK_DB_PATH=.local/environment/rtk/history.db`. `ENGINEER_DISABLE_RTK=1` turns the Pi rewrite off.
+- Eval: `python3 scripts/eval_rtk_savings.py [--runs N] [--json] [--sessions-dir DIR]` (tests: `scripts/test_eval_rtk_savings.py`) compares raw and rewritten commands on a synthetic repository for bytes, estimated tokens (`ceil(bytes/4)`), wall-clock overhead, exit codes and key facts, and with `--sessions-dir` counts the recorded Pi `bash` calls that `rtk rewrite` would compress (never executed; `falcon` paths skipped).
+- Measured (`rtk-oss` 1.3.0, 13 commands): 95,343 to 38,863 bytes (23,840 to 9,721 tokens), 59.2% saved (59.7% on the 11 RTK rewrites; `git status` 64.5%, `git log` 59.3%, `grep -rn` 78.2%, `pytest` 64-73%, `go test -v` 93-99%, dense `git diff` 0.8%, `python3 -m unittest` unfiltered); all exit codes and failure facts preserved; about 10 ms overhead. 49.1% of 2,663 recorded workspace `bash` calls (124 sessions) were eligible. Detail table: `docs/advanced.md#bash-output-compression-rtk`.
+
 ## Build and test commands
 
-- Toolchain bootstrap and submodule builds (`Go 1.27.4`, `Bun 1.3.14 / 1.4.4`, `gh 2.102.0`, `jq 1.7.1`):
+- Toolchain bootstrap and submodule builds (`Go 1.27.4`, `Bun 1.3.14 / 1.4.4`, `gh 2.102.0`, `jq 1.7.1`, `rtk-oss 1.3.0`):
   ```sh
   bash scripts/bootstrap-toolchains.sh
   bash scripts/build.sh agentsview kata

@@ -16,6 +16,7 @@ import { BRAINSTORMING_OVERRIDE, FINISHING_BRANCH_OVERRIDE, FORGE_WORKSPACE_SECT
 import { prEvidenceNote } from "./pr-evidence.ts";
 import { humanOnlyPublication, writesPrDescription } from "./publication-guard.ts";
 import { recoveryHint } from "./recovery.ts";
+import { rtkRewrite } from "./rtk.ts";
 import {
 	REVIEW_LOOP_PROMPT,
 	actionable,
@@ -31,6 +32,7 @@ import { containsBootstrap, readSkillName } from "./superpowers.ts";
 
 export { humanOnlyPublication } from "./publication-guard.ts";
 export { recoveryHint } from "./recovery.ts";
+export { rtkRewrite } from "./rtk.ts";
 export { parseReviewFindings, roborevInvocations } from "./roborev-budget.ts";
 export { isolateWritingSubagents } from "./subagents.ts";
 
@@ -395,7 +397,19 @@ export default function forgeWorkspaceExtension(pi: any): void {
 		const command = event?.toolName === "bash" ? event?.input?.command : undefined;
 		const action = typeof command === "string" ? humanOnlyPublication(command) : null;
 		if (!action) {
-			return typeof command === "string" ? guardReviewBudget(command, ctx) : undefined;
+			if (typeof command !== "string") {
+				return undefined;
+			}
+			// Gates see the command the agent wrote; RTK compression is the last step.
+			const blocked = await guardReviewBudget(command, ctx);
+			if (blocked) {
+				return blocked;
+			}
+			const compact = rtkRewrite(command);
+			if (compact) {
+				event.input.command = compact;
+			}
+			return undefined;
 		}
 		const label = "Merge a pull request";
 		if (ctx.hasUI && (await ctx.ui.confirm(`${label}? Human approval required`, command))) {

@@ -47,6 +47,13 @@ List live work with `kata list` or
   holds 26 USAi chat models; `USAI_MODEL_LIMITS` caps main Claude/Gemini at
   400k context and GPT Sol at 272k, each with 32k output.
 
+## Bash output compression
+
+RTK (`rtk-oss` 1.3.0, Apache-2.0) compresses Pi `bash` output through the Forge
+workspace extension after the publication and review-budget gates; the
+measured savings (59.2% fewer bytes on the synthetic eval, exit codes and
+failure facts preserved) are in `context/tools.md#rtk-bash-output-compression`.
+
 ## Standing gates
 
 - Kata closure is manual: `kata close` only after acceptance is met, with PR

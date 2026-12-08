@@ -51,6 +51,36 @@ if [[ "$("$jq_binary" --version)" != "jq-$jq_version" ]]; then
     exit 1
 fi
 
+# RTK (Apache-2.0 "rtk-oss" edition, hook core and command filters only). Never
+# bundle the mixed-license "rtk-<target>" or the "rtk-proxy-<target>" assets.
+rtk_version=1.3.0
+rtk_binary=".local/tools/rtk-$rtk_version/bin/rtk"
+if [[ ! -x "$rtk_binary" ]]; then
+    archive=".local/downloads/rtk-oss-${rtk_version}-x86_64-unknown-linux-musl.tar.gz"
+    curl --fail --location --silent --show-error --max-time 180 \
+        "https://github.com/rtk-ai/rtk/releases/download/v$rtk_version/rtk-oss-x86_64-unknown-linux-musl.tar.gz" \
+        -o "$archive"
+    printf '%s\n' \
+        "e24a74d05cc66fe7e4eaa31421198314bbb68ad434570141808c58ee2bf4035a  $archive" \
+        | sha256sum --check
+    rtk_stage="$(mktemp -d ".local/tools/.rtk-stage.XXXXXX")"
+    tar -xzf "$archive" -C "$rtk_stage" rtk LICENSE
+    if ! grep -q "Apache License" "$rtk_stage/LICENSE"; then
+        rm -rf "$rtk_stage"
+        echo "rtk-oss archive does not carry the Apache-2.0 license." >&2
+        exit 1
+    fi
+    mkdir -p ".local/tools/rtk-$rtk_version/bin"
+    mv "$rtk_stage/LICENSE" ".local/tools/rtk-$rtk_version/LICENSE"
+    mv "$rtk_stage/rtk" "$rtk_binary"
+    rm -rf "$rtk_stage"
+    chmod 755 "$rtk_binary"
+fi
+if [[ "$(RTK_TELEMETRY_DISABLED=1 "$rtk_binary" --version)" != "rtk $rtk_version" ]]; then
+    echo "rtk version mismatch in $rtk_binary." >&2
+    exit 1
+fi
+
 export npm_config_cache="$PWD/.local/cache/npm"
 mkdir -p .local/downloads .local/tools/go-1.27.4
 if [[ ! -x .local/tools/go-1.27.4/bin/go ]]; then
