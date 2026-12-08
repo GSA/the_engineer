@@ -1664,15 +1664,23 @@ def configure_tracking(copilot_dir, pi_dirs, archive_content):
     print(f"Archive policy: {archive_content}. Restart AgentsView to enable ingestion.")
 
 
-GUARDED_SOL_PRICE_AS = {
+USAI_PRICE_AS = {
+    "claude_4_6_sonnet": "claude-sonnet-4-6",
+    "claude_4_7_opus": "claude-opus-4-7",
+    "claude_4_8_opus": "claude-opus-4-8",
     "gpt-5.6-sol-latest-guardrails-defaultv2": "gpt-5.6-sol",
+    "gpt-6-luna-guardrails-high": "gpt-6-luna",
     "gpt-6-sol-latest-guardrails-defaultv2": "gpt-6-sol",
     "gpt-6.1-sol-latest-guardrails-defaultv2": "gpt-6.1-sol",
+    "gpt_5_2_default_v2": "gpt-5.2",
+    "gpt_5_4_default_v2": "gpt-5.4",
+    "gpt_5_5_default_v2": "gpt-5.5",
 }
+GUARDED_SOL_PRICE_AS = USAI_PRICE_AS
 
 
 def configure_agentsview_pricing():
-    """Price guarded USAi Sol deployments as their catalog models (needs `price_as` upstream)."""
+    """Price guarded and underscore USAi deployments as their catalog models."""
     path = STATE / "agentsview/config.toml"
     lock_fd = os.open(str(path) + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(lock_fd, "rb") as lock:
@@ -1683,7 +1691,7 @@ def configure_agentsview_pricing():
         text = private_read(path)
         existing = tomllib.loads(text).get("custom_model_pricing", {})
         suffix = ""
-        for model, target in GUARDED_SOL_PRICE_AS.items():
+        for model, target in USAI_PRICE_AS.items():
             if model in existing:
                 if existing[model] != {"price_as": target}:
                     raise RuntimeError(f"existing custom_model_pricing for {model} differs; review before changing it")
@@ -1693,7 +1701,7 @@ def configure_agentsview_pricing():
             updated = text + suffix
             tomllib.loads(updated)
             private_write(path, updated, replace=True)
-    print("AgentsView prices guarded Sol deployments as their base models; restart AgentsView to apply.")
+    print("AgentsView prices USAi guarded and underscore deployments as their base models; restart AgentsView to apply.")
 
 
 def agentsview_environment():
@@ -1705,6 +1713,9 @@ def agentsview_environment():
 
 def configure_private_pi_tracking():
     settings()
+    copilot = STATE / "copilot"
+    private_dir(copilot)
+    private_dir(copilot / "session-state")
     sessions = STATE / "pi/sessions"
     private_dir(sessions)
     path = STATE / "agentsview/config.toml"
@@ -1714,6 +1725,7 @@ def configure_private_pi_tracking():
         # Writers may already have created these with default permissions, so do not require 0700.
         Path(directory).mkdir(mode=0o700, parents=True, exist_ok=True)
     expected = {"archive_content": "usage", "agents": {
+        "copilot": {"dirs": [str(copilot)]},
         "pi": {"dirs": [str(sessions)]}, "direct-api": {"dirs": direct_api}}}
     lock_fd = os.open(str(path) + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(lock_fd, "rb") as lock:
@@ -1733,12 +1745,13 @@ def configure_private_pi_tracking():
             return
         if config and config != expected:
             raise RuntimeError("existing AgentsView settings require explicit tracking configuration; not overwritten")
-        private_write(path, 'archive_content = "usage"\n\n[agents.pi]\n'
+        private_write(path, 'archive_content = "usage"\n\n[agents.copilot]\n'
+                      f'dirs = {json.dumps([str(copilot)])}\n\n[agents.pi]\n'
                       f'dirs = {json.dumps([str(sessions)])}\n\n[agents.direct-api]\n'
                       f'dirs = {json.dumps(direct_api)}\n')
-        json_write(metadata, {"copilot_dir": None, "pi_dirs": [str(sessions)],
+        json_write(metadata, {"copilot_dir": str(copilot), "pi_dirs": [str(sessions)],
                               "archive_content": "usage"})
-    print("AgentsView configured offline for private Pi usage metadata only; no global sessions imported.")
+    print("AgentsView configured offline for private Copilot/Pi usage metadata only; no global sessions imported.")
 
 
 def systemd_quote(value):
