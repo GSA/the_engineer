@@ -492,6 +492,17 @@ def pi(args):
     os.execve(sys.executable, [sys.executable, script, *args.rest], env)
 
 
+def preflight(args):
+    """Run the read-only delivery preflight for the repository in the current directory."""
+    argv = [sys.executable, str(ROOT / "scripts/workflow-gates.py"), "preflight"]
+    for option in ("repo", "base", "kata", "workspace"):
+        if getattr(args, option):
+            argv += [f"--{option}", str(getattr(args, option))]
+    if args.json:
+        argv.append("--json")
+    return run(argv, env=child_env()).returncode == 0
+
+
 def copilot(args):
     command, env = copilot_env.copilot_launch(args.rest)
     os.execve(command[0], command, env)
@@ -596,6 +607,14 @@ def build_parser():
         launcher = commands.add_parser(name, help=text, add_help=False)
         launcher.add_argument("rest", nargs=argparse.REMAINDER)
         launcher.set_defaults(func=func)
+    check = commands.add_parser("preflight", help="check this repository is ready to push and open a PR "
+                                "(read-only; no model calls)")
+    check.add_argument("--repo", type=Path, help="repository to check (default: current directory)")
+    check.add_argument("--base", help="base ref (default: origin/main, else main)")
+    check.add_argument("--kata", help="Kata task reference (default: KATA_REF)")
+    check.add_argument("--workspace", help="Forge workspace ID (default: detected)")
+    check.add_argument("--json", action="store_true", help="print the machine-readable report")
+    check.set_defaults(func=preflight)
     upgrade = commands.add_parser("update", help="download the latest Engineer and rebuild")
     upgrade.add_argument("--copilot", choices=("yes", "no"), help=argparse.SUPPRESS)
     upgrade.add_argument("--dev-tools", choices=("yes", "no"), help=argparse.SUPPRESS)
