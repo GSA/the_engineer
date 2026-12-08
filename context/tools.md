@@ -89,6 +89,14 @@ review page (no Forge Reviews tab), reported as `GAP native-review-ui`.
   of Kata daemon reachability, the directory's Kata project binding and
   Librarian index freshness; prints a `fix:` line per failure (exit 1). Run it
   when a `kata` or `falcon-librarian` call fails before retrying.
+- `python3 scripts/workflow-gates.py preflight [--repo PATH] [--base REF]
+  [--kata REF] [--workspace ID] [--json]` (also `./engineer preflight`): one
+  read-only, model-free delivery readiness report; exit 0 ready, 1 blocked
+  (`scripts/preflight.py`, schema `engineer.preflight/v1`). It reuses
+  `check-plans`, `demo-capture.py classify`, `tool-health.py` checks, the
+  `forge-roborev-budget.json` budget file, `roborev job list`, `kata show` and
+  Forge's workspace and targets API, and enqueues, claims or registers
+  nothing. Run it once before `git push`; agents follow its `next_steps`.
 - `scripts/tool-failures.py`: mines Pi and Copilot session history for failed tool
   calls by tool and cause; the latest report and fixes are in
   `context/tool-failures.md`. The Forge extension appends a `Recovery:` line to

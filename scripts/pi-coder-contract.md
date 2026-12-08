@@ -39,6 +39,11 @@ https://github.com/kenn-io/constitution).
   `roborev respond` and targeted tests or `roborev review <sha>` of the fix
   commit, and record new findings on fix commits for the owner. When Pi flags a
   possible review loop, stop, summarize open findings and hand off.
+- Before pushing or opening a PR, run
+  `python3 scripts/workflow-gates.py preflight` (or `./engineer preflight`)
+  where that script exists: one read-only, model-free report of branch, tree,
+  plans, PR evidence, review and Kata/Forge readiness with `next_steps`; exit 1
+  means blocked.
 - Keep temporary specs and plans in ignored `.local/plans/` or Kata. Before
   delivery, put shipped usage in `README.md` and reusable agent usage in
   `context/`, then remove task-generated plans and confirm with

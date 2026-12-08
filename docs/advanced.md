@@ -453,6 +453,16 @@ guidance are in `context/demo-capture.md`.
   you confirm the call in the Pi UI; pushing a workspace branch and opening a
   PR never asks, including when the push follows a `cd` or a new branch in the
   same command.
+- **Check delivery readiness:** before pushing a branch or opening a PR, run
+  `./engineer preflight` (or `python3 scripts/workflow-gates.py preflight
+  [--repo PATH] [--base REF] [--kata REF] [--workspace ID] [--json]`). It is
+  read-only and makes no model calls. One report covers the branch (not
+  `main`), a clean tree, commits ahead of and behind the base (default
+  `origin/main`, falling back to `main`), the `pre-push` guard, temporary
+  plans, PR evidence needed for the change type, roborev coverage of `HEAD`
+  (including the branch review budget), Kata reachability and task, and Forge
+  workspace targets. It exits `0` when ready and `1` when a check fails, and
+  lists `next_steps`. `--json` prints `engineer.preflight/v1`.
 - **Run smoke tests:** stop the four services, run
   `python3 scripts/smoke.py --forge-binary forge/kenn-forge`,
   then start the services again. The smoke tests use the same ports, unless

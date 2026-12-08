@@ -643,6 +643,13 @@ class PreflightTests(unittest.TestCase):
         self.assertFalse(report["ready"])
         self.assertEqual(report["checks"][0]["name"], "git-repo")
 
+    def test_agent_policy_surfaces_name_the_preflight_command(self):
+        root = HERE.parent
+        for path in ("scripts/pi-coder-contract.md", "scripts/pi-extensions/forge-workspace/prompts.ts",
+                     "context/tools.md", "docs/advanced.md"):
+            with self.subTest(path=path):
+                self.assertIn("workflow-gates.py preflight", (root / path).read_text(encoding="utf-8"))
+
     def test_cli_json_and_exit_codes(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), unittest.mock.patch.object(
