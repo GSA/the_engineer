@@ -41,8 +41,9 @@ Engineer owns the stdlib-only cross-repository seam scanner
   tmux terminal sessions under `.local/environment/`.
 - `dist/`: lower-level source-build installer (`install.sh` / `install.py`)
   that `./engineer install` runs, plus the fresh-host acceptance container.
-- Owner-only Helix mirror/sync and OneDrive backup scripts live in the owner's
-  private `engineer-owner-tools` repository, not here.
+- Owner-only platform/workspace backups (`backup/`) live in the owner's private
+  `biggestbinary/owner-scripts` repository, and Helix mirror/sync scripts live
+  in `biggestbinary/helix-mirror`, not here.
 - `forge/`, `kata/`, `roborev/`, `agentsview/`, `superpowers/`: upstream source
   submodules (pinned commits; keep upstream checkouts clean unless maintaining
   an explicit tracked fork/build).

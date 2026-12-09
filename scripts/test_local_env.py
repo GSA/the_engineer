@@ -2679,6 +2679,7 @@ class AcceptanceTests(unittest.TestCase):
             local_env.accept_command_output("mcp")
         seed.assert_not_called()
         self.assertEqual(run.call_args.args[0], ["/usr/bin/pi", "mcp", "list"])
+        self.assertEqual(run.call_args.kwargs.get("cwd"), local_env.RUNTIME_ROOT)
 
 
 class HandoffTests(unittest.TestCase):

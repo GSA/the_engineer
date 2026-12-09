@@ -2224,7 +2224,7 @@ def accept_command_output(name):
         command, env = ["git", "-C", str(RUNTIME_ROOT), "submodule", "status"], None
     else:
         command, env = [verify_pi(settings(create=False)), "mcp", "list"], base_environment()
-    return subprocess.run(command, env=env, text=True, capture_output=True,
+    return subprocess.run(command, env=env, cwd=RUNTIME_ROOT, text=True, capture_output=True,
                           check=True, timeout=180).stdout
 
 

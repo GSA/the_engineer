@@ -1077,7 +1077,17 @@ class InstallerTests(unittest.TestCase):
             env={**os.environ, "PATH": str(empty)}, text=True, capture_output=True,
         )
         self.assertEqual(result.returncode, 1)
-        self.assertIn("Python 3.11+", result.stderr)
+        self.assertIn("Python 3.14+", result.stderr)
+
+    def test_python_floor_below_3_14_is_reported(self):
+        with patch.object(installer.shutil, "which", return_value="/fake/tool"), \
+                patch.object(installer, "capture", side_effect=lambda command, **kw:
+                             "v26.9.0" if command[0] == "node" else installer.PI_VERSION), \
+                patch.object(installer, "check_c_toolchain"), \
+                patch.object(installer.importlib.util, "find_spec", return_value=object()), \
+                patch.object(installer.sys, "version_info", (3, 12, 0, "final", 0)):
+            errors = installer.prerequisites(None)
+        self.assertTrue(any("Python 3.14+" in error for error in errors), errors)
 
     def test_real_private_setup_and_agentsview_startup(self):
         root = Path(__file__).resolve().parent.parent

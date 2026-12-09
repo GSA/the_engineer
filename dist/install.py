@@ -208,8 +208,8 @@ def prerequisites(corpus, librarian_executable=None, librarian_reader=None,
         errors.append("This release supports Linux x86_64 only (Ubuntu/WSL).")
     missing = {tool for tool in TOOLS if shutil.which(tool) is None}
     errors.extend(f"Missing {tool}; install: {TOOLS[tool]}" for tool in TOOLS if tool in missing)
-    if sys.version_info < (3, 11):
-        errors.append("Python 3.11+ is required; use Ubuntu 24.04+ or an approved newer Python.")
+    if sys.version_info < (3, 14):
+        errors.append("Python 3.14+ is required; use Ubuntu 26.04+ or an approved newer Python.")
     else:
         try:
             check_python_venv()
