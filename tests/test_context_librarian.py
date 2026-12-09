@@ -83,3 +83,31 @@ class LibrarianTests(unittest.IsolatedAsyncioTestCase):
         self.write_shim(self.fixture, CONTEXT_TEST_MODE='large')
         async with LibrarianClient.open(self.binding, Limits(max_bytes=4096)) as client:
             with self.assertRaises(ProviderError): await client.get('doc.md#section')
+
+    async def test_superseded_response_or_tool_error_surfaces_replacement_locators(self):
+        self.write_shim(self.fixture, CONTEXT_TEST_MODE='superseded')
+        async with LibrarianClient.open(self.binding, Limits()) as client:
+            with self.assertRaises(ProviderError) as ctx:
+                await client.get('data/extractions/.local/D2/abc/extraction.json#overview')
+        self.assertEqual(ctx.exception.status, 'superseded')
+        self.assertEqual(ctx.exception.details['superseded_by_receipt'], 'D3')
+        self.assertEqual(ctx.exception.details['reread_locators'],
+                         ['data/extractions/.local/D3/def/extraction.json#overview'])
+        self.assertEqual(ctx.exception.details['published_at'], '2026-12-09T00:00:00Z')
+
+        self.write_shim(self.fixture, CONTEXT_TEST_MODE='superseded_error')
+        async with LibrarianClient.open(self.binding, Limits()) as client:
+            with self.assertRaises(ProviderError) as ctx2:
+                await client.get('data/extractions/.local/D2/abc/extraction.json#overview')
+        self.assertEqual(ctx2.exception.status, 'superseded')
+        self.assertEqual(ctx2.exception.details['superseded_by_receipt'], 'D4')
+        self.assertEqual(ctx2.exception.details['reread_locators'],
+                         ['data/extractions/.local/D4/ghi/extraction.json#overview'])
+
+    async def test_revoked_without_replacement_stays_missing(self):
+        self.write_shim(self.fixture, CONTEXT_TEST_MODE='revoked')
+        async with LibrarianClient.open(self.binding, Limits()) as client:
+            with self.assertRaises(ProviderError) as ctx:
+                await client.get('data/extractions/.local/D2/abc/extraction.json#overview')
+        self.assertEqual(ctx.exception.status, 'missing')
+        self.assertEqual(ctx.exception.details, {})

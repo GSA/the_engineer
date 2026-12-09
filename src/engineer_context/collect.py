@@ -67,7 +67,11 @@ async def collect_with_clients(config, request, librarian):
             if business_error: raise business_error
             entry['response']=await librarian.get(item['locator'])
         except ProviderError as error:
-            packet['issues'].append(dict(provider='librarian',scope=index,required=item['required'],status=error.status,reason=error.reason))
+            issue=dict(provider='librarian',scope=index,required=item['required'],status=error.status,reason=error.reason)
+            if error.status=='superseded' and error.details:
+                for key in ('superseded_by_receipt','reread_locators','published_at'):
+                    if key in error.details: issue[key]=copy.deepcopy(error.details[key])
+            packet['issues'].append(issue)
             if item['required']: packet['readiness']='blocked'
         packet['business'].append(entry)
     sealed=seal_packet(packet)
