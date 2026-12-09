@@ -871,6 +871,20 @@ def _sync_intake_toml_ticket_header(intake_path, new_source):
     _replace_private(intake_path, text.encode("utf-8"))
 
 
+def _intake_matches_provenance(intake_ticket, prov):
+    if intake_ticket.get("source_sha256") != prov.get("sha256"):
+        return False
+    if prov.get("collector_receipt_id") and intake_ticket.get("collector_receipt_id") != prov.get("collector_receipt_id"):
+        return False
+    if (
+        "upstream_version" in intake_ticket
+        and prov.get("upstream_version") is not None
+        and intake_ticket.get("upstream_version") != prov.get("upstream_version")
+    ):
+        return False
+    return True
+
+
 def cmd_refresh(args):
     intake_path = _resolve_intake_path(args.intake)
     ticket_dir = intake_path.parent
@@ -914,11 +928,11 @@ def cmd_refresh(args):
     if intake_path.is_file():
         intake_doc = tomllib.loads(intake_path.read_text())
         intake_ticket = intake_doc.get("ticket", {})
-        if intake_ticket.get("source_sha256") != old_source["provenance"].get("sha256"):
+        if not _intake_matches_provenance(intake_ticket, old_source["provenance"]):
             if old_source.get("approved_baseline"):
                 baseline_source = old_source["approved_baseline"]
-                intake_matches_baseline = (
-                    intake_ticket.get("source_sha256") == baseline_source["provenance"].get("sha256")
+                intake_matches_baseline = _intake_matches_provenance(
+                    intake_ticket, baseline_source["provenance"]
                 )
             else:
                 intake_matches_baseline = False
@@ -1003,17 +1017,7 @@ def load_intake(path):
                 problems.append(f"collector receipt verification failed: {exc}")
             if ticket_digest != prov.get("sha256") or receipt_digest != prov.get("receipt_sha256"):
                 problems.append("ticket.json or collector-receipt.json no longer matches its recorded sha256")
-            stale_sha = ticket.get("source_sha256") != prov.get("sha256")
-            stale_rcpt = (
-                "collector_receipt_id" in ticket
-                and ticket.get("collector_receipt_id") != prov.get("collector_receipt_id")
-            )
-            stale_ver = (
-                "upstream_version" in ticket
-                and prov.get("upstream_version") is not None
-                and ticket.get("upstream_version") != prov.get("upstream_version")
-            )
-            if stale_sha or stale_rcpt or stale_ver:
+            if not _intake_matches_provenance(ticket, prov):
                 if (source.get("refresh") or {}).get("needs_reapproval"):
                     problems.append(
                         f"ticket was refreshed to receipt {prov.get('collector_receipt_id')} "
@@ -1211,17 +1215,39 @@ def create_args(task, source, recorded, body_path):
     return args + ["--json"]
 
 
-def _save_recorded_log(log_path, source, recorded):
+def _provenance_stamp(source):
     prov = source["provenance"]
+    ticket = source["ticket"]
+    return {
+        "source_sha256": prov["sha256"],
+        "upstream_version": prov.get("upstream_version") or ticket.get("updated") or None,
+        "collector_receipt_id": prov.get("collector_receipt_id"),
+    }
+
+
+def _save_recorded_log(log_path, source, recorded, task_provenance, all_tasks, previous_log):
+    current_stamp = _provenance_stamp(source)
+    all_synced = all(
+        t["id"] in recorded and task_provenance.get(t["id"]) == current_stamp
+        for t in all_tasks
+    )
     payload = {
         "ticket": source["ticket"]["key"],
-        "source_sha256": prov["sha256"],
         "tasks": recorded,
+        "task_provenance": task_provenance,
     }
-    if prov.get("upstream_version"):
-        payload["upstream_version"] = prov["upstream_version"]
-    if prov.get("collector_receipt_id"):
-        payload["collector_receipt_id"] = prov["collector_receipt_id"]
+    if all_synced:
+        payload["source_sha256"] = current_stamp["source_sha256"]
+        if current_stamp["upstream_version"]:
+            payload["upstream_version"] = current_stamp["upstream_version"]
+        if current_stamp["collector_receipt_id"]:
+            payload["collector_receipt_id"] = current_stamp["collector_receipt_id"]
+    elif "source_sha256" in previous_log:
+        payload["source_sha256"] = previous_log["source_sha256"]
+        if "upstream_version" in previous_log:
+            payload["upstream_version"] = previous_log["upstream_version"]
+        if "collector_receipt_id" in previous_log:
+            payload["collector_receipt_id"] = previous_log["collector_receipt_id"]
     log_path.write_text(json.dumps(payload, indent=2) + "\n")
 
 
@@ -1235,13 +1261,28 @@ def cmd_record(args):
     log_path = path.parent / "recorded.json"
     log = json.loads(log_path.read_text()) if log_path.exists() else {"tasks": {}}
     recorded = log["tasks"]
-    prov = source["provenance"]
-    source_changed = bool(log.get("source_sha256") and log.get("source_sha256") != prov["sha256"])
+    current_stamp = _provenance_stamp(source)
+    fallback_stamp = (
+        {
+            "source_sha256": log.get("source_sha256"),
+            "upstream_version": log.get("upstream_version"),
+            "collector_receipt_id": log.get("collector_receipt_id"),
+        }
+        if "source_sha256" in log
+        else None
+    )
+    task_provenance = dict(log.get("task_provenance") or {})
+    if fallback_stamp is not None:
+        for tid in recorded:
+            task_provenance.setdefault(tid, dict(fallback_stamp))
+    all_tasks = ordered(intake["task"])
 
-    for task in ordered(intake["task"]):
-        if task["id"] in recorded:
-            ref = recorded[task["id"]]
-            if source_changed:
+    for task in all_tasks:
+        tid = task["id"]
+        if tid in recorded:
+            ref = recorded[tid]
+            prev_stamp = task_provenance.get(tid)
+            if prev_stamp is not None and prev_stamp != current_stamp:
                 commands = [["kata", "meta", "set", ref, k, v] for k, v in jira_meta(task, source).items()]
                 if not args.apply:
                     for argv in commands:
@@ -1250,11 +1291,13 @@ def cmd_record(args):
                 for argv in commands:
                     result = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                     if result.returncode != 0:
-                        print(f"error: {task['id']}: {shlex.join(argv[:3])} failed: {result.stderr.strip()}", file=sys.stderr)
+                        print(f"error: {tid}: {shlex.join(argv[:3])} failed: {result.stderr.strip()}", file=sys.stderr)
                         return 1
-                print(f"{task['id']}: updated metadata on {ref}")
+                task_provenance[tid] = dict(current_stamp)
+                _save_recorded_log(log_path, source, recorded, task_provenance, all_tasks, log)
+                print(f"{tid}: updated metadata on {ref}")
             else:
-                print(f"{task['id']}: already recorded as {ref}")
+                print(f"{tid}: already recorded as {ref}")
             continue
         if task.get("adopt"):
             deps = [recorded.get(dep, f"<{dep}>") for dep in task.get("depends_on", [])]
@@ -1267,11 +1310,12 @@ def cmd_record(args):
             for argv in commands:
                 result = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                 if result.returncode != 0:
-                    print(f"error: {task['id']}: {shlex.join(argv[:3])} failed: {result.stderr.strip()}", file=sys.stderr)
+                    print(f"error: {tid}: {shlex.join(argv[:3])} failed: {result.stderr.strip()}", file=sys.stderr)
                     return 1
-            recorded[task["id"]] = task["adopt"]
-            _save_recorded_log(log_path, source, recorded)
-            print(f"{task['id']}: adopted {task['adopt']}")
+            recorded[tid] = task["adopt"]
+            task_provenance[tid] = dict(current_stamp)
+            _save_recorded_log(log_path, source, recorded, task_provenance, all_tasks, log)
+            print(f"{tid}: adopted {task['adopt']}")
             continue
         body_path = write_body(path, task, intake, source)
         argv = create_args(task, source, recorded, body_path)
@@ -1280,14 +1324,13 @@ def cmd_record(args):
             continue
         result = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         if result.returncode != 0:
-            print(f"error: {task['id']}: kata create failed: {result.stderr.strip()}", file=sys.stderr)
+            print(f"error: {tid}: kata create failed: {result.stderr.strip()}", file=sys.stderr)
             return 1
         short_id = json.loads(result.stdout)["issue"]["short_id"]
-        recorded[task["id"]] = f"{task['project']}#{short_id}"
-        _save_recorded_log(log_path, source, recorded)
-        print(f"{task['id']}: created {recorded[task['id']]}")
-    if args.apply and source_changed:
-        _save_recorded_log(log_path, source, recorded)
+        recorded[tid] = f"{task['project']}#{short_id}"
+        task_provenance[tid] = dict(current_stamp)
+        _save_recorded_log(log_path, source, recorded, task_provenance, all_tasks, log)
+        print(f"{tid}: created {recorded[tid]}")
     if not args.apply:
         print("# dry run: rerun with --apply to create these tasks", file=sys.stderr)
     return 0

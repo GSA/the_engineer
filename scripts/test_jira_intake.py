@@ -791,6 +791,164 @@ class CollectorIntakeTests(unittest.TestCase):
         finally:
             os.environ["PATH"] = old_path
 
+    def test_handling_only_refresh_preserves_reapproval_and_updates_meta_when_ticket_sha_unchanged(self):
+        bundle_v1, ticket, receipt_v1 = self.write_bundle(
+            name="bundle-v1",
+            receipt_id="rcpt-111111111111111111111111",
+            updated="2026-12-09T10:00:00Z",
+        )
+        code, _, err = run_main("init", "--collector-bundle", str(bundle_v1), "--dir", str(self.out))
+        self.assertEqual(code, 0, err)
+        intake_path = self.out / "DEMO-7" / "intake.toml"
+        intake_path.write_text(intake_path.read_text() + APPROVED_TASKS)
+
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        log = self.root / "kata.log"
+        fake = bin_dir / "kata"
+        fake.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            f"open({str(log)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+            "if sys.argv[1] == 'create':\n"
+            "    print(json.dumps({'issue': {'short_id': 'ab01'}}))\n"
+        )
+        fake.chmod(0o755)
+        old_path = os.environ["PATH"]
+        os.environ["PATH"] = f"{bin_dir}{os.pathsep}{old_path}"
+        try:
+            code, _, err = run_main("record", str(intake_path), "--apply")
+            self.assertEqual(code, 0, err)
+
+            # v2 has identical ticket.json bytes (same SHA-256), but CUI handling markings changed
+            ticket_bytes = (bundle_v1 / "ticket.json").read_bytes()
+            receipt_v2, _ = make_collector_receipt(
+                ticket,
+                ticket_bytes,
+                receipt_id="rcpt-222222222222222222222222",
+                observed_at="2026-12-10T12:00:00Z",
+                cui=True,
+                markings=["CUI//SP-PRVCY"],
+            )
+            bundle_v2 = self.root / ".local" / "bundle-v2-handling"
+            bundle_v2.mkdir(parents=True)
+            (bundle_v2 / "ticket.json").write_bytes(ticket_bytes)
+            (bundle_v2 / "collector-receipt.json").write_text(json.dumps(receipt_v2, indent=2, sort_keys=True) + "\n")
+
+            # First and second refresh must both keep needs_reapproval=True even though ticket.json SHA is unchanged
+            code, _, err = run_main("refresh", str(intake_path), "--collector-bundle", str(bundle_v2))
+            self.assertEqual(code, 0, err)
+            code, _, err = run_main("refresh", str(intake_path), "--collector-bundle", str(bundle_v2))
+            self.assertEqual(code, 0, err)
+            refresh_info = json.loads((self.out / "DEMO-7" / "refresh.json").read_text())
+            self.assertTrue(refresh_info["needs_reapproval"])
+            self.assertIn("handling", refresh_info["changed_fields"])
+            code, _, err = run_main("check", str(intake_path))
+            self.assertEqual(code, 1)
+
+            # Acknowledge the new receipt in intake.toml and verify record updates collector.receipt_id
+            intake_path.write_text(
+                intake_path.read_text().replace(receipt_v1["receipt_id"], receipt_v2["receipt_id"])
+            )
+            log.write_text("")
+            code, out, err = run_main("record", str(intake_path), "--apply")
+            self.assertEqual(code, 0, err)
+            self.assertIn("updated metadata", out)
+            calls = [json.loads(line) for line in log.read_text().splitlines()]
+            meta_updates = {(c[2], c[3]): c[4] for c in calls if c[:2] == ["meta", "set"]}
+            self.assertEqual(meta_updates[("demo-backend#ab01", "collector.receipt_id")], receipt_v2["receipt_id"])
+        finally:
+            os.environ["PATH"] = old_path
+
+    def test_record_partial_failure_during_refresh_sync_retries_remaining_tasks(self):
+        bundle_v1, _, receipt_v1 = self.write_bundle(
+            name="bundle-v1",
+            receipt_id="rcpt-111111111111111111111111",
+            updated="2026-12-09T10:00:00Z",
+        )
+        code, _, err = run_main("init", "--collector-bundle", str(bundle_v1), "--dir", str(self.out))
+        self.assertEqual(code, 0, err)
+        intake_path = self.out / "DEMO-7" / "intake.toml"
+        intake_path.write_text(intake_path.read_text() + APPROVED_TASKS)
+
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        log = self.root / "kata.log"
+        fail_flag = self.root / "fail_t2_meta"
+        fake = bin_dir / "kata"
+        fake.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, pathlib, sys\n"
+            f"log_path = pathlib.Path({str(log)!r})\n"
+            f"fail_flag = pathlib.Path({str(fail_flag)!r})\n"
+            "with log_path.open('a') as fh:\n"
+            "    fh.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+            "if sys.argv[1] == 'create':\n"
+            "    print(json.dumps({'issue': {'short_id': 'ab01'}}))\n"
+            "elif sys.argv[1:3] == ['meta', 'set'] and sys.argv[3] == 'demo-frontend#ab01' and fail_flag.exists():\n"
+            "    sys.stderr.write('simulated meta failure on T2\\n')\n"
+            "    sys.exit(1)\n"
+        )
+        fake.chmod(0o755)
+        old_path = os.environ["PATH"]
+        os.environ["PATH"] = f"{bin_dir}{os.pathsep}{old_path}"
+        try:
+            # Record T2 initially, while T0 is added later in v2 before T2 in dependency order
+            code, _, err = run_main("record", str(intake_path), "--apply")
+            self.assertEqual(code, 0, err)
+
+            bundle_v2, _, receipt_v2 = self.write_bundle(
+                name="bundle-v2",
+                receipt_id="rcpt-222222222222222222222222",
+                observed_at="2026-12-10T12:00:00Z",
+                updated="2026-12-10T11:55:00Z",
+                summary="Updated summary for v2",
+            )
+            code, _, err = run_main("refresh", str(intake_path), "--collector-bundle", str(bundle_v2))
+            self.assertEqual(code, 0, err)
+            ticket_dir = self.out / "DEMO-7"
+            refresh_info = json.loads((ticket_dir / "refresh.json").read_text())
+            new_source = json.loads((ticket_dir / "source.json").read_text())
+            new_task = textwrap.dedent(
+                """
+                [[task]]
+                id = "T0"
+                project = "demo-db"
+                title = "Add schema migration"
+                outcome = "Database table stores retired state."
+                acceptance = ["Migration runs cleanly."]
+                approved_by = "owner"
+                approved_at = "2026-12-10"
+                """
+            )
+            updated_toml = (
+                intake_path.read_text()
+                .replace(refresh_info["previous_sha256"], new_source["provenance"]["sha256"])
+                .replace(receipt_v1["receipt_id"], receipt_v2["receipt_id"])
+                .replace("2026-12-09T10:00:00Z", "2026-12-10T11:55:00Z")
+                .replace("[[task]]\nid = \"T1\"", new_task.strip() + "\n\n[[task]]\nid = \"T1\"")
+            )
+            intake_path.write_text(updated_toml)
+
+            # Fail during T2 metadata update after T0 is newly created and T1 is updated
+            fail_flag.write_text("1")
+            code, _, err = run_main("record", str(intake_path), "--apply")
+            self.assertEqual(code, 1)
+            self.assertIn("simulated meta failure on T2", err)
+
+            # Remove failure condition and retry: T0 and T1 must not be recreated, and T2 must be updated to v2
+            fail_flag.unlink()
+            log.write_text("")
+            code, out, err = run_main("record", str(intake_path), "--apply")
+            self.assertEqual(code, 0, err)
+            self.assertIn("T2: updated metadata on demo-frontend#ab01", out)
+            calls = [json.loads(line) for line in log.read_text().splitlines()]
+            self.assertFalse(any(c[0] == "create" for c in calls))
+            meta_updates = {(c[2], c[3]): c[4] for c in calls if c[:2] == ["meta", "set"]}
+            self.assertEqual(meta_updates[("demo-frontend#ab01", "collector.receipt_id")], receipt_v2["receipt_id"])
+        finally:
+            os.environ["PATH"] = old_path
+
 
 
 
