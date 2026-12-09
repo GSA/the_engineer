@@ -5,26 +5,53 @@ Jira tickets reach Kata through a manual, human-approved intake.
 
 ## Access path
 
-- Input is one single-issue Jira XML export supplied by the owner, or another
-  read path the owner explicitly approves. Record that path with
-  `init --access-path`.
+- Input is a validated `the_collector` ticket bundle (`init --collector-bundle <dir>`
+  from `collector export jira-ticket`), a `collector.bucket/v1` receipt
+  (`init --collector-bucket <dir> --key <KEY> [--receipt <ID>]`), or a single-issue
+  Jira XML export (`init <export.xml> --access-path ...`) as an offline fallback.
 - Follow the VDI export restriction and approved model and data routes. Use
-  only exports that already reached the workstation by an approved route.
+  only exports and Collector buckets that already reached the workstation by an
+  approved route.
 
 ## Retained source and provenance
 
 `init` writes `.local/jira-intake/<KEY>/` (directory `0700`, files `0600`) and
 refuses any destination Git would track:
 
-- `source.xml`: the export, byte for byte.
-- `source.json`: key, URL, summary, type, status, parent, dates, original
-  description and acceptance criteria (HTML and plain text), custom fields, and
-  provenance (access path, file name, SHA-256, retention time).
-- `intake.toml`: the decomposition draft, opening with the original text as
+- `ticket.json` and `collector-receipt.json` (for Collector intakes) or
+  `source.xml` (for offline XML exports): the verified source, byte for byte.
+- `source.md`: Markdown rendering of the ticket fields, acceptance criteria, and
   comments.
+- `source.json`: key, URL, summary, type, status, parent, dates, original
+  description, acceptance criteria, custom fields, comments, and provenance
+  (`access_path`, `sha256`, `upstream_version`, `collector_receipt_id`,
+  `origin`, `handling`, `attachments`, retention time).
+- `intake.toml`: the decomposition draft, opening with `[ticket]` provenance
+  (`key`, `url`, `source_sha256`, `upstream_version`, `collector_receipt_id`)
+  and the original text as comments.
 
-`check` and `record` fail if `source.xml` no longer matches its SHA-256. Keep
-ticket text out of Git, chat and logs.
+`check` and `record` fail if the retained source or `collector-receipt.json`
+digests no longer match. Keep ticket text out of Git, chat and logs.
+
+## Revision refresh (`refresh`)
+
+When a newer Collector receipt arrives for `<KEY>`, run:
+
+```sh
+scripts/jira-intake.py refresh .local/jira-intake/<KEY>/intake.toml \
+  --collector-bucket <bucket-dir>
+```
+
+(or `--collector-bundle <dir>`). `refresh` verifies the new receipt's digests,
+writes a private field/comment/attachment diff to `refresh-diff.md` and
+structured metadata to `refresh.json`, and checks whether material fields,
+comments, attachments, or handling markings changed:
+
+- Material changes flag `needs_reapproval = true`; `check` and `record` refuse
+  to proceed until a human reviews `refresh-diff.md` and updates `[ticket]` in
+  `intake.toml`.
+- Non-material metadata updates advance `[ticket]` provenance automatically
+  without requiring re-approval.
 
 ## Refinement record (`intake.toml`)
 
@@ -44,19 +71,23 @@ assumptions live beside them.
 
 ## Recording tasks
 
-- `check` reports every gap: no tasks, missing approval, unknown or cyclic
-  dependencies, unapproved refinements, unresolved blocking questions.
+- `check` reports every gap: no tasks, missing approval, unapproved revision
+  refresh, unknown or cyclic dependencies, unapproved refinements, unresolved
+  blocking questions.
 - `record` prints the `kata create` commands in dependency order; `--apply`
-  runs them. Each task gets `jira.key`, `jira.url`, `jira.source_sha256` and
-  `jira.intake_task` metadata, an idempotency key `jira-<KEY>-<task id>`, and
-  `--blocked-by` links to its dependencies. Task bodies go to private
-  `bodies/<task id>.md` files passed with `--body-file`, so previews print no
-  ticket text.
+  runs them. Each task gets `jira.key`, `jira.url`, `jira.source_sha256`,
+  `jira.intake_task`, `jira.upstream_version`, and `collector.receipt_id`
+  metadata, an idempotency key `jira-<KEY>-<task id>`, and `--blocked-by` links
+  to its dependencies. Task bodies go to private `bodies/<task id>.md` files
+  passed with `--body-file`, so previews print no ticket text.
 - A task with `adopt = "<project>#<short id>"` attaches the intake to an
   existing Kata task instead of creating one: `record` sets the same `jira.*`
-  metadata on it and appends the approved body as a comment. An optional
-  `pull_request` URL is recorded as `jira.pull_request` and in the body. `recorded.json` maps intake task
-  ids to Kata refs, so a rerun skips tasks already created.
+  and `collector.receipt_id` metadata on it and appends the approved body as a
+  comment. Re-running `record --apply` after a re-approved `refresh` updates
+  `jira.*` and `collector.receipt_id` metadata on previously recorded tasks.
+  An optional `pull_request` URL is recorded as `jira.pull_request` and in the
+  body. `recorded.json` maps intake task ids to Kata refs, so a rerun skips
+  tasks already created.
 
 ## Grounding and launch
 
