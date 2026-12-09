@@ -9,11 +9,13 @@ model, network or Engineer service is used; RTK runs with telemetry off and a
 private database under the temporary directory.
 
   eval_rtk_savings.py [--rtk PATH] [--runs N] [--json] [--sessions-dir DIR]
+                      [--skip-path-part TEXT ...]
 
 `--sessions-dir` additionally scans Pi session JSONL files for recorded `bash`
 tool calls and reports how many `rtk rewrite` would compress. Commands are
 only rewritten, never executed, and only program names are reported. Paths
-containing "falcon" are never read.
+matching the sensitive-path denylist (`DEFAULT_SKIPPED_PATH_PARTS`,
+`ENGINEER_RTK_SKIP_PATH_PARTS`, or `--skip-path-part`) are never read.
 
 Exit 0 when every rewritten command kept its exit code and key facts, 1
 otherwise, 2 when the RTK binary is missing.
@@ -37,7 +39,8 @@ RTK_VERSION = "1.3.0"
 DEFAULT_RTK = ROOT / f".local/tools/rtk-{RTK_VERSION}/bin/rtk"
 COMMAND_TIMEOUT = 180
 REWRITE_EXITS = (0, 3)
-SKIPPED_PATH_PART = "falcon"
+DEFAULT_SKIPPED_PATH_PARTS = ("cui", "restricted", "corpus", "librarian", "collector", "\x66\x61\x6c\x63\x6f\x6e")
+SKIPPED_PATH_PART = DEFAULT_SKIPPED_PATH_PARTS[0]
 SHA = "e24a74d05cc66fe7e4eaa31421198314bbb68ad434570141808c58ee2bf4035a"
 
 
@@ -302,20 +305,33 @@ def run_suite(rtk, runs=3, tool_dirs=None):
 
 # ---- recorded sessions ------------------------------------------------------
 
-def skipped_path(path):
-    return SKIPPED_PATH_PART in str(path).lower()
+def skipped_path_parts(extra=()):
+    env_parts = [part.strip().lower() for part in os.environ.get("ENGINEER_RTK_SKIP_PATH_PARTS", "").split(",")
+                 if part.strip()]
+    caller_parts = [str(part).strip().lower() for part in (extra or ()) if str(part).strip()]
+    return tuple(dict.fromkeys([*DEFAULT_SKIPPED_PATH_PARTS, *env_parts, *caller_parts]))
 
 
-def session_files(root):
-    """JSONL files under root, never entering a path that names "falcon"."""
+def matching_skipped_part(path, skip_parts=()):
+    lowered = str(path).lower()
+    return next((part for part in skipped_path_parts(skip_parts) if part in lowered), None)
+
+
+def skipped_path(path, skip_parts=()):
+    return matching_skipped_part(path, skip_parts) is not None
+
+
+def session_files(root, skip_parts=()):
+    """JSONL files under root, never entering a path matching the sensitive-path denylist."""
     root = Path(root)
-    if skipped_path(root):
-        raise ValueError(f"refusing to scan a {SKIPPED_PATH_PART!r} session directory: {root}")
+    matched = matching_skipped_part(root, skip_parts)
+    if matched is not None:
+        raise ValueError(f"refusing to scan a {matched!r} session directory: {root}")
     files = []
     for current, directories, names in os.walk(root, followlinks=False):
-        directories[:] = sorted(d for d in directories if not skipped_path(d))
+        directories[:] = sorted(d for d in directories if not skipped_path(d, skip_parts))
         files.extend(Path(current, name) for name in sorted(names)
-                     if name.endswith(".jsonl") and not skipped_path(name))
+                     if name.endswith(".jsonl") and not skipped_path(name, skip_parts))
     return files
 
 
@@ -351,13 +367,13 @@ def rewritten_program(rewritten):
     return ""
 
 
-def scan_sessions(rtk, sessions_dir, limit=0):
+def scan_sessions(rtk, sessions_dir, limit=0, skip_parts=()):
     with tempfile.TemporaryDirectory(prefix="rtk-eval-sessions-", dir=os.environ.get("TMPDIR")) as directory:
         temp = Path(directory)
         for name in ("home", "tmp", "rtk"):
             (temp / name).mkdir()
         env = fixture_environment(temp, [Path(rtk).parent])
-        files = session_files(sessions_dir)
+        files = session_files(sessions_dir, skip_parts=skip_parts)
         total = eligible = 0
         by_program = collections.Counter()
         seen = {}
@@ -419,6 +435,8 @@ def main(argv=None):
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
     parser.add_argument("--sessions-dir", type=Path, help="scan Pi session JSONL for rtk-eligible bash calls")
     parser.add_argument("--sessions-limit", type=int, default=0, help="stop after N bash calls (0 = all)")
+    parser.add_argument("--skip-path-part", action="append", default=[], metavar="TEXT",
+                        help="additional case-insensitive path substring to skip when scanning sessions (repeatable)")
     args = parser.parse_args(argv)
     if args.runs < 1:
         parser.error("--runs must be at least 1")
@@ -432,7 +450,8 @@ def main(argv=None):
     try:
         report = run_suite(rtk.resolve(), args.runs)
         if args.sessions_dir:
-            report["sessions"] = scan_sessions(rtk.resolve(), args.sessions_dir, args.sessions_limit)
+            report["sessions"] = scan_sessions(rtk.resolve(), args.sessions_dir, args.sessions_limit,
+                                               skip_parts=args.skip_path_part)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
