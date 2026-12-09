@@ -150,23 +150,28 @@ class HealthTests(unittest.TestCase):
     def test_index_not_configured_is_skipped_and_does_not_fail(self):
         results = health.run_checks(server=self.url, cwd=self.bound(), project=None, index=None)
         self.assertTrue(self.by_name(results)["index"]["skipped"])
+        self.assertIn("no Librarian MCP server", self.by_name(results)["index"]["detail"])
         self.assertEqual(health.exit_code(results), 0)
 
     def test_index_config_comes_from_the_pi_mcp_file(self):
         root = self.tmp / "lib"
         (root / ".venv/bin").mkdir(parents=True)
         mcp = self.tmp / "mcp.json"
-        mcp.write_text(json.dumps({"mcpServers": {"falcon-librarian": {
-            "command": str(root / ".venv/bin/librarian-mcp"),
-            "args": ["--root", str(root), "--manifest", str(root / "sel.json")]}}}))
-        self.assertEqual(health.index_from_mcp(mcp), {
-            "python": str(root / ".venv/bin/python"), "root": str(root), "manifest": str(root / "sel.json")})
+        for server_name in ("the-librarian", "team-librarian", "custom-provider"):
+            with self.subTest(server_name=server_name):
+                mcp.write_text(json.dumps({"mcpServers": {
+                    "kata": {"command": "/bin/kata", "args": ["mcp", "serve"]},
+                    server_name: {
+                        "command": str(root / ".venv/bin/librarian-mcp"),
+                        "args": ["--root", str(root), "--manifest", str(root / "sel.json")]}}}))
+                self.assertEqual(health.index_from_mcp(mcp), {
+                    "python": str(root / ".venv/bin/python"), "root": str(root), "manifest": str(root / "sel.json")})
         self.assertIsNone(health.index_from_mcp(self.tmp / "missing.json"))
 
     def test_index_config_without_a_manifest_is_still_checked(self):
         root = self.tmp / "lib"
         mcp = self.tmp / "mcp.json"
-        mcp.write_text(json.dumps({"mcpServers": {"falcon-librarian": {
+        mcp.write_text(json.dumps({"mcpServers": {"the-librarian": {
             "command": str(root / ".venv/bin/librarian-mcp"), "args": ["--root", str(root)]}}}))
         index = health.index_from_mcp(mcp)
         self.assertEqual(index["root"], str(root))

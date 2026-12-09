@@ -132,9 +132,20 @@ def manifest_args(index):
     return ["--manifest", index["manifest"]] if index.get("manifest") else []
 
 
+LIBRARIAN_MCP_SERVER = "the-librarian"
+LIBRARIAN_COMMANDS = ("librarian-mcp", "qualified-context-mcp")
+
+
+def is_librarian_server(name, server):
+    if not isinstance(server, dict):
+        return False
+    command = Path(str(server.get("command", ""))).name
+    return name == LIBRARIAN_MCP_SERVER or str(name).endswith("-librarian") or command in LIBRARIAN_COMMANDS
+
+
 def check_index(index):
     if not index:
-        return result("index", True, "no Librarian index configured (pi/mcp.json has no falcon-librarian)", skipped=True)
+        return result("index", True, "no Librarian index configured (pi/mcp.json has no Librarian MCP server)", skipped=True)
     argv = [index["python"], "-B", "-m", "tools.context_index.context_index", "--root", index["root"],
             *manifest_args(index), "status"]
     try:
@@ -158,10 +169,12 @@ def check_index(index):
 
 
 def index_from_mcp(path):
-    """Index settings of the falcon-librarian server in a Pi mcp.json, if any."""
+    """Index settings of the bound Librarian server in a Pi mcp.json, if any."""
     try:
         servers = json.loads(Path(path).read_text())["mcpServers"]
-        server = servers["falcon-librarian"]
+        server = servers.get(LIBRARIAN_MCP_SERVER)
+        if not isinstance(server, dict):
+            server = next((entry for name, entry in servers.items() if is_librarian_server(name, entry)), None)
         args = server["args"]
         return {"python": str(Path(server["command"]).parent / "python"),
                 "root": args[args.index("--root") + 1],

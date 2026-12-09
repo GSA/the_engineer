@@ -3,6 +3,23 @@
 // cannot satisfy the check when auditing is off.
 import assert from "node:assert/strict";
 
+export function librarianToolPrefix(serverName = "the-librarian") {
+  return `mcp__${String(serverName).replace(/[^a-zA-Z0-9_]/g, "_")}__`;
+}
+
+export function resolveLibrarianToolPrefix(toolNames, serverName) {
+  if (serverName) {
+    const prefix = librarianToolPrefix(serverName);
+    return toolNames.includes(`${prefix}status`) ? prefix : null;
+  }
+  const defaultPrefix = librarianToolPrefix("the-librarian");
+  if (toolNames.includes(`${defaultPrefix}status`)) return defaultPrefix;
+  const statusTool = toolNames.find(
+    (name) => name.startsWith("mcp__") && name.endsWith("_librarian__status"),
+  );
+  return statusTool ? statusTool.slice(0, -"status".length) : null;
+}
+
 export function compareAudit(beforeLines, afterLines, calls, label) {
   assert.ok(afterLines.length >= beforeLines.length, "audit log shrank during the run");
   const added = afterLines.slice(beforeLines.length).map((line) => JSON.parse(line));
