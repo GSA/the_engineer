@@ -723,6 +723,27 @@ class LocalEnvironmentTests(unittest.TestCase):
         self.assertEqual(set(servers), {"team-librarian"})
         self.assertEqual(servers["team-librarian"]["tools"], ["status", "get"])
 
+    def test_librarian_mcp_name_collision_with_unrelated_server_is_rejected_without_writes(self):
+        executable, selection, toolkit = self.audit_librarian()
+        mcp_path = self.state / "pi/mcp.json"
+        mcp = json.loads(mcp_path.read_text())
+        mcp["mcpServers"]["docs"] = {"command": "/retained/docs-mcp", "args": []}
+        local_env.json_write(mcp_path, mcp, replace=True)
+        copilot = self.root / "copilot/mcp.json"
+        copilot.parent.mkdir()
+        copilot.write_text(json.dumps({"mcpServers": {
+            "copilot-docs": {"command": "/retained/copilot-docs", "args": []}}}))
+        copilot.chmod(0o600)
+        before = {path: path.read_bytes() for path in (mcp_path, self.state / "environment.json", copilot)}
+        with self.assertRaisesRegex(RuntimeError, "already used by a non-Librarian MCP server"):
+            self.configure_quietly(toolkit, copilot_config=copilot, librarian_mcp_name="docs")
+        with self.assertRaisesRegex(RuntimeError, "already used by a non-Librarian MCP server"):
+            self.configure_quietly(toolkit, copilot_config=copilot, librarian_mcp_name="copilot-docs")
+        with self.assertRaisesRegex(RuntimeError, "already used by a non-Librarian MCP server"):
+            local_env.setup(self.corpus, self.binary, executable, None, toolkit, selection,
+                            librarian_mcp_name="docs")
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+
     def test_configure_librarian_reports_unmanaged_bindings_without_modifying_them(self):
         _, _, toolkit = self.audit_librarian()
         glob = self.root / "global-copilot.json"

@@ -597,6 +597,13 @@ def is_librarian_mcp_entry(name, server):
     )
 
 
+def ensure_available_librarian_mcp_name(name, servers, path):
+    if not isinstance(servers, dict) or name not in servers:
+        return
+    if not is_librarian_mcp_entry(name, servers.get(name)):
+        raise RuntimeError(f"MCP server name {name!r} is already used by a non-Librarian MCP server in {path}")
+
+
 def detect_librarian_mcp_name(saved_config=None, saved_mcp_servers=None, explicit=None):
     explicit = validate_librarian_mcp_name(explicit)
     if explicit is not None:
@@ -656,6 +663,8 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
     existing_mcp = json.loads(private_read(mcp_path)) if mcp_path.exists() else None
     existing_mcp_servers = existing_mcp.get("mcpServers") if isinstance(existing_mcp, dict) else None
     mcp_server_name = detect_librarian_mcp_name(saved, existing_mcp_servers, explicit_mcp_name)
+    if server is not None:
+        ensure_available_librarian_mcp_name(mcp_server_name, existing_mcp_servers, mcp_path)
     pi = shutil.which("pi")
     if pi is None:
         raise RuntimeError(f"install Pi {PI_VERSION} before setup")
@@ -928,6 +937,21 @@ def configure_librarian(librarian_root, librarian_executable=None,
         raise RuntimeError(f"invalid saved MCP settings; inspect {mcp_path} first")
     saved = dict(saved)
     mcp_server_name = detect_librarian_mcp_name(config, saved, explicit_mcp_name)
+    ensure_available_librarian_mcp_name(mcp_server_name, saved, mcp_path)
+    if copilot_path is not None:
+        servers = copilot_servers
+        existing_copilot_entry = next(
+            (old_entry for old_name, old_entry in servers.items() if is_librarian_mcp_entry(old_name, old_entry)),
+            None,
+        )
+        if explicit_mcp_name is not None:
+            copilot_server_name = explicit_mcp_name
+        else:
+            copilot_server_name = next(
+                (old_name for old_name, old_entry in servers.items() if is_librarian_mcp_entry(old_name, old_entry)),
+                mcp_server_name,
+            )
+        ensure_available_librarian_mcp_name(copilot_server_name, servers, copilot_path)
     updated_config = {
         **config,
         "librarian_executable": str(server),
@@ -962,18 +986,6 @@ def configure_librarian(librarian_root, librarian_executable=None,
         replace=True,
     )
     if copilot_path is not None:
-        servers = copilot_servers
-        existing_copilot_entry = next(
-            (old_entry for old_name, old_entry in servers.items() if is_librarian_mcp_entry(old_name, old_entry)),
-            None,
-        )
-        if explicit_mcp_name is not None:
-            copilot_server_name = explicit_mcp_name
-        else:
-            copilot_server_name = next(
-                (old_name for old_name, old_entry in servers.items() if is_librarian_mcp_entry(old_name, old_entry)),
-                mcp_server_name,
-            )
         entry = servers.get(copilot_server_name) or existing_copilot_entry
         entry = dict(entry) if isinstance(entry, dict) else {"type": "local", "tools": COPILOT_TOOLS,
                                                               "timeout": 60000}
