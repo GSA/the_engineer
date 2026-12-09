@@ -26,9 +26,9 @@ List live work with `kata list --agent` or
   so `doctor` and `upgrade.py drill` succeed outside bound directories.
 - `evfb` (P1, `1.0`): 1.0 readiness checklist (`docs/release/1.0-readiness.md`)
   with command, test and commit evidence.
-- `6cpv` (P1, `1.0`): 1.0 release notes drafted with `gemini-4-argon`
-  (`pi-argon`), reviewed by the owner, followed by the `1.0.0` version bump and
-  `v1.0.0` tag.
+- `6cpv` (P1, `1.0`): 1.0 release notes (`docs/release/v1.0.0-release-notes.md`)
+  drafted with `gemini-4-argon` (`pi-argon`) and reviewed by the owner; package
+  and MCP server versions bumped to `1.0.0` for the `v1.0.0` tag.
 
 ### Post-1.0 backlog (`post-1.0`)
 

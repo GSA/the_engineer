@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from mcp import ClientSession,StdioServerParameters
 from mcp.client.stdio import stdio_client
+import engineer_context
 from engineer_context.packet import seal_packet
 from test_context_config import config_value
 from test_context_packet import packet_value
@@ -28,6 +29,8 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(r,w) as session:
                 info=await session.initialize()
                 self.assertEqual(info.server_info.name,'engineer-context')
+                self.assertEqual(engineer_context.__version__,'1.0.0')
+                self.assertEqual(info.server_info.version,engineer_context.__version__)
                 tools=await session.list_tools()
                 report=await session.call_tool('report',{'packet':packet})
                 return tools,report
