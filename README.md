@@ -27,7 +27,7 @@ uninstall `~/engineer` first).
 
 ## What you need
 
-- Ubuntu 24.04 or newer (WSL2 on Windows, or an AWS WorkSpace), with `sudo`
+- Ubuntu 26.04 or newer (WSL2 on Windows, or an AWS WorkSpace), with `sudo`
 - A **USAi API key**
 - A **GitHub account** (to open pull requests)
 - About 20 minutes and 10 GB of disk space for the first install

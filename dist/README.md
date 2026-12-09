@@ -4,7 +4,7 @@ Teammates install with `./engineer install` (see the [README](../README.md)).
 This page covers the lower-level installer that `./engineer install` runs,
 `dist/install.sh` / `dist/install.py`, for maintainers.
 
-Target: **Ubuntu 24.04+ on Linux x86_64**, including WSL2 and AWS WorkSpaces.
+Target: **Ubuntu 26.04+ on Linux x86_64**, including WSL2 and AWS WorkSpaces.
 It is a source-build installer, not a container, cloud deployment or data
 bundle.
 
@@ -116,7 +116,7 @@ It makes no model call, changes nothing and never prints credentials.
 ### Disposable fresh-host run
 
 `dist/container/run-acceptance.sh [REVISION]` builds a rootless Podman Ubuntu
-24.04 image that has systemd, git, python3 and passwordless sudo and nothing
+26.04 image that has systemd, git, python3 and passwordless sudo and nothing
 else. The run clones the revision, runs `./engineer install --yes --copilot yes`,
 `./engineer add-repo ~/engineer` and `./engineer doctor`, then exits with
 `doctor`'s status. Set `ENGINEER_SOURCE` to a local checkout to test an
@@ -153,5 +153,5 @@ for f in dist/install.sh dist/container/run-acceptance.sh engineer; do bash -n "
 ```
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the same checks on every pull
-request and on `main`. Its jobs are `lint`, `python (3.12)`, `python (3.14)` and
+request and on `main`. Its jobs are `lint`, `python (3.14)` and
 `javascript`; mark them as required status checks in branch protection.

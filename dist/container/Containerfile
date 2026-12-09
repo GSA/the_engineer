@@ -1,7 +1,7 @@
 # Clean Ubuntu host with systemd for fresh-host acceptance of ./engineer install.
 # Only what a stock Ubuntu (WSL or AWS WorkSpaces) image already has, plus sudo for the
 # test user: ./engineer install itself installs the remaining packages and Node.js.
-FROM docker.io/library/ubuntu:24.04
+FROM docker.io/library/ubuntu:26.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
       systemd systemd-sysv dbus-user-session ca-certificates git python3 sudo \

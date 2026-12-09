@@ -28,13 +28,13 @@ PowerShell. Keep the files under `%LOCALAPPDATA%`, which OneDrive does not sync.
 ```powershell
 $dir = "$env:LOCALAPPDATA\engineer-wsl"
 New-Item -ItemType Directory -Force -Path $dir
-wsl --install Ubuntu-24.04 --name engineer-test --location "$dir\engineer-test"
+wsl --install Ubuntu-26.04 --name engineer-test --location "$dir\engineer-test"
 ```
 
 The first launch asks for a user name and password. Set a real password,
 because `sudo` asks for it. Without Microsoft Store access, download the
-`ubuntu-24.04.*-wsl-amd64.wsl` image and `SHA256SUMS` from
-https://releases.ubuntu.com/noble/, check the hash, then run
+`ubuntu-26.04.*-wsl-amd64.wsl` image and `SHA256SUMS` from
+https://releases.ubuntu.com/resolute/, check the hash, then run
 `wsl --install --from-file <image>.wsl --name engineer-test --location "$dir\engineer-test"`.
 
 Save a clean baseline from PowerShell. It holds only the stock image and your

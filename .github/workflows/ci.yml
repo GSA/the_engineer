@@ -21,7 +21,7 @@ jobs:
   # Mirrors "Maintainer checks" in dist/README.md (syntax checks).
   lint:
     name: lint
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,7 +29,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - name: Shell syntax
         run: for f in dist/install.sh dist/container/run-acceptance.sh engineer; do bash -n "$f"; done
       - name: Python syntax
@@ -39,12 +39,12 @@ jobs:
   # suite in tests/ (needs mcp, installed by `.[test]`).
   python:
     name: python (${{ matrix.python-version }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12", "3.14"]
+        python-version: ["3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,7 +69,7 @@ jobs:
   # the pin matches scripts/bootstrap-toolchains.sh.
   javascript:
     name: javascript
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

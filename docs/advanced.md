@@ -272,7 +272,7 @@ It is a read-only consumer: it never acquires sources, indexes, extracts, or pub
 task. For code that crosses repository boundaries, it also ships the
 dependency-free `seams` scanner.
 
-Install it into a private virtual environment (`python3 -m venv .local/context-venv && .local/context-venv/bin/pip install -e '.[test]'` with Python 3.12 or newer) and write
+Install it into a private virtual environment (`python3 -m venv .local/context-venv && .local/context-venv/bin/pip install -e '.[test]'` with Python 3.14 or newer) and write
 an `engineer.context-config/v2` file naming the Librarian provider:
 
 ```json

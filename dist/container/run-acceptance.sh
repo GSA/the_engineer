@@ -16,7 +16,7 @@ root=$(cd "$here/../.." && pwd)
 revision=$(git -C "$root" rev-parse "${1:-HEAD}")
 source_url=${ENGINEER_SOURCE:-https://github.com/GSA/the_engineer.git}
 name=${NAME:-engi-accept}
-image=${IMAGE:-localhost/engi-fresh-host:24.04}
+image=${IMAGE:-localhost/engi-fresh-host:26.04}
 log_dir=${ACCEPT_LOG_DIR:-$root/.local/acceptance}
 mkdir -p "$log_dir"
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
