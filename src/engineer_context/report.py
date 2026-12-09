@@ -28,5 +28,10 @@ def render_report(packet,validation=None):
                 lines.extend([f"  Qualifications: {json.dumps(piece.get('reasons',[]))}",piece['text']])
     lines += [f"Capabilities: {json.dumps(packet['capabilities'],sort_keys=True)}",
               f"Scope issues: {json.dumps(packet['issues'],sort_keys=True)}"]
-    if validation is not None: lines.append('Point-in-time revalidation: '+json.dumps(validation,sort_keys=True))
+    if validation is not None:
+        lines.append('Point-in-time revalidation: '+json.dumps(validation,sort_keys=True))
+        superseded=[c for c in validation.get('checks',[]) if isinstance(c,dict) and c.get('status')=='superseded']
+        for item in superseded:
+            locs=', '.join(item.get('reread_locators') or [])
+            lines.append(f"Supersession notice (scope {item.get('scope')}): superseded by {item.get('superseded_by_receipt')}; reread: {locs}")
     return '\n'.join(lines)

@@ -45,6 +45,20 @@ class CollectTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(packet['capabilities']['assertions']['status'],'unavailable')
         self.assertEqual(packet['capabilities']['contributions']['status'],'unavailable')
 
+    async def test_superseded_locator_during_collect_records_replacement_in_issues(self):
+        class SupersededClient(BusinessClient):
+            async def get(self, locator):
+                raise ProviderError(
+                    'superseded',
+                    'superseded by D3',
+                    details={'superseded_by_receipt': 'D3', 'reread_locators': ['D3/extraction.json#section']},
+                )
+        packet = await collect_with_clients(CONFIG, collection_request(), SupersededClient())
+        self.assertEqual(packet['readiness'], 'blocked')
+        self.assertEqual(packet['issues'][0]['status'], 'superseded')
+        self.assertEqual(packet['issues'][0]['superseded_by_receipt'], 'D3')
+        self.assertEqual(packet['issues'][0]['reread_locators'], ['D3/extraction.json#section'])
+
     async def test_retired_code_scope_and_oversized_scope_are_rejected(self):
         req=collection_request(); req['code']=[]
         with self.assertRaises(ValueError): await collect_with_clients(CONFIG,req,BusinessClient())

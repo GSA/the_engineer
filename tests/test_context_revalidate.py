@@ -2,7 +2,8 @@ import copy
 import unittest
 from engineer_context.config import parse_task
 from engineer_context.collect import collect_with_clients
-from engineer_context.revalidate import revalidate_with_clients
+from engineer_context.librarian import ProviderError
+from engineer_context.revalidate import reread_plan, revalidate_with_clients
 from test_context_collect import CONFIG, BUSINESS, BusinessClient, collection_request
 from test_context_config import TASK
 
@@ -41,3 +42,67 @@ class RevalidateTests(unittest.IsolatedAsyncioTestCase):
         for client in [ChangedBinding(),BusinessClient(True)]:
             result=await revalidate_with_clients(CONFIG,self.packet,parse_task(TASK),client)
             self.assertEqual(result['readiness'],'blocked')
+
+    async def test_superseded_receipt_surfaces_replacement_and_builds_reread_plan(self):
+        class SupersededBusiness(BusinessClient):
+            async def get(self, locator):
+                raise ProviderError(
+                    'superseded',
+                    'receipt superseded by D3 (data/extractions/.local/D3/def/extraction.json#overview)',
+                    details={
+                        'superseded_by_receipt': 'D3',
+                        'reread_locators': ['data/extractions/.local/D3/def/extraction.json#overview'],
+                        'published_at': '2026-12-09T00:00:00Z',
+                    },
+                )
+
+        result = await revalidate_with_clients(CONFIG, self.packet, parse_task(TASK), SupersededBusiness())
+        self.assertEqual(result['readiness'], 'blocked')
+        check = result['checks'][0]
+        self.assertEqual(check['status'], 'superseded')
+        self.assertEqual(check['superseded_by_receipt'], 'D3')
+        self.assertEqual(check['reread_locators'], ['data/extractions/.local/D3/def/extraction.json#overview'])
+        self.assertEqual(check['published_at'], '2026-12-09T00:00:00Z')
+
+        plan = reread_plan(self.packet, result, max_locators=CONFIG.limits.max_business_locators)
+        self.assertEqual(plan['schema'], 'engineer.context-reread-plan/v1')
+        self.assertTrue(plan['needs_reread'])
+        self.assertEqual(len(plan['superseded']), 1)
+        self.assertEqual(plan['superseded'][0]['original_locator'], 'doc.md#section')
+        self.assertEqual(plan['superseded'][0]['superseded_by_receipt'], 'D3')
+        self.assertEqual(plan['collect_request']['business'],
+                         [{'locator': 'data/extractions/.local/D3/def/extraction.json#overview', 'required': True}])
+
+    async def test_reread_plan_rejects_mismatched_validation_and_deduplicates_locators(self):
+        req = dict(task=TASK.copy(), business=[
+            dict(locator='doc.md#s1', required=False),
+            dict(locator='doc.md#s2', required=True),
+            dict(locator='keep.md#s3', required=True),
+        ])
+        packet = await collect_with_clients(CONFIG, req, BusinessClient())
+
+        class MultiSuperseded(BusinessClient):
+            async def get(self, locator):
+                if locator.startswith('doc.md'):
+                    raise ProviderError(
+                        'superseded',
+                        'superseded by D5',
+                        details={'superseded_by_receipt': 'D5', 'reread_locators': ['D5/extraction.json#merged']},
+                    )
+                return copy.deepcopy(BUSINESS)
+
+        validation = await revalidate_with_clients(CONFIG, packet, parse_task(TASK), MultiSuperseded())
+        plan = reread_plan(packet, validation, max_locators=CONFIG.limits.max_business_locators)
+        self.assertTrue(plan['needs_reread'])
+        self.assertEqual(plan['collect_request']['business'], [
+            {'locator': 'D5/extraction.json#merged', 'required': True},
+            {'locator': 'keep.md#s3', 'required': True},
+        ])
+
+        bad_validation = copy.deepcopy(validation)
+        bad_validation['packet_digest'] = 'wrong'
+        with self.assertRaises(ValueError):
+            reread_plan(packet, bad_validation)
+
+        with self.assertRaises(ValueError):
+            reread_plan(packet, validation, max_locators=1)

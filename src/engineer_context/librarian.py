@@ -6,6 +6,7 @@ import json
 import os
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import get_default_environment, stdio_client
+from .config import identity
 from .errors import ProviderError
 from .packet import canonical_bytes
 
@@ -21,6 +22,67 @@ def child_environment():
     inherited = {name: value for name, value in os.environ.items()
                  if name in _INHERITED_ENV or name.startswith('LC_')}
     return {**get_default_environment(), **inherited}
+
+
+def parse_supersession(payload):
+    """Extract normalized supersession metadata when a receipt was replaced via correction_of."""
+    if not isinstance(payload, dict):
+        return None
+    nested = payload.get('supersession') if isinstance(payload.get('supersession'), dict) else payload
+    status = payload.get('status') or nested.get('status')
+    receipt = nested.get('superseded_by_receipt') or nested.get('superseded_by') or payload.get('superseded_by_receipt')
+    if status != 'superseded' and not receipt:
+        return None
+    try:
+        receipt = identity(receipt)
+    except ValueError:
+        return None
+    raw_locators = nested.get('reread_locators')
+    if raw_locators is None:
+        raw_locators = nested.get('replacement_locators')
+    if raw_locators is None:
+        single = (nested.get('replacement_locator') or nested.get('reread_locator')
+                  or nested.get('matching_locator'))
+        if single is None:
+            base = nested.get('base_locator') or nested.get('document_locator') or nested.get('locator')
+            anchor = nested.get('anchor')
+            if isinstance(base, str) and base.strip() and isinstance(anchor, str) and anchor.strip() and '#' not in base:
+                single = f"{base}#{anchor.lstrip('#')}"
+            else:
+                single = base
+        raw_locators = [single] if single is not None else []
+    if isinstance(raw_locators, str):
+        raw_locators = [raw_locators]
+    if not isinstance(raw_locators, list) or not raw_locators:
+        return None
+    locators = []
+    for item in raw_locators:
+        try:
+            loc = identity(item)
+        except ValueError:
+            return None
+        if loc not in locators:
+            locators.append(loc)
+    details = {'superseded_by_receipt': receipt, 'reread_locators': locators}
+    published_at = nested.get('published_at') or payload.get('published_at')
+    if isinstance(published_at, str) and published_at.strip():
+        details['published_at'] = identity(published_at)
+    reason = f"qualified business evidence superseded by {receipt} ({', '.join(locators)})"
+    return ProviderError('superseded', reason, details=details)
+
+
+def _extract_error_json(text):
+    if not isinstance(text, str):
+        return None
+    start = text.find('{')
+    end = text.rfind('}')
+    if start == -1 or end <= start:
+        return None
+    try:
+        value = json.loads(text[start:end + 1])
+    except Exception:
+        return None
+    return value if isinstance(value, dict) else None
 
 
 class LibrarianClient:
@@ -64,15 +126,23 @@ class LibrarianClient:
     async def _call(self, name, arguments):
         try:
             result = await asyncio.wait_for(self.session.call_tool(name, arguments), self.limits.timeout_seconds)
-            if result.is_error or len(result.content) != 1 or result.content[0].type != 'text':
+            if len(result.content) != 1 or result.content[0].type != 'text':
                 raise ValueError()
             text = result.content[0].text
             if len(text.encode('utf-8')) > self.limits.max_bytes:
+                raise ValueError()
+            if result.is_error:
+                if name == 'get':
+                    superseded = parse_supersession(_extract_error_json(text))
+                    if superseded is not None:
+                        raise superseded
                 raise ValueError()
             value = json.loads(text)
             if not isinstance(value, dict): raise ValueError()
             canonical_bytes(value)
             return value
+        except ProviderError:
+            raise
         except Exception:
             raise ProviderError('unavailable', 'Librarian read failed or exceeded budget') from None
 
@@ -84,6 +154,9 @@ class LibrarianClient:
 
     async def get(self, locator):
         result = await self._call('get', {'locator': locator, 'format': 'full'})
+        superseded = parse_supersession(result)
+        if superseded is not None:
+            raise superseded
         pieces = result.get('pieces')
         if not isinstance(pieces, list) or not pieces or 'handling' not in result:
             raise ProviderError('missing', 'qualified business evidence unavailable')

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import TextContent
 
 mode = os.environ.get('CONTEXT_TEST_MODE', 'normal')
@@ -31,6 +32,20 @@ if mode != 'missing':
     @server.tool(structured_output=False)
     async def get(locator: str, format: str = 'full') -> TextContent:
         if mode == 'error': raise ValueError('injected secret error')
+        if mode == 'superseded':
+            response = {'status': 'superseded', 'requested_locator': locator,
+                        'superseded_by_receipt': 'D3',
+                        'reread_locators': ['data/extractions/.local/D3/def/extraction.json#overview'],
+                        'published_at': '2026-12-09T00:00:00Z'}
+            return TextContent(type='text', text=json.dumps(response))
+        if mode == 'superseded_error':
+            raise ToolError('Reader failed (exit 1): ' + json.dumps({
+                'status': 'superseded', 'superseded_by_receipt': 'D4',
+                'base_locator': 'data/extractions/.local/D4/ghi/extraction.json',
+                'matching_locator': 'data/extractions/.local/D4/ghi/extraction.json#overview',
+            }))
+        if mode == 'revoked':
+            return TextContent(type='text', text=json.dumps({'status': 'revoked', 'reason': 'withdrawn'}))
         response = {'handling': ['private'], 'pieces': [{'locator': locator, 'path': 'doc.md',
                     'source_hash': 'abc', 'line_start': 1, 'line_end': 1,
                     'text': 'x' * 5000 if mode == 'large' else 'Exact passage', 'reasons': ['qualified']}]}
