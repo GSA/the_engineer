@@ -72,8 +72,8 @@ review page (no Forge Reviews tab), reported as `GAP native-review-ui`.
   `127.0.0.1:17373` daemon.
 - `python3 scripts/pi-local.py`: runs Pi with `PI_CODING_AGENT_DIR` set to
   `.local/environment/pi`, loading the isolated USAi models, MCP servers
-  (`kata`, `kenn-forge` on `127.0.0.1:18092/mcp`, and `falcon-librarian`
-  only where a Librarian is bound),
+  (`kata`, `kenn-forge` on `127.0.0.1:18092/mcp`, and `the-librarian` /
+  `<instance>-librarian` only where a Librarian is bound),
   Superpowers skills, `pi-subagents`, and `extensions/forge-workspace/`
   (which loads `AGENTS.override.md` / Forge `SessionStart` context, overrides
   `finishing-a-development-branch` to push + create PR + register Forge targets,
@@ -91,7 +91,7 @@ review page (no Forge Reviews tab), reported as `GAP native-review-ui`.
 - `python3 scripts/tool-health.py [--cwd DIR] [--project NAME]`: read-only check
   of Kata daemon reachability, the directory's Kata project binding and
   Librarian index freshness; prints a `fix:` line per failure (exit 1). Run it
-  when a `kata` or `falcon-librarian` call fails before retrying.
+  when a `kata` or Librarian MCP call fails before retrying.
 - `python3 scripts/workflow-gates.py preflight [--repo PATH] [--base REF]
   [--kata REF] [--workspace ID] [--json]` (also `./engineer preflight`): one
   read-only, model-free delivery readiness report; exit 0 ready, 1 blocked
@@ -106,11 +106,12 @@ review page (no Forge Reviews tab), reported as `GAP native-review-ui`.
   failed tool results for the recurring causes (`recoveryHint`).
 - `scripts/jira-intake.py`: manual one-ticket Jira XML export to approved Kata
   tasks (`init`, `check`, `record --apply`); contract in `context/jira-intake.md`.
-- `local_env.py configure-librarian --audit [--copilot-config PATH]`: opt-in
+- `local_env.py configure-librarian --librarian-root PATH [--librarian-mcp-name NAME] --audit [--copilot-config PATH]`: opt-in
   `--audit-log`/`--agent-label` flags (`pi-forge`, `copilot`) after probing
-  `librarian-mcp --help`; unmanaged bindings are reported, not edited. Flags
-  apply when a client restarts its MCP process; `scripts/verify-audit-binding.mjs`
-  checks a fresh Pi client against the audit log.
+  `librarian-mcp --help` (defaulting to `the-librarian` on fresh installs while
+  preserving existing `<instance>-librarian` bindings); unmanaged bindings are
+  reported, not edited. Flags apply when a client restarts its MCP process;
+  `scripts/verify-audit-binding.mjs` checks a fresh Pi client against the audit log.
 - `engineer_context.librarian.child_environment()`: the task-bound evidence
   consumer starts `librarian-mcp` with the MCP SDK's safe defaults plus locale,
   home and virtualenv variables only; tokens and keys in the host environment
@@ -236,7 +237,7 @@ Actual-provider verification is an opt-in owner run in `tests/integration/`
 (outside default test discovery); it fails rather than skips when
 `ENGINEER_LIBRARIAN_SOURCE` is absent. Fixtures are built only
 through the owning Librarian `package.release_paths` plus `tools/initialize.py`
-with non-identifying content; never point tests at the Falcon corpus or a
+with non-identifying content; never point tests at a live project corpus or a
 production index.
 
 `scripts/verify-context-runtime.mjs` proves actual Pi discovery and a qualified
@@ -259,7 +260,7 @@ evidence.
 
 - Toolchain: Apache-2.0 `rtk-oss` `v1.3.0` (`rtk-oss-x86_64-unknown-linux-musl.tar.gz`, SHA-256 `e24a74d05cc66fe7e4eaa31421198314bbb68ad434570141808c58ee2bf4035a`, no BUSL code) at `.local/tools/rtk-1.3.0/bin/rtk` (`RTK_BINARY` in `scripts/local_env.py`), installed and verified by `scripts/bootstrap-toolchains.sh`. Use only the `rtk-oss` assets.
 - Environment (`base_environment()`): `rtk` on `PATH`, `RTK_TELEMETRY_DISABLED=1`, `RTK_DB_PATH=.local/environment/rtk/history.db`. `ENGINEER_DISABLE_RTK=1` turns the Pi rewrite off.
-- Eval: `python3 scripts/eval_rtk_savings.py [--runs N] [--json] [--sessions-dir DIR]` (tests: `scripts/test_eval_rtk_savings.py`) compares raw and rewritten commands on a synthetic repository for bytes, estimated tokens (`ceil(bytes/4)`), wall-clock overhead, exit codes and key facts, and with `--sessions-dir` counts the recorded Pi `bash` calls that `rtk rewrite` would compress (never executed; `falcon` paths skipped).
+- Eval: `python3 scripts/eval_rtk_savings.py [--runs N] [--json] [--sessions-dir DIR] [--skip-path-part TEXT ...]` (tests: `scripts/test_eval_rtk_savings.py`) compares raw and rewritten commands on a synthetic repository for bytes, estimated tokens (`ceil(bytes/4)`), wall-clock overhead, exit codes and key facts, and with `--sessions-dir` counts the recorded Pi `bash` calls that `rtk rewrite` would compress (never executed; sensitive and corpus paths matching `DEFAULT_SKIPPED_PATH_PARTS`, `ENGINEER_RTK_SKIP_PATH_PARTS`, or `--skip-path-part` are skipped).
 - Measured (`rtk-oss` 1.3.0, 13 commands): 95,343 to 38,863 bytes (23,840 to 9,721 tokens), 59.2% saved (59.7% on the 11 RTK rewrites; `git status` 64.5%, `git log` 59.3%, `grep -rn` 78.2%, `pytest` 64-73%, `go test -v` 93-99%, dense `git diff` 0.8%, `python3 -m unittest` unfiltered); all exit codes and failure facts preserved; about 10 ms overhead. 49.1% of 2,663 recorded workspace `bash` calls (124 sessions) were eligible. Detail table: `docs/advanced.md#bash-output-compression-rtk`.
 
 ## Build and test commands

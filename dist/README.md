@@ -52,9 +52,10 @@ foreground and `python3 scripts/local_env.py stop` from another terminal.
 Librarian is optional and owner-only today; teammate installs have none. To
 bind an existing instance at install time, pass
 `--librarian-executable` and `--librarian-root` (plus optional
-`--librarian-selection`). Use `--librarian-reader` only for a legacy release
-that takes its reader as an argument. The legacy Falcon layout is still
-accepted with `--corpus PATH`. Partial bindings fail rather than guessing.
+`--librarian-selection` and `--librarian-mcp-name`). Use `--librarian-reader`
+only for a legacy release that takes its reader as an argument. The legacy
+corpus layout is still accepted with `--librarian-corpus PATH` (or `--corpus PATH`).
+Partial bindings fail rather than guessing.
 
 `dist/install.sh` does not run `sudo` and does not install Ubuntu packages,
 Node or Pi; `--check` lists what is missing. It does:

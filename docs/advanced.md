@@ -67,7 +67,8 @@ median wall-clock overhead, exit-code preservation and key-fact retention
 (for example the failing test name and assertion text); it exits nonzero if an
 exit code or fact is lost. `--sessions-dir` rewrites (never runs) the `bash`
 calls recorded in Pi session JSONL files and reports the share RTK would
-compress; paths containing `falcon` are never read.
+compress; sensitive and corpus paths matching the denylist (`--skip-path-part`
+or `ENGINEER_RTK_SKIP_PATH_PARTS`) are never read.
 
 Measured with `rtk-oss` 1.3.0 on the synthetic fixture (5 runs, medians):
 
@@ -154,8 +155,12 @@ owner-only today; Librarian becomes a remote MCP server with its own installer
 repository (`GSA/the_librarian`):
 
 ```sh
-python3 scripts/local_env.py configure-librarian --librarian-root PATH_TO_LIBRARIAN_INSTANCE
+python3 scripts/local_env.py configure-librarian --librarian-root PATH_TO_LIBRARIAN_INSTANCE [--librarian-mcp-name NAME]
 ```
+
+New bindings default to `the-librarian` while preserving an existing
+`<instance>-librarian` server name in `environment.json` or `pi/mcp.json` unless
+`--librarian-mcp-name` overrides it.
 
 ### Audit bindings and decision trail
 
@@ -165,7 +170,7 @@ the full text each client received, with its SHA-256, in a private
 
 ```sh
 python3 scripts/local_env.py configure-librarian --librarian-root PATH_TO_LIBRARIAN_INSTANCE --audit \
-  [--copilot-config ~/.copilot/mcp-config.json]
+  [--librarian-mcp-name NAME] [--copilot-config ~/.copilot/mcp-config.json]
 ```
 
 - `--audit` adds the flags to the managed Pi/Forge binding (label `pi-forge`);
@@ -247,7 +252,7 @@ different root.
 | `usai-models.json` | Last model catalog fetched from USAi |
 | `pi/models.json` | Pi `usai` provider: base URL, API type, and models. The key field is a `!` command (`scripts/usai-key.py`) that Pi runs per request; the file never holds the key. |
 | `pi/settings.json` | Pi default provider and model, Superpowers and extension packages (`pi-subagents`, `pi-json-schema`), and subagent defaults (`model: inherit`) |
-| `pi/mcp.json` | Pi MCP servers: `kata`, `kenn-forge`, and `falcon-librarian` only where a Librarian is bound |
+| `pi/mcp.json` | Pi MCP servers: `kata`, `kenn-forge`, and `the-librarian` (or `<instance>-librarian`) only where a Librarian is bound |
 | `pi/extensions/forge-workspace/` | Forge workspace extension (session hooks, worktree isolation, PR/target registration) |
 | `forge/config.toml` | Forge host and port, MCP, and agent launchers `pi` (default model) and `pi-argon` (`gemini-4-argon`) |
 | `roborev/config.toml` | Daemon address, `pi` agent command, and reviewer model (linked from `~/.roborev`) |

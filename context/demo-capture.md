@@ -160,6 +160,6 @@ handoff. Only `publish` uploads.
 The owner pre-approves agents publishing walkthroughs and evidence notes on
 their own PRs (Kata `8ya9`, 2026-11-16). Captures and evidence use synthetic
 data only. Before publishing, check every frame and output for credentials,
-personal data, notifications, unrelated windows and customer content
-(including Falcon/AOS), because the repository is public. Other attachments
+personal data, notifications, unrelated windows and customer or CUI content,
+because the repository is public. Other attachments
 still need owner approval. Do not commit artifacts.
