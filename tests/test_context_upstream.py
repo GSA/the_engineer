@@ -340,6 +340,102 @@ class UpstreamStalenessTests(unittest.IsolatedAsyncioTestCase):
             {'locator': 'documents/guide.md#intro', 'required': False},
         ])
 
+    async def test_multiple_affected_scopes_and_overlapping_issue_keys_and_refreshed_packet_guards(self):
+        rcpt_a1 = 'rcpt-' + 'a' * 24
+        rcpt_a2 = 'rcpt-' + 'b' * 24
+        rcpt_b1 = 'rcpt-' + 'c' * 24
+        rcpt_b2 = 'rcpt-' + 'd' * 24
+        rcpt_other = 'rcpt-' + 'e' * 24
+
+        # 1. Two scopes affected by two upstream items, with replacements keyed by upstream_id
+        ev_a = make_change_event(
+            1, upstream_key='1' * 24, upstream_id='PROJ-10',
+            locator='https://jira.example.invalid/browse/PROJ-10',
+            previous_receipt_id=rcpt_a1, receipt_id=rcpt_a2,
+            upstream_version='2', classification='material', changed_fields=['summary'],
+        )
+        ev_b = make_change_event(
+            2, upstream_key='2' * 24, upstream_id='PROJ-20',
+            locator='https://jira.example.invalid/browse/PROJ-20',
+            previous_receipt_id=rcpt_b1, receipt_id=rcpt_b2,
+            upstream_version='2', classification='material', changed_fields=['description'],
+        )
+        pkt_two = await collect_with_clients(
+            CONFIG,
+            {
+                'task': TASK.copy(),
+                'business': [
+                    {'locator': 'https://jira.example.invalid/browse/PROJ-10', 'required': False},
+                    {'locator': 'https://jira.example.invalid/browse/PROJ-20', 'required': True},
+                    {'locator': 'https://jira.example.invalid/browse/PROJ-101', 'required': True},
+                ],
+            },
+            BusinessClient(),
+        )
+        rep_two = check_upstream_changes(
+            changes=[ev_a, ev_b],
+            packets=[pkt_two],
+            locator_map={
+                'PROJ-10': {'superseded_by_receipt': 'D10', 'reread_locators': ['D10/extraction.json#s1']},
+                'PROJ-20': {'superseded_by_receipt': 'D20', 'reread_locators': ['D20/extraction.json#s2']},
+            },
+        )
+        self.assertEqual(rep_two['status'], 'needs-reread')
+        # Both PROJ-10 and PROJ-20 are replaced; PROJ-101 is NOT matched by substring 'PROJ-10'!
+        self.assertEqual(
+            rep_two['affected_packets'][0]['collect_request']['business'],
+            [
+                {'locator': 'D10/extraction.json#s1', 'required': False},
+                {'locator': 'D20/extraction.json#s2', 'required': True},
+                {'locator': 'https://jira.example.invalid/browse/PROJ-101', 'required': True},
+            ],
+        )
+
+        # 2. Direct locator_map hint does not falsely attach an unrelated Collector update
+        ev_unrelated = make_change_event(
+            1, upstream_key='9' * 24, upstream_id='OTHER-999',
+            locator='https://jira.example.invalid/browse/OTHER-999',
+            previous_receipt_id=rcpt_a1, receipt_id=rcpt_other,
+            upstream_version='2', classification='material', changed_fields=['unrelated_field'],
+        )
+        pkt_direct = await collect_with_clients(
+            CONFIG,
+            {'task': TASK.copy(), 'business': [{'locator': 'data/extractions/.local/D2/' + 'a' * 64 + '/extraction.json#s1', 'required': True}]},
+            BusinessClient(),
+        )
+        rep_direct = check_upstream_changes(
+            changes=[ev_unrelated],
+            packets=[pkt_direct],
+            locator_map={'D2': {'superseded_by_receipt': 'D3', 'reread_locators': ['D3/extraction.json#s1']}},
+        )
+        self.assertEqual(rep_direct['status'], 'needs-reread')
+        self.assertNotIn('upstream_id', rep_direct['affected_packets'][0])
+        self.assertNotIn('latest_receipt_id', rep_direct['affected_packets'][0])
+
+        # 3. Refreshed packet with unchanged revalidation or already-updated task is not falsely marked stale
+        pkt_origin = await collect_with_clients(
+            CONFIG,
+            {'task': TASK.copy(), 'business': [{'locator': 'https://jira.example.invalid/browse/PROJ-10', 'required': True}]},
+            BusinessClient(),
+        )
+        val_unchanged = await revalidate_with_clients(CONFIG, pkt_origin, parse_task(TASK), BusinessClient())
+        task_already_updated = {
+            'uid': TASK['issue_uid'],
+            'short_id': 'yqr1',
+            'qualified_id': 'the_engineer#yqr1',
+            'status': 'open',
+            'metadata': {'jira.key': 'PROJ-10', 'collector.receipt_id': rcpt_a2, 'jira.upstream_version': '2'},
+        }
+        rep_fresh = check_upstream_changes(
+            changes=[ev_a],
+            tasks=[task_already_updated],
+            packets=[pkt_origin],
+            revalidations=[val_unchanged],
+        )
+        self.assertEqual(rep_fresh['status'], 'ready')
+        self.assertEqual(rep_fresh['affected_tasks'], [])
+        self.assertEqual(rep_fresh['affected_packets'], [])
+
     def test_symlink_and_malformed_events_are_refused(self):
         link = self.root / 'symlink-bucket'
         link.symlink_to(self.bucket, target_is_directory=True)

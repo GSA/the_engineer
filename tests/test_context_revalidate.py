@@ -106,3 +106,30 @@ class RevalidateTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(ValueError):
             reread_plan(packet, validation, max_locators=1)
+
+    async def test_collect_superseded_locator_preserves_supersession_across_revalidate_and_reread_plan(self):
+        class AlreadySuperseded(BusinessClient):
+            async def get(self, locator):
+                raise ProviderError(
+                    'superseded',
+                    'superseded by D3',
+                    details={
+                        'superseded_by_receipt': 'D3',
+                        'reread_locators': ['data/extractions/.local/D3/def/extraction.json#overview'],
+                        'published_at': '2026-12-09T00:00:00Z',
+                    },
+                )
+
+        packet = await collect_with_clients(CONFIG, collection_request(), AlreadySuperseded())
+        self.assertEqual(packet['readiness'], 'blocked')
+        validation = await revalidate_with_clients(CONFIG, packet, parse_task(TASK), AlreadySuperseded())
+        self.assertEqual(validation['readiness'], 'blocked')
+        self.assertEqual(validation['checks'][0]['status'], 'superseded')
+        self.assertEqual(validation['checks'][0]['superseded_by_receipt'], 'D3')
+
+        plan = reread_plan(packet, validation, max_locators=CONFIG.limits.max_business_locators)
+        self.assertTrue(plan['needs_reread'])
+        self.assertEqual(
+            plan['collect_request']['business'],
+            [{'locator': 'data/extractions/.local/D3/def/extraction.json#overview', 'required': True}],
+        )

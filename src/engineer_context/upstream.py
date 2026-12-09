@@ -211,6 +211,18 @@ def _resolve_locator_hint(locator, norm_locator_map):
     return None
 
 
+def _locator_matches_upstream(locator, upstream_id, origin_loc):
+    if not isinstance(locator, str):
+        return False
+    base = locator.partition('#')[0]
+    if locator in (upstream_id, origin_loc) or base in (upstream_id, origin_loc):
+        return True
+    if not upstream_id:
+        return False
+    pattern = r'(?:^|/)' + re.escape(upstream_id) + r'(?:[/#]|$)'
+    return bool(re.search(pattern, locator))
+
+
 def _build_upstream_chains(all_events, active_events, *, material_only):
     """Build per-upstream_key state chaining ancestor receipts across trivial revisions."""
     events_by_key = {}
@@ -347,6 +359,7 @@ def check_upstream_changes(
 
     affected_tasks = []
     affected_task_uids = {}
+    satisfied_task_keys = set()
     for task in tasks or []:
         if not isinstance(task, dict):
             raise ValueError('invalid task record')
@@ -374,10 +387,16 @@ def check_upstream_changes(
             if not matches_key and not matches_receipt:
                 continue
             if task_receipt and task_receipt in upd['satisfied_receipt_ids']:
+                if uid:
+                    satisfied_task_keys.add((uid, upd['upstream_key']))
                 continue
             if not task_receipt and task_version and task_version == upd['latest_upstream_version']:
+                if uid:
+                    satisfied_task_keys.add((uid, upd['upstream_key']))
                 continue
             if upd['classification'] == 'initial' and upd['previous_receipt_id'] is None and not task_receipt and not task_version:
+                if uid:
+                    satisfied_task_keys.add((uid, upd['upstream_key']))
                 continue
 
             hint = (
@@ -411,14 +430,18 @@ def check_upstream_changes(
     for pkt in validated_packets:
         rev = reval_by_digest.get(pkt['digest'])
         plan = None
+        rev_checks = {}
         if rev is not None:
             plan = reread_plan(pkt, rev)
+            for chk in rev.get('checks') or []:
+                if isinstance(chk, dict) and type(chk.get('scope')) is int:
+                    rev_checks[chk['scope']] = chk
         uid = pkt['task']['issue_uid']
         task_match = affected_task_uids.get(uid)
 
         superseded_by_receipt = None
         reread_locs = []
-        matched_update = None
+        matched_updates = []
 
         if plan is not None and plan['needs_reread']:
             superseded_by_receipt = plan['superseded'][0]['superseded_by_receipt']
@@ -432,47 +455,64 @@ def check_upstream_changes(
             req_loc = entry['request']['locator']
             direct_hint = _resolve_locator_hint(req_loc, norm_locator_map)
             if direct_hint is not None and direct_hint['reread_locators']:
-                entry_replacements[index] = direct_hint['reread_locators']
-                if direct_hint['superseded_by_receipt'] and not superseded_by_receipt:
-                    superseded_by_receipt = direct_hint['superseded_by_receipt']
-                for loc in direct_hint['reread_locators']:
-                    if loc not in reread_locs:
-                        reread_locs.append(loc)
+                # Only apply locator_map replacement when revalidation has not proven this scope unchanged
+                if rev_checks.get(index, {}).get('status') != 'unchanged':
+                    entry_replacements[index] = direct_hint['reread_locators']
+                    if direct_hint['superseded_by_receipt'] and not superseded_by_receipt:
+                        superseded_by_receipt = direct_hint['superseded_by_receipt']
+                    for loc in direct_hint['reread_locators']:
+                        if loc not in reread_locs:
+                            reread_locs.append(loc)
 
         for upd in updates_by_key.values():
+            if (uid, upd['upstream_key']) in satisfied_task_keys:
+                continue
             upstream_id = upd['origin']['upstream_id']
             origin_loc = upd['origin']['locator']
-            upd_hint = norm_locator_map.get(upd['latest_receipt_id']) or norm_locator_map.get(upstream_id)
+            upd_hint = (
+                norm_locator_map.get(upd['latest_receipt_id'])
+                or norm_locator_map.get(upstream_id)
+                or norm_locator_map.get(origin_loc)
+            )
+            upd_matched_scope = False
             for index, entry in enumerate(pkt['business']):
+                if rev_checks.get(index, {}).get('status') == 'unchanged':
+                    continue
                 req_loc = entry['request']['locator']
-                if req_loc in (upstream_id, origin_loc) or upstream_id in req_loc or index in entry_replacements:
-                    matched_update = upd
-                    if upd_hint and index not in entry_replacements and upd_hint['reread_locators']:
+                if _locator_matches_upstream(req_loc, upstream_id, origin_loc):
+                    upd_matched_scope = True
+                    if upd_hint and upd_hint['reread_locators']:
                         entry_replacements[index] = upd_hint['reread_locators']
                         if upd_hint['superseded_by_receipt'] and not superseded_by_receipt:
                             superseded_by_receipt = upd_hint['superseded_by_receipt']
                         for loc in upd_hint['reread_locators']:
                             if loc not in reread_locs:
                                 reread_locs.append(loc)
-                    break
-            if matched_update is not None:
-                break
+            if upd_matched_scope and upd not in matched_updates:
+                matched_updates.append(upd)
 
-        if matched_update is None and task_match is not None:
-            for upd in updates_by_key.values():
-                if upd['latest_receipt_id'] == task_match['latest_receipt_id']:
-                    matched_update = upd
-                    upd_hint = norm_locator_map.get(upd['latest_receipt_id']) or norm_locator_map.get(upd['origin']['upstream_id'])
-                    if upd_hint and not entry_replacements and len(pkt['business']) == 1 and upd_hint['reread_locators']:
-                        entry_replacements[0] = upd_hint['reread_locators']
-                        if upd_hint['superseded_by_receipt'] and not superseded_by_receipt:
-                            superseded_by_receipt = upd_hint['superseded_by_receipt']
-                        for loc in upd_hint['reread_locators']:
-                            if loc not in reread_locs:
-                                reread_locs.append(loc)
-                    break
+        if not matched_updates and task_match is not None:
+            # Only attribute task_match to the packet if revalidation has not proven the packet unchanged
+            all_unchanged = bool(rev_checks) and all(c.get('status') == 'unchanged' for c in rev_checks.values())
+            if not all_unchanged:
+                for upd in updates_by_key.values():
+                    if upd['latest_receipt_id'] == task_match['latest_receipt_id']:
+                        matched_updates.append(upd)
+                        upd_hint = (
+                            norm_locator_map.get(upd['latest_receipt_id'])
+                            or norm_locator_map.get(upd['origin']['upstream_id'])
+                            or norm_locator_map.get(upd['origin']['locator'])
+                        )
+                        if upd_hint and not entry_replacements and len(pkt['business']) == 1 and upd_hint['reread_locators']:
+                            entry_replacements[0] = upd_hint['reread_locators']
+                            if upd_hint['superseded_by_receipt'] and not superseded_by_receipt:
+                                superseded_by_receipt = upd_hint['superseded_by_receipt']
+                            for loc in upd_hint['reread_locators']:
+                                if loc not in reread_locs:
+                                    reread_locs.append(loc)
+                        break
 
-        if (plan is None or not plan['needs_reread']) and matched_update is None and not entry_replacements:
+        if (plan is None or not plan['needs_reread']) and not matched_updates and not entry_replacements:
             continue
 
         if plan is not None and plan['needs_reread']:
@@ -504,13 +544,23 @@ def check_upstream_changes(
             'reread_locators': reread_locs,
             'collect_request': collect_req,
         }
-        if matched_update is not None:
-            pkt_entry['upstream_id'] = matched_update['origin']['upstream_id']
-            pkt_entry['previous_receipt_id'] = matched_update['previous_receipt_id']
-            pkt_entry['latest_receipt_id'] = matched_update['latest_receipt_id']
-            pkt_entry['latest_upstream_version'] = matched_update['latest_upstream_version']
-            pkt_entry['changed_fields'] = list(matched_update['changed_fields'])
-            pkt_entry['changed_sections'] = list(matched_update['changed_sections'])
+        if matched_updates:
+            primary_upd = matched_updates[-1]
+            pkt_entry['upstream_id'] = primary_upd['origin']['upstream_id']
+            pkt_entry['previous_receipt_id'] = primary_upd['previous_receipt_id']
+            pkt_entry['latest_receipt_id'] = primary_upd['latest_receipt_id']
+            pkt_entry['latest_upstream_version'] = primary_upd['latest_upstream_version']
+            changed_fields = []
+            changed_sections = []
+            for upd in matched_updates:
+                for f in upd['changed_fields']:
+                    if f not in changed_fields:
+                        changed_fields.append(f)
+                for s in upd['changed_sections']:
+                    if s not in changed_sections:
+                        changed_sections.append(s)
+            pkt_entry['changed_fields'] = changed_fields
+            pkt_entry['changed_sections'] = changed_sections
         affected_packets.append(pkt_entry)
 
     material_events = [

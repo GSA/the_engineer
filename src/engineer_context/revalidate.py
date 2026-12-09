@@ -10,6 +10,20 @@ REVALIDATION_SCHEMA = 'engineer.context-revalidation/v1'
 REREAD_PLAN_SCHEMA = 'engineer.context-reread-plan/v1'
 
 
+def _issue_supersession_error(issue):
+    if not isinstance(issue, dict) or issue.get('status') != 'superseded':
+        return None
+    receipt = issue.get('superseded_by_receipt')
+    locs = issue.get('reread_locators')
+    if not isinstance(receipt, str) or not receipt.strip() or not isinstance(locs, list) or not locs:
+        return None
+    details = {'superseded_by_receipt': receipt, 'reread_locators': list(locs)}
+    if isinstance(issue.get('published_at'), str) and issue['published_at'].strip():
+        details['published_at'] = issue['published_at']
+    reason = issue.get('reason') or f"qualified business evidence superseded by {receipt} ({', '.join(locs)})"
+    return ProviderError('superseded', reason, details=details)
+
+
 async def revalidate(config, packet, task):
     validate_packet(packet,task)
     async with AsyncExitStack() as stack:
@@ -34,6 +48,12 @@ async def revalidate_with_clients(config, packet, task, librarian):
         result['checks'].append(value)
         if required and error is not None: result['readiness']='blocked'
 
+    issues_by_scope = {
+        iss['scope']: iss
+        for iss in packet.get('issues', [])
+        if isinstance(iss, dict) and type(iss.get('scope')) is int
+    }
+
     binding_error=None
     try:
         description=await librarian.describe(); status=await librarian.status()
@@ -45,7 +65,16 @@ async def revalidate_with_clients(config, packet, task, librarian):
     for index,entry in enumerate(packet['business']):
         try:
             if binding_error: raise binding_error
-            if entry['response'] is None: raise ProviderError('missing','historical evidence missing')
+            if entry['response'] is None:
+                prior_sup = _issue_supersession_error(issues_by_scope.get(index))
+                if prior_sup is not None:
+                    try:
+                        await librarian.get(entry['request']['locator'])
+                    except ProviderError as live_err:
+                        if live_err.status == 'superseded' and live_err.details:
+                            raise live_err
+                    raise prior_sup
+                raise ProviderError('missing','historical evidence missing')
             observed=await librarian.get(entry['request']['locator'])
             if canonical_digest(observed)!=canonical_digest(entry['response']):
                 raise ProviderError('changed','qualified evidence or immutable identity changed')
@@ -79,6 +108,12 @@ def reread_plan(packet, validation, *, max_locators=None):
             raise ValueError('invalid revalidation check scope')
         checks_by_scope[scope] = chk
 
+    issues_by_scope = {
+        iss['scope']: iss
+        for iss in packet.get('issues', [])
+        if isinstance(iss, dict) and type(iss.get('scope')) is int
+    }
+
     superseded_items = []
     ordered_locators = []
     required_by_locator = {}
@@ -95,9 +130,16 @@ def reread_plan(packet, validation, *, max_locators=None):
         original_locator = identity(entry['request']['locator'])
         required = bool(entry['required'])
         chk = checks_by_scope.get(index)
+        source_meta = None
         if chk and chk.get('status') == 'superseded':
-            receipt = identity(chk.get('superseded_by_receipt'))
-            reread_locs = chk.get('reread_locators')
+            source_meta = chk
+        elif chk and chk.get('status') == 'missing':
+            iss = issues_by_scope.get(index)
+            if isinstance(iss, dict) and iss.get('status') == 'superseded':
+                source_meta = iss
+        if source_meta is not None:
+            receipt = identity(source_meta.get('superseded_by_receipt'))
+            reread_locs = source_meta.get('reread_locators')
             if not isinstance(reread_locs, list) or not reread_locs:
                 raise ValueError('superseded check missing reread_locators')
             normalized_locs = [identity(loc) for loc in reread_locs]
@@ -108,8 +150,8 @@ def reread_plan(packet, validation, *, max_locators=None):
                 'superseded_by_receipt': receipt,
                 'reread_locators': normalized_locs,
             }
-            if chk.get('published_at') is not None:
-                sup_entry['published_at'] = identity(chk['published_at'])
+            if source_meta.get('published_at') is not None:
+                sup_entry['published_at'] = identity(source_meta['published_at'])
             superseded_items.append(sup_entry)
             for loc in normalized_locs:
                 add_locator(loc, required)
