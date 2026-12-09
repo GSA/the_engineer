@@ -22,6 +22,8 @@ List live work with `kata list --agent` or
 - `h1j3` (P1, `1.0`): GSA CC0-1.0 `LICENSE.md` and `CONTRIBUTING.md`.
 - `4fqt` (P2, `1.0`): `context/status.md` and `context/project.md` refreshed to
   current 1.0 state.
+- `8dhk` (P1, `1.0`): `local_env.py` `accept` MCP probe runs in `RUNTIME_ROOT`
+  so `doctor` and `upgrade.py drill` succeed outside bound directories.
 - `evfb` (P1, `1.0`): 1.0 readiness checklist (`docs/release/1.0-readiness.md`)
   with command, test and commit evidence.
 - `6cpv` (P1, `1.0`): 1.0 release notes drafted with `gemini-4-argon`
