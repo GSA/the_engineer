@@ -189,3 +189,12 @@ contains your key.
 - [docs/try-in-a-second-wsl-distro.md](docs/try-in-a-second-wsl-distro.md):
   test Engineer in a separate WSL distro.
 - `context/`: reference notes for AI agents working on this repository.
+
+## License
+
+This project is in the public domain within the United States, and copyright
+and related rights in the work worldwide are waived through the
+[CC0 1.0 Universal public domain dedication](LICENSE.md). Submodules (`forge/`,
+`kata/`, `roborev/`, `agentsview/`, `superpowers/`) and downloaded toolchains
+retain their upstream open-source licenses. See [CONTRIBUTING.md](CONTRIBUTING.md)
+for human and AI-assisted contribution guidelines.
