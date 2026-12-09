@@ -699,6 +699,30 @@ class LocalEnvironmentTests(unittest.TestCase):
         self.assertEqual(copilot.read_bytes(), first)
         self.assertEqual(copilot.stat().st_mode & 0o777, 0o600)
 
+    def test_configure_librarian_copilot_preserves_its_own_existing_name_or_replaces_it_cleanly(self):
+        executable, selection, toolkit = self.audit_librarian()
+        self.configure_quietly(toolkit, librarian_mcp_name="team-librarian")
+        copilot = self.root / "copilot/mcp.json"
+        copilot.parent.mkdir()
+        copilot.write_text(json.dumps({"mcpServers": {
+            "the-librarian": {"tools": ["status", "get"], "timeout": 60000, "type": "local",
+                              "command": "/old/librarian-mcp", "args": ["--root", "/old"]}}}))
+        copilot.chmod(0o600)
+        # Without an explicit --librarian-mcp-name, Copilot updates its existing "the-librarian" entry in place
+        # rather than leaving an unaudited duplicate alongside "team-librarian".
+        self.configure_quietly(toolkit, audit=True, copilot_config=copilot)
+        servers = json.loads(copilot.read_text())["mcpServers"]
+        self.assertEqual(set(servers), {"the-librarian"})
+        self.assertEqual(servers["the-librarian"]["args"], [
+            "--root", str(toolkit), "--manifest", str(selection),
+            "--audit-log", "--agent-label", "copilot"])
+        # With an explicit --librarian-mcp-name, Copilot renames its binding without leaving the old entry behind.
+        self.configure_quietly(toolkit, audit=True, copilot_config=copilot,
+                               librarian_mcp_name="team-librarian")
+        servers = json.loads(copilot.read_text())["mcpServers"]
+        self.assertEqual(set(servers), {"team-librarian"})
+        self.assertEqual(servers["team-librarian"]["tools"], ["status", "get"])
+
     def test_configure_librarian_reports_unmanaged_bindings_without_modifying_them(self):
         _, _, toolkit = self.audit_librarian()
         glob = self.root / "global-copilot.json"

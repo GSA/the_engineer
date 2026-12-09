@@ -963,21 +963,26 @@ def configure_librarian(librarian_root, librarian_executable=None,
     )
     if copilot_path is not None:
         servers = copilot_servers
-        copilot_server_name = detect_librarian_mcp_name(
-            config if explicit_mcp_name is None else {"librarian_mcp_name": explicit_mcp_name},
-            servers,
-            explicit_mcp_name,
+        existing_copilot_entry = next(
+            (old_entry for old_name, old_entry in servers.items() if is_librarian_mcp_entry(old_name, old_entry)),
+            None,
         )
-        entry = servers.get(copilot_server_name)
+        if explicit_mcp_name is not None:
+            copilot_server_name = explicit_mcp_name
+        else:
+            copilot_server_name = next(
+                (old_name for old_name, old_entry in servers.items() if is_librarian_mcp_entry(old_name, old_entry)),
+                mcp_server_name,
+            )
+        entry = servers.get(copilot_server_name) or existing_copilot_entry
         entry = dict(entry) if isinstance(entry, dict) else {"type": "local", "tools": COPILOT_TOOLS,
                                                               "timeout": 60000}
         entry.update({"command": str(server), "cwd": str(root),
                       "args": librarian_server_args(root, reader, selection,
                                                     COPILOT_AUDIT_LABEL if audit else None)})
-        if explicit_mcp_name is not None:
-            for old_name, old_entry in list(servers.items()):
-                if old_name != copilot_server_name and is_librarian_mcp_entry(old_name, old_entry):
-                    servers.pop(old_name, None)
+        for old_name, old_entry in list(servers.items()):
+            if old_name != copilot_server_name and is_librarian_mcp_entry(old_name, old_entry):
+                servers.pop(old_name, None)
         servers[copilot_server_name] = entry
         copilot_path.parent.mkdir(parents=True, exist_ok=True)
         json_write(copilot_path, copilot, replace=True)
