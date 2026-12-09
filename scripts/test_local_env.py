@@ -400,7 +400,7 @@ class LocalEnvironmentTests(unittest.TestCase):
             local_env.setup(self.corpus, None)
         self.assertNotIn("forge_binary", json.loads((self.state / "environment.json").read_text()))
         self.assertEqual(set(json.loads((self.state / "pi/mcp.json").read_text())["mcpServers"]),
-                         {"falcon-librarian"})
+                         {"the-librarian"})
         self.assertFalse((self.state / "pi/extensions/forge-workspace").exists())
 
     def test_setup_refuses_an_environment_without_the_engineer_unit_prefix(self):
@@ -417,11 +417,11 @@ class LocalEnvironmentTests(unittest.TestCase):
         self.assertIn('"tmux", "-L", "engineer-local"', (self.state / "forge/config.toml").read_text())
 
     def test_setup_without_corpus_preserves_an_existing_librarian_binding(self):
-        before = json.loads((self.state / "pi/mcp.json").read_text())["mcpServers"]["falcon-librarian"]
+        before = json.loads((self.state / "pi/mcp.json").read_text())["mcpServers"]["the-librarian"]
         saved = (self.state / "environment.json").read_text()
         with contextlib.redirect_stdout(io.StringIO()):
             local_env.setup(None, self.binary)
-        after = json.loads((self.state / "pi/mcp.json").read_text())["mcpServers"]["falcon-librarian"]
+        after = json.loads((self.state / "pi/mcp.json").read_text())["mcpServers"]["the-librarian"]
         self.assertEqual(before, after)
         self.assertEqual((self.state / "environment.json").read_text(), saved)
 
@@ -450,7 +450,7 @@ class LocalEnvironmentTests(unittest.TestCase):
             "pi_version": local_env.PI_VERSION,
             "unit_prefix": "engineer",
         })
-        server = json.loads((self.state / "pi/mcp.json").read_text())["mcpServers"]["falcon-librarian"]
+        server = json.loads((self.state / "pi/mcp.json").read_text())["mcpServers"]["the-librarian"]
         self.assertEqual(server, {
             "command": str(self.corpus / "tools/context-mcp/.venv/bin/qualified-context-mcp"),
             "args": ["--root", str(self.corpus), "--reader",
@@ -483,7 +483,7 @@ class LocalEnvironmentTests(unittest.TestCase):
             local_env.setup(self.corpus, self.binary, executable, reader, toolkit, selection)
         self.assertEqual(json.loads(mcp_path.read_text())["mcpServers"]["unrelated"]["command"],
                          "/retained/tool")
-        binding = json.loads(mcp_path.read_text())["mcpServers"]["falcon-librarian"]
+        binding = json.loads(mcp_path.read_text())["mcpServers"]["the-librarian"]
         self.assertEqual(binding["command"], str(executable))
         self.assertEqual(binding["args"], ["--root", str(toolkit), "--reader", str(reader),
                                            "--manifest", str(selection)])
@@ -496,7 +496,7 @@ class LocalEnvironmentTests(unittest.TestCase):
     def test_setup_rejects_conflicting_saved_mcp_binding_without_mutation(self):
         path = self.state / "pi/mcp.json"
         config = json.loads(path.read_text())
-        config["mcpServers"]["falcon-librarian"]["command"] = "/different/provider"
+        config["mcpServers"]["the-librarian"]["command"] = "/different/provider"
         local_env.json_write(path, config, replace=True)
         before = path.read_bytes()
         with self.assertRaisesRegex(RuntimeError, "Librarian binding differs"):
@@ -511,7 +511,7 @@ class LocalEnvironmentTests(unittest.TestCase):
         toolkit = executable.parents[2]
         with patch.object(local_env, "STATE", state), contextlib.redirect_stdout(io.StringIO()):
             local_env.setup(self.corpus, self.binary, executable, None, toolkit, selection)
-        binding = json.loads((state / "pi/mcp.json").read_text())["mcpServers"]["falcon-librarian"]
+        binding = json.loads((state / "pi/mcp.json").read_text())["mcpServers"]["the-librarian"]
         self.assertEqual(binding["args"], ["--root", str(toolkit), "--manifest", str(selection)])
         saved = json.loads((state / "environment.json").read_text())
         self.assertIsNone(saved["librarian_reader"])
@@ -566,9 +566,58 @@ class LocalEnvironmentTests(unittest.TestCase):
         self.assertIsNone(saved["librarian_reader"])
         self.assertEqual(saved["librarian_root"], str(toolkit))
         self.assertEqual(saved["librarian_selection"], str(selection))
-        binding = json.loads((self.state / "pi/mcp.json").read_text())["mcpServers"]["falcon-librarian"]
+        binding = json.loads((self.state / "pi/mcp.json").read_text())["mcpServers"]["the-librarian"]
         self.assertEqual(binding["command"], str(executable))
         self.assertEqual(binding["args"], ["--root", str(toolkit), "--manifest", str(selection)])
+
+    def test_custom_and_existing_instance_librarian_mcp_names_are_supported_and_preserved(self):
+        executable, selection, toolkit = self.audit_librarian()
+        custom_state = self.root / "custom-instance-state"
+        with patch.object(local_env, "STATE", custom_state), contextlib.redirect_stdout(io.StringIO()):
+            local_env.setup(None, self.binary, executable, None, toolkit, selection,
+                            librarian_mcp_name="team-librarian")
+            saved_env = json.loads((custom_state / "environment.json").read_text())
+            self.assertEqual(saved_env["librarian_mcp_name"], "team-librarian")
+            mcp_servers = json.loads((custom_state / "pi/mcp.json").read_text())["mcpServers"]
+            self.assertIn("team-librarian", mcp_servers)
+            self.assertNotIn("the-librarian", mcp_servers)
+            # Re-running setup and configure-librarian without --librarian-mcp-name preserves team-librarian.
+            local_env.setup(None, self.binary)
+            self.configure_quietly(toolkit, audit=True)
+            mcp_servers = json.loads((custom_state / "pi/mcp.json").read_text())["mcpServers"]
+            self.assertEqual(mcp_servers["team-librarian"]["args"][-3:],
+                             ["--audit-log", "--agent-label", "pi-forge"])
+            self.assertNotIn("the-librarian", mcp_servers)
+        # Also auto-detects an existing *-librarian server in pi/mcp.json when environment.json lacks librarian_mcp_name.
+        mcp_path = self.state / "pi/mcp.json"
+        mcp = json.loads(mcp_path.read_text())
+        mcp["mcpServers"]["instance-librarian"] = mcp["mcpServers"].pop("the-librarian")
+        local_env.json_write(mcp_path, mcp, replace=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            local_env.setup(self.corpus, self.binary)
+            self.configure_quietly(toolkit, audit=True)
+        mcp_servers = json.loads(mcp_path.read_text())["mcpServers"]
+        self.assertIn("instance-librarian", mcp_servers)
+        self.assertNotIn("the-librarian", mcp_servers)
+
+    def test_setup_cli_accepts_librarian_corpus_and_librarian_mcp_name_flags(self):
+        executable, _, selection = self.explicit_librarian()
+        toolkit = executable.parents[2]
+        cli_state = self.root / "cli-state"
+        with patch.object(local_env, "STATE", cli_state), \
+                patch.object(sys, "argv", [
+                    "local_env.py", "setup",
+                    "--librarian-corpus", str(self.corpus),
+                    "--librarian-executable", str(executable),
+                    "--librarian-root", str(toolkit),
+                    "--librarian-selection", str(selection),
+                    "--librarian-mcp-name", "project-librarian",
+                ]), contextlib.redirect_stdout(io.StringIO()):
+            local_env.main()
+        saved = json.loads((cli_state / "environment.json").read_text())
+        self.assertEqual(saved["corpus"], str(self.corpus))
+        self.assertEqual(saved["librarian_mcp_name"], "project-librarian")
+        self.assertIn("project-librarian", json.loads((cli_state / "pi/mcp.json").read_text())["mcpServers"])
 
     def audit_librarian(self, supported=True):
         executable, _, selection = self.explicit_librarian()
@@ -579,7 +628,7 @@ class LocalEnvironmentTests(unittest.TestCase):
         return executable, selection, executable.parents[2]
 
     def pi_binding(self):
-        return json.loads((self.state / "pi/mcp.json").read_text())["mcpServers"]["falcon-librarian"]
+        return json.loads((self.state / "pi/mcp.json").read_text())["mcpServers"]["the-librarian"]
 
     def configure_quietly(self, *args, **kwargs):
         out = io.StringIO()
@@ -631,15 +680,15 @@ class LocalEnvironmentTests(unittest.TestCase):
         copilot.parent.mkdir()
         copilot.write_text(json.dumps({"mcpServers": {
             "other": {"command": "/other", "args": ["x"]},
-            "falcon-librarian": {"tools": ["status", "get"], "timeout": 60000, "type": "local",
-                               "command": "/old", "args": ["--root", "/old"]}}, "theme": "kept"}))
+            "the-librarian": {"tools": ["status", "get"], "timeout": 60000, "type": "local",
+                              "command": "/old", "args": ["--root", "/old"]}}, "theme": "kept"}))
         # Copilot CLI writes its MCP config 0600; match it rather than the ambient umask.
         copilot.chmod(0o600)
         self.configure_quietly(toolkit, audit=True, copilot_config=copilot)
         saved = json.loads(copilot.read_text())
         self.assertEqual(saved["theme"], "kept")
         self.assertEqual(saved["mcpServers"]["other"], {"command": "/other", "args": ["x"]})
-        binding = saved["mcpServers"]["falcon-librarian"]
+        binding = saved["mcpServers"]["the-librarian"]
         self.assertEqual(binding["args"], ["--root", str(toolkit), "--manifest", str(selection),
                                            "--audit-log", "--agent-label", "copilot"])
         self.assertEqual((binding["command"], binding["tools"], binding["type"], binding["cwd"]),
@@ -654,17 +703,17 @@ class LocalEnvironmentTests(unittest.TestCase):
         _, _, toolkit = self.audit_librarian()
         glob = self.root / "global-copilot.json"
         repo = self.root / "repo-pi.json"
-        glob.write_text(json.dumps({"mcpServers": {"falcon-librarian": {
+        glob.write_text(json.dumps({"mcpServers": {"team-librarian": {
             "command": "/x/.venv/bin/librarian-mcp", "args": ["--root", "/x"]}}}))
-        repo.write_text(json.dumps({"mcpServers": {"falcon": {
+        repo.write_text(json.dumps({"mcpServers": {"custom-lib": {
             "command": "/x/.venv/bin/librarian-mcp",
             "args": ["--root", "/x", "--audit-log", "--agent-label", "custom"]}, "kata": {"command": "kata"}}}))
         before = (glob.read_bytes(), repo.read_bytes())
         output = self.configure_quietly(toolkit, audit=True, unmanaged=[glob, repo, self.root / "absent.json"])
         self.assertEqual((glob.read_bytes(), repo.read_bytes()), before)
-        self.assertIn(f"Unmanaged binding {glob}: falcon-librarian has no audit flags; not modified", output)
+        self.assertIn(f"Unmanaged binding {glob}: team-librarian has no audit flags; not modified", output)
         self.assertIn("--audit-log --agent-label", output)
-        self.assertIn(f"Unmanaged binding {repo}: falcon audit label custom; not modified", output)
+        self.assertIn(f"Unmanaged binding {repo}: custom-lib audit label custom; not modified", output)
         self.assertEqual(output.count("Unmanaged binding"), 2)
 
     def test_setup_accepts_audited_saved_pi_binding(self):
@@ -675,7 +724,7 @@ class LocalEnvironmentTests(unittest.TestCase):
             self.configure_quietly(toolkit, audit=True)
             local_env.setup(self.corpus, self.binary, executable, None, toolkit, selection)
             saved = json.loads((local_env.STATE / "pi/mcp.json").read_text())
-            self.assertEqual(saved["mcpServers"]["falcon-librarian"]["args"][-3:],
+            self.assertEqual(saved["mcpServers"]["the-librarian"]["args"][-3:],
                              ["--audit-log", "--agent-label", "pi-forge"])
 
     def test_setup_preserves_edited_settings(self):
@@ -763,7 +812,7 @@ class LocalEnvironmentTests(unittest.TestCase):
         for path in (self.state, self.state / "secrets", self.state / "pi"):
             self.assertEqual(path.stat().st_mode & 0o777, 0o700)
         mcp = json.loads((self.state / "pi/mcp.json").read_text())
-        server = mcp["mcpServers"]["falcon-librarian"]
+        server = mcp["mcpServers"]["the-librarian"]
         self.assertIn(str(self.corpus), server["args"])
         self.assertEqual(server["exposure"], "codemode")
         self.assertEqual(mcp["mcpServers"]["kata"]["exposure"], "direct")
@@ -2516,7 +2565,7 @@ class AcceptanceTests(unittest.TestCase):
         local_env.json_write(self.state / "pi/mcp.json", {"mcpServers": {
             name: value for name, value in json.loads(
                 (self.state / "pi/mcp.json").read_text())["mcpServers"].items()
-            if name != "falcon-librarian"}}, replace=True)
+            if name != "the-librarian"}}, replace=True)
         failures, output = self.run_accept(home)
         self.assertEqual(failures, [], output)
         self.assertIn("SKIP librarian", output)
@@ -2545,7 +2594,7 @@ class AcceptanceTests(unittest.TestCase):
         for name in ("managed_kata", "managed_roborev", "managed_forge"):
             patch.object(local_env, name, side_effect=RuntimeError("not installed")).start()
         patch.object(local_env, "accept_command_output", side_effect=lambda command: {
-            "submodule": " abc kata (v1)\n", "mcp": "falcon-librarian: connected\n"}[command]).start()
+            "submodule": " abc kata (v1)\n", "mcp": "the-librarian: connected\n"}[command]).start()
         failures, output = self.run_accept(home, [self.root])
         self.assertEqual(failures, [], output)
         self.assertIn("PASS service:agentsview", output)
@@ -2647,7 +2696,7 @@ class AcceptanceTests(unittest.TestCase):
     def test_mcp_requires_every_stack_server_entry(self):
         home = self.accepted_host()
         mcp_path = self.state / "pi/mcp.json"
-        for removed in ({"kenn-forge"}, {"kata", "kenn-forge", "falcon-librarian"}):
+        for removed in ({"kenn-forge"}, {"kata", "kenn-forge", "the-librarian"}):
             with self.subTest(removed=removed):
                 mcp = json.loads(local_env.private_read(mcp_path))
                 servers = {name: value for name, value in mcp["mcpServers"].items()

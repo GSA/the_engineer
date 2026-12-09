@@ -668,7 +668,8 @@ def load_environment(checkout):
 
 def install(checkout, corpus, choice, librarian_executable=None,
             librarian_reader=None, librarian_root=None, librarian_selection=None,
-            provider=None, repos=(), mirrors=None, guided=False, dev_tools=True):
+            provider=None, repos=(), mirrors=None, guided=False, dev_tools=True,
+            librarian_mcp_name=None):
     mirrors = mirrors or {}
     services = selected_services(dev_tools)
     environment = load_environment(checkout)
@@ -719,6 +720,8 @@ def install(checkout, corpus, choice, librarian_executable=None,
         setup_command.extend(["--librarian-root", str(librarian_root)])
         if librarian_selection is not None:
             setup_command.extend(["--librarian-selection", str(librarian_selection)])
+    if librarian_mcp_name is not None:
+        setup_command.extend(["--librarian-mcp-name", str(librarian_mcp_name)])
     run(setup_command, cwd=checkout)
     run([*command, "configure-private-pi-tracking"], cwd=checkout)
     run([*command, "configure-agentsview-pricing"], cwd=checkout)
@@ -828,8 +831,8 @@ def main(argv=None):
     parser.add_argument("--checkout", type=Path, default=ROOT, help="existing checkout or new clone destination")
     parser.add_argument("--source", help="approved platform Git URL/path; required for a new clone")
     parser.add_argument("--revision", help="exact platform commit for a new clone (never an implicit latest)")
-    parser.add_argument("--corpus", type=Path,
-                        help="optional legacy Falcon corpus checkout; omit to install without Librarian")
+    parser.add_argument("--librarian-corpus", "--corpus", dest="corpus", type=Path,
+                        help="optional legacy Librarian corpus checkout; omit to install without Librarian")
     parser.add_argument("--librarian-executable", type=Path,
                         help="explicit Librarian MCP executable (requires root)")
     parser.add_argument("--librarian-reader", type=Path,
@@ -838,6 +841,8 @@ def main(argv=None):
                         help="explicit Librarian data root (requires executable)")
     parser.add_argument("--librarian-selection", type=Path,
                         help="optional selection manifest for the explicit Librarian binding")
+    parser.add_argument("--librarian-mcp-name",
+                        help="Librarian MCP server name (default: the-librarian, or preserve existing)")
     parser.add_argument("--check", action="store_true", help="check prerequisites; no downloads/config/service changes")
     parser.add_argument("--services", choices=("ask", "manual", "user"), default="ask")
     parser.add_argument("--register-repo", type=Path, action="append", default=[],
@@ -936,7 +941,8 @@ def main(argv=None):
                     root if args.librarian_executable else None,
                     selection if args.librarian_executable else None,
                     provider, repos, mirrors, guided=args.guided,
-                    dev_tools=not args.without_dev_tools)
+                    dev_tools=not args.without_dev_tools,
+                    librarian_mcp_name=args.librarian_mcp_name)
         path = RECEIPT.write(checkout, "success", services=choice)
         print(f"\nInstall receipt (elapsed {RECEIPT.document(checkout, 'success')['elapsed_seconds']}s): {path}")
         return 0

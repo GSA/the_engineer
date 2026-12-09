@@ -140,6 +140,10 @@ class SetupCommandTests(unittest.TestCase):
         self.assertNotIn("--corpus", command)
         self.assertEqual(command[-2:], ["--forge-binary", "/fake/forge"])
 
+    def test_setup_command_forwards_librarian_mcp_name(self):
+        command = upgrade.setup_command({"forge_binary": "/fake/forge", "librarian_mcp_name": "team-librarian"})
+        self.assertEqual(command[-4:], ["--forge-binary", "/fake/forge", "--librarian-mcp-name", "team-librarian"])
+
 
 class LiveRollbackTests(TempRoot):
     """A fake live environment: a superproject pinning kata, services, data and a binary."""
