@@ -6,7 +6,7 @@ import local_env
 
 
 def state_parent():
-    """Return the checkout's `.local` directory, creating it on a fresh clone (CI)."""
-    path = Path(local_env.ROOT) / ".local"
+    """Return the runtime checkout's `.local` directory, creating it on a fresh clone (CI)."""
+    path = Path(local_env.RUNTIME_ROOT) / ".local"
     path.mkdir(exist_ok=True)
     return path
