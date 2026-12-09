@@ -37,7 +37,8 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_only_read_tools_are_discoverable(self):
         tools,_=await self.tools_and_report(seal_packet(packet_value()))
-        self.assertEqual({tool.name for tool in tools.tools},{'collect','report','revalidate','seams'})
+        self.assertEqual({tool.name for tool in tools.tools},
+                         {'collect','report','revalidate','reread_plan','upstream_check','seams'})
         self.assertTrue(all(tool.annotations.read_only_hint for tool in tools.tools))
 
     async def test_tool_result_preserves_packet_without_duplicate_payload(self):
@@ -68,3 +69,60 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
         _,result=await self.tools_and_report(seal_packet(value))
         self.assertIn(instruction,result.content[0].text)
         self.assertFalse(marker.exists())
+
+    async def test_reread_plan_and_upstream_check_tools(self):
+        sealed = seal_packet(packet_value())
+        validation = {
+            'schema': 'engineer.context-revalidation/v1',
+            'packet_digest': sealed['digest'],
+            'task': sealed['task'],
+            'observed_at': '2026-12-09T00:00:00Z',
+            'checks': [{
+                'provider': 'librarian',
+                'scope': 0,
+                'required': True,
+                'status': 'superseded',
+                'reason': 'superseded by D3',
+                'superseded_by_receipt': 'D3',
+                'reread_locators': ['data/extractions/.local/D3/def/extraction.json#s1'],
+            }],
+            'readiness': 'blocked',
+        }
+        rcpt_v1 = 'rcpt-' + '1' * 24
+        rcpt_v2 = 'rcpt-' + '2' * 24
+        changes = [
+            {
+                'schema': 'collector.change/v1', 'seq': 1, 'observed_at': '2026-12-09T00:01:00Z',
+                'upstream_key': 'a' * 24,
+                'origin': {'connector': 'jira', 'kind': 'api-object', 'system': 'jira',
+                           'instance': 'https://jira.example.invalid', 'upstream_id': 'PROJ-101',
+                           'locator': 'https://jira.example.invalid/browse/PROJ-101'},
+                'previous_receipt_id': rcpt_v1, 'receipt_id': rcpt_v2, 'upstream_version': '2',
+                'classification': 'material', 'changed_fields': ['description'], 'changed_sections': ['s1'],
+            },
+        ]
+        tasks = [{
+            'uid': sealed['task']['issue_uid'], 'short_id': 'yqr1', 'qualified_id': 'the_engineer#yqr1',
+            'status': 'open', 'metadata': {'jira.key': 'PROJ-101', 'collector.receipt_id': rcpt_v1},
+        }]
+        async with stdio_client(_server_params(self.config)) as (r, w):
+            async with ClientSession(r, w) as session:
+                await session.initialize()
+                plan_res = await session.call_tool('reread_plan', {'packet': sealed, 'validation': validation})
+                self.assertFalse(plan_res.is_error)
+                plan = json.loads(plan_res.content[0].text)
+                self.assertEqual(plan['schema'], 'engineer.context-reread-plan/v1')
+                self.assertTrue(plan['needs_reread'])
+
+                up_res = await session.call_tool('upstream_check', {
+                    'changes': changes,
+                    'tasks': tasks,
+                    'packets': [sealed],
+                    'revalidations': [validation],
+                })
+                self.assertFalse(up_res.is_error)
+                up = json.loads(up_res.content[0].text)
+                self.assertEqual(up['schema'], 'engineer.upstream-staleness/v1')
+                self.assertEqual(up['status'], 'needs-reread')
+                self.assertEqual(up['affected_tasks'][0]['reread_locators'],
+                                 ['data/extractions/.local/D3/def/extraction.json#s1'])

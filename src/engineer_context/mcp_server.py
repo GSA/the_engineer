@@ -7,8 +7,9 @@ from .collect import collect as collect_context
 from .config import load_config,parse_task
 from .packet import canonical_bytes
 from .report import render_report
-from .revalidate import revalidate as revalidate_context
+from .revalidate import reread_plan as reread_plan_context, revalidate as revalidate_context
 from .seams import filter_seams, render_seams, resolve_repositories, scan_seams
+from .upstream import check_upstream_changes
 
 
 def create_server(config):
@@ -39,6 +40,43 @@ def create_server(config):
         """Recheck exact task/workspace evidence immediately before relying on it."""
         try: return output(await revalidate_context(config,packet,parse_task(task)))
         except (ValueError,OSError): raise ValueError('invalid context revalidation input') from None
+
+    @server.tool(annotations=readonly,structured_output=False)
+    def reread_plan(packet:dict,validation:dict)->TextContent:
+        """Build an updated collect request swapping superseded locators for their D_new replacements."""
+        try:
+            if len(canonical_bytes(packet))>config.limits.max_bytes or len(canonical_bytes(validation))>config.limits.max_bytes:
+                raise ValueError()
+            return output(reread_plan_context(packet,validation,max_locators=config.limits.max_business_locators))
+        except (ValueError,OSError): raise ValueError('invalid reread plan input') from None
+
+    @server.tool(annotations=readonly,structured_output=False)
+    def upstream_check(
+        bucket:str|None=None,
+        changes:list[dict]|None=None,
+        consumer:str='engineer',
+        since_seq:int|None=None,
+        material_only:bool=True,
+        tasks:list[dict]|None=None,
+        packets:list[dict]|None=None,
+        revalidations:list[dict]|None=None,
+        locator_map:dict|None=None,
+    )->TextContent:
+        """Cross-reference Collector material upstream changes against open Kata tasks and active context packets."""
+        try:
+            return output(check_upstream_changes(
+                bucket_path=Path(bucket) if bucket is not None else None,
+                changes=changes,
+                consumer=consumer,
+                since_seq=since_seq,
+                material_only=material_only,
+                tasks=tasks,
+                packets=packets,
+                revalidations=revalidations,
+                locator_map=locator_map,
+                max_bytes=config.limits.max_bytes,
+            ))
+        except (ValueError,OSError): raise ValueError('invalid upstream check input') from None
 
     @server.tool(annotations=readonly,structured_output=False)
     def seams(repos:list[str]|None=None,workspace_root:str|None=None,query:str='',kind:str='',format:str='compact',max_chars:int=4000)->TextContent:

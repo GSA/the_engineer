@@ -39,17 +39,20 @@ def parse_supersession(payload):
         return None
     raw_locators = nested.get('reread_locators')
     if raw_locators is None:
+        single = (nested.get('replacement_locator') or nested.get('reread_locator')
+                  or nested.get('replacement_section_locator') or nested.get('matching_locator'))
+        if single is not None:
+            raw_locators = [single]
+    if raw_locators is None:
         raw_locators = nested.get('replacement_locators')
     if raw_locators is None:
-        single = (nested.get('replacement_locator') or nested.get('reread_locator')
-                  or nested.get('matching_locator'))
-        if single is None:
-            base = nested.get('base_locator') or nested.get('document_locator') or nested.get('locator')
-            anchor = nested.get('anchor')
-            if isinstance(base, str) and base.strip() and isinstance(anchor, str) and anchor.strip() and '#' not in base:
-                single = f"{base}#{anchor.lstrip('#')}"
-            else:
-                single = base
+        base = (nested.get('replacement_document_locator') or nested.get('base_locator')
+                or nested.get('document_locator') or nested.get('locator'))
+        anchor = nested.get('anchor')
+        if isinstance(base, str) and base.strip() and isinstance(anchor, str) and anchor.strip() and '#' not in base:
+            single = f"{base}#{anchor.lstrip('#')}"
+        else:
+            single = base
         raw_locators = [single] if single is not None else []
     if isinstance(raw_locators, str):
         raw_locators = [raw_locators]

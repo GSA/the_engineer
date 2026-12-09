@@ -34,8 +34,16 @@ if mode != 'missing':
         if mode == 'error': raise ValueError('injected secret error')
         if mode == 'superseded':
             response = {'status': 'superseded', 'requested_locator': locator,
+                        'receipt_id': 'D2',
                         'superseded_by_receipt': 'D3',
-                        'reread_locators': ['data/extractions/.local/D3/def/extraction.json#overview'],
+                        'replacement_document_locator': 'data/extractions/.local/D3/def/extraction.json',
+                        'replacement_section_locator': 'data/extractions/.local/D3/def/extraction.json#overview',
+                        'replacement_locator': 'data/extractions/.local/D3/def/extraction.json#overview',
+                        'replacement_locators': [
+                            'data/extractions/.local/D3/def/extraction.json#overview',
+                            'data/extractions/.local/D3/def/extraction.json',
+                        ],
+                        'anchor_present': True,
                         'published_at': '2026-12-09T00:00:00Z'}
             return TextContent(type='text', text=json.dumps(response))
         if mode == 'superseded_error':
