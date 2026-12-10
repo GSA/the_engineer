@@ -4,6 +4,7 @@ Run ./engineer with no arguments for the list of commands.
 """
 
 import argparse
+from collections import namedtuple
 import getpass
 import json
 import os
@@ -29,6 +30,12 @@ USAI_BASE_URL = "https://api.gsa.usai.gov/api/v1"
 DEFAULT_CODER = "claude-sonnet-5.5"
 DEFAULT_REVIEWER = "gpt-6.1-sol-latest-guardrails-defaultv2"
 PURGE_PHRASE = "delete my data"
+# Pocket Engineer (GSA/pocket-engineer) names, kept in one place so a rename touches one line.
+# Its Linux installer keeps files in ~/.local/share/<name> and ~/.config/<name>.
+POCKET_NAMES = ("pocket-engineer", "simple-engineer")
+POCKET_KEY_FILE = "usai-api-key"
+MIN_PYTHON = (3, 14)
+WSL_GUIDE = "docs/try-in-a-second-wsl-distro.md"
 run = subprocess.run
 
 DOCTOR_ADVICE = (
@@ -144,6 +151,63 @@ def install_choices(ask, *, saved, copilot_flag, dev_tools_flag=None):
     return choices
 
 
+PocketEngineer = namedtuple("PocketEngineer", "name key")
+
+
+def detect_pocket_engineer():
+    """Return the Pocket Engineer install in this home, or None.
+
+    ``key`` is the path of its USAi key only when that file is safe to read: a regular file
+    that this user owns and that no one else can read. Otherwise ``key`` is None.
+    """
+    fallback = None
+    for name in POCKET_NAMES:
+        app, config = HOME / ".local/share" / name, HOME / ".config" / name
+        if not (app.is_dir() or config.is_dir()):
+            continue
+        key = config / POCKET_KEY_FILE
+        try:
+            local_env.private_read(key)  # refuses symlinks, other owners and group/other access
+        except (OSError, RuntimeError):
+            fallback = fallback or PocketEngineer(name, None)
+            continue
+        return PocketEngineer(name, key)
+    return fallback
+
+
+def check_pocket_host(version=None):
+    """Explain the upgrade when Pocket Engineer's older Ubuntu and Python cannot run Engineer."""
+    version = tuple(sys.version_info[:3]) if version is None else tuple(version)
+    if version >= MIN_PYTHON or detect_pocket_engineer() is None:
+        return
+    raise RuntimeError(
+        "Pocket Engineer set up this Ubuntu with Python " + ".".join(map(str, version[:2])) + ", "
+        "but Engineer needs Ubuntu 26.04 or newer with Python " + ".".join(map(str, MIN_PYTHON)) + "+. "
+        "Pocket Engineer is not changed. To keep both, create a second Ubuntu 26.04 distro and run "
+        f"./engineer install there (steps: {WSL_GUIDE}).")
+
+
+def reuse_pocket_key(ask):
+    """Offer to copy the Pocket Engineer USAi key into this install; return True when it is saved.
+
+    The key is read from the private file, checked with USAi and written privately.
+    It is never printed, passed as an argument or placed in an environment variable.
+    """
+    pocket = detect_pocket_engineer()
+    if pocket is None or pocket.key is None:
+        return False
+    if not ask("Pocket Engineer is already installed here. Reuse its USAi key? "
+               "(It is checked with USAi first; Pocket Engineer keeps its own copy.)", True):
+        return False
+    try:
+        key = local_env.validate_key(local_env.private_read(pocket.key))
+        store_key(key, ask, interactive=False)
+    except (RuntimeError, UnicodeError) as error:
+        print(f"The Pocket Engineer key did not work ({error}). You can add a new key instead.")
+        return False
+    return True
+
+
 def owns_unit(unit):
     """True when the user manager loads ``unit`` from this install's systemd directory."""
     result = run(["systemctl", "--user", "show", unit, "--property=FragmentPath", "--value"],
@@ -201,6 +265,11 @@ def install(args):
         # Reinstalling over data kept by an earlier uninstall: start a fresh record of what is created.
         record = {"units": [], "repos": [], "choices": record.get("choices", {})}
     record.setdefault("kata_config_existed", (HOME / ".kata/config.toml").exists())
+    check_pocket_host()
+    pocket = detect_pocket_engineer()
+    if pocket:
+        print("Pocket Engineer is installed in this home. Engineer uses its own folders and ports, "
+              "so both can stay. Pocket Engineer's files are not changed.")
     choices = install_choices(ask, saved=record.get("choices", {}), copilot_flag=args.copilot,
                               dev_tools_flag=args.dev_tools)
     record["choices"] = choices
@@ -241,7 +310,8 @@ def install(args):
     interactive = sys.stdin.isatty() and not args.yes
     if not (local_env.STATE / "secrets/usai-api-key").exists():
         if interactive:
-            save_key(ask)
+            if not reuse_pocket_key(ask):
+                save_key(ask)
             restart_agents()
         else:
             print("Skipped: run ./engineer key in a terminal to add your USAi key.")
@@ -290,7 +360,11 @@ def save_key(ask):
     interactive = sys.stdin.isatty()
     if interactive:
         print("Paste your USAi API key. It stays hidden while you type and is never shown again.")
-    key = local_env.read_key("USAi API key: ")
+    store_key(local_env.read_key("USAi API key: "), ask, interactive)
+
+
+def store_key(key, ask, interactive):
+    """Check ``key`` with USAi, then save it privately (never printed)."""
     base_url = copilot_env.usai_base_url()
     models = None
     try:

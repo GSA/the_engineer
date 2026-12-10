@@ -34,6 +34,9 @@ List live work with `kata list --agent` or
 
 - `430a` (P2): upstream Forge support for explicit, evidence-backed Kata closure
   after a confirmed PR merge.
+- `8s8d` (P3): extract `engineer_context/seams.py` to `the_explorer`. The
+  Medallion boundary docs are shipped. Once `the_explorer#p0yt` lands, mark the
+  `seams` CLI/MCP surface an archived shim for one release, then remove it. Any Explorer binding stays optional, like Librarian.
 - `64mb` (P3, blocked, deferred): host Forge, Kata and roborev on an always-on
   machine with stable networking.
 - `jmga` (P3, deferred): plan approved private hosting for Engineer and a

@@ -122,7 +122,7 @@ service restart. Restart any Pi or Copilot sessions that were already open.
 1. **Refresh catalog:** `python3 scripts/local_env.py list-models --base-url https://api.gsa.usai.gov/api/v1`
    fetches `/models` into `usai-models.json`.
 2. **Configure models:**
-   `python3 scripts/local_env.py configure-provider --base-url <url> --model <coder> [--review-model <reviewer>] --api openai-completions`
+   `python3 scripts/local_env.py configure-provider --base-url <url> --model <coder> --review-model <reviewer> --api openai-completions`
    writes chat models to `pi/models.json`, updates `pi/settings.json`,
    `usai.json`, Forge launchers, Copilot limits, and `roborev/config.toml`, then
    restart roborev with `systemctl --user restart engineer-roborev.service`.
@@ -130,7 +130,10 @@ service restart. Restart any Pi or Copilot sessions that were already open.
 Model rules enforced by `configure-provider`:
 
 - **Cross-family review:** When `--review-model` is set, the coder and reviewer
-  must belong to different model families (Claude, OpenAI, or Gemini).
+  must belong to different model families (Claude, OpenAI, or Gemini). Always
+  pass `--review-model` when changing `--model` if you want to preserve
+  cross-family review; omitting `--review-model` clears any saved reviewer
+  pairing from `usai.json` and `roborev/config.toml`.
 - **Context caps (`resolve_model_limits`):** Main Claude and Gemini models cap
   at 400k context, GPT Sol at 272k, and `gemini-4-argon` at 200k (each with 32k
   max output), combined with the smaller of any provider-advertised limits in
@@ -141,8 +144,8 @@ Model rules enforced by `configure-provider`:
 ## Daily CLI workflows
 
 ```sh
-python3 scripts/terminal-local.py open pi        # persistent tmux session for scripts/pi-local.py
-python3 scripts/terminal-local.py open copilot   # persistent tmux session for Copilot CLI
+python3 scripts/terminal-local.py open pi        # open/attach a persistent tmux shell, then run ./engineer pi inside it
+python3 scripts/terminal-local.py open copilot   # open/attach a persistent tmux shell, then run ./engineer copilot inside it (plain `copilot` uses ~/.copilot)
 kata ready --no-label blocked --no-label deferred --agent && kata claim <id>
 roborev review --repo "$PWD" --branch --wait --min-severity medium
 ```
