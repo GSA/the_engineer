@@ -73,6 +73,14 @@ class CopilotEnvironmentTests(unittest.TestCase):
         self.configure()
         self.assertIn("mine", json.loads(path.read_text())["mcpServers"])
 
+    def test_copilot_limits_follow_the_resolved_provider_and_operational_limits(self):
+        local_env.save_usai_catalog("https://usai.example.test/v1", ["claude-sonnet-5.5"], {
+            "claude-sonnet-5.5": {"contextWindow": 250_000, "maxTokens": 16_000}})
+        self.configure()
+        _, env = copilot_env.copilot_launch(["-p", "hello"])
+        self.assertEqual(env["COPILOT_PROVIDER_MAX_PROMPT_TOKENS"], "234000")
+        self.assertEqual(env["COPILOT_PROVIDER_MAX_OUTPUT_TOKENS"], "16000")
+
     def test_copilot_model_must_be_a_supported_family(self):
         with self.assertRaisesRegex(RuntimeError, "Claude"):
             self.configure("gpt-6.1-sol-latest-guardrails-defaultv2")

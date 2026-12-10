@@ -122,7 +122,7 @@ def copilot_launch(args):
     if binary is None:
         raise RuntimeError("Copilot CLI is not installed; run ./engineer install")
     model = copilot_model()
-    limits = local_env.USAI_MODEL_LIMITS.get(model, {})
+    limits = local_env.resolve_model_limits(model)
     env = {key: value for key, value in os.environ.items() if key not in INHERITED_SECRETS}
     env.update({
         "COPILOT_HOME": str(copilot_home()),

@@ -120,15 +120,46 @@ USAI_CHAT_MODELS = (
 # Deliberate caps below the providers' ~1M windows: Pi compacts at
 # contextWindow - compaction.reserveTokens, and unset models default to 128k.
 # GPT stays at 272k, below the providers' higher-priced long-context tier.
-# Models without an entry keep Pi's 128k/16k defaults.
+# gemini-4-argon is capped at 200k: it gets no prompt-cache reads on USAi's
+# openai-completions route, and USAi drops the SSE stream (`Stream ended without
+# finish_reason`) at roughly 275k-340k uncached input tokens, so Pi must compact
+# well before that. Models without an entry use the limits their provider
+# advertises (usai-models.json `model_limits`), else Pi's 128k/16k defaults.
 USAI_MODEL_LIMITS = {
     **{model: {"contextWindow": 400_000, "maxTokens": 32_000} for model in (
-        "claude-haiku-5.5", "claude-opus-5", "claude-opus-5.5", "claude-sonnet-5.5", "gemini-4-argon",
+        "claude-haiku-5.5", "claude-opus-5", "claude-opus-5.5", "claude-sonnet-5.5",
     )},
+    "gemini-4-argon": {"contextWindow": 200_000, "maxTokens": 32_000},
     **{model: {"contextWindow": 272_000, "maxTokens": 32_000} for model in (
         "gpt-5.6-sol-latest-guardrails-defaultv2", "gpt-6.1-sol-latest-guardrails-defaultv2",
     )},
 }
+# Provider /models fields that advertise limits, in precedence order. Values
+# are read from the entry and from its OpenRouter-style `top_provider` object.
+PROVIDER_CONTEXT_FIELDS = ("context_window", "context_length", "max_input_tokens", "input_token_limit")
+PROVIDER_OUTPUT_FIELDS = ("max_output_tokens", "output_token_limit", "max_completion_tokens")
+# Output budget assumed when a provider advertises only a context window.
+DEFAULT_MAX_OUTPUT_TOKENS = 16_000
+FORGE_MODEL_ENV = "ENGINEER_MODEL"
+FORGE_CONTEXT_ENV = "ENGINEER_MODEL_CONTEXT_WINDOW"
+FORGE_MAX_TOKENS_ENV = "ENGINEER_MODEL_MAX_TOKENS"
+FORGE_TARGET_KEY_ENV = "KENN_FORGE_TARGET_KEY"
+FORGE_DEFAULT_MODEL = "claude-sonnet-5.5"
+# LEGACY (migration only): the Forge launcher was `key = "pi"`, `label = "Pi (USAi)"`
+# before it was renamed to the model profile below. Forge also defines a builtin
+# raw `pi` target whenever `pi` is absent from [[agents]], so setup keeps a
+# disabled `pi` entry. Nothing else should mention the legacy names.
+LEGACY_FORGE_PI_KEY = "pi"
+LEGACY_FORGE_PI_LABEL = "Pi (USAi)"
+# Managed Forge Pi launchers. `model` None launches the saved coder model
+# (usai.json) with no --model argument; otherwise the profile pins that model.
+FORGE_PI_PROFILES = (
+    {"key": "pi-sonnet", "label": "Pi (Sonnet)", "model": None},
+    {"key": "pi-argon", "label": "Pi (Gemini 4 Argon)", "model": "gemini-4-argon"},
+)
+FORGE_PI_PROFILE_KEYS = tuple(profile["key"] for profile in FORGE_PI_PROFILES)
+MANAGED_LAUNCHER_KEYS = (LEGACY_FORGE_PI_KEY, *FORGE_PI_PROFILE_KEYS)
+FORGE_DISABLED_BUILTINS = ("claude", "codex", "gemini", "opencode", "aider", LEGACY_FORGE_PI_KEY)
 PI_SUBAGENT_DESCRIPTIONS = {
     "delegate": (
         'Project-context-inheriting delegation subagent (USAi: omit model or pass model:"inherit" '
@@ -716,18 +747,13 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
             json_write(config_path, config, replace=True)
     json_write(config_path, config)
     wrapper = RUNTIME_ROOT / "scripts/pi-local.py"
-    disabled = "".join(f'\n[[agents]]\nkey = "{key}"\nenabled = false\n'
-                       for key in ("claude", "codex", "gemini", "opencode", "aider"))
     private_write(
         STATE / "forge/config.toml",
         f'host = "127.0.0.1"\nport = {FORGE_PORT}\n'
         f'[roborev]\nendpoint = "http://127.0.0.1:{ROBOREV_PORT}"\ninit_managed_clones = false\n'
         f'[tmux]\ncommand = ["tmux", "-L", "{TMUX_LABEL}"]\n'
         f'[mcp]\nenabled = true\nhost = "127.0.0.1"\nport = {FORGE_MCP_PORT}\n'
-        '[[agents]]\nkey = "pi"\nlabel = "Pi (USAi)"\nenabled = true\n'
-        f'command = [{json.dumps(str(wrapper))}]\n'
-        '[[agents]]\nkey = "pi-argon"\nlabel = "Pi (Gemini 4 Argon)"\nenabled = true\n'
-        f'command = [{json.dumps(str(wrapper))}, "--model", "gemini-4-argon"]\n' + disabled,
+        + forge_agents_toml(wrapper),
     )
     roborev_path = STATE / "roborev/config.toml"
     private_write(
@@ -750,6 +776,7 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
         private_write(roborev_path, missing + raw, replace=True)
     migrate_managed_launcher(STATE / "forge/config.toml", wrapper)
     migrate_managed_launcher(STATE / "roborev/config.toml", wrapper)
+    migrate_forge_agents(STATE / "forge/config.toml", wrapper)
     private_write(
         STATE / "kata/config.toml",
         f'listen = "127.0.0.1:{KATA_PORT}"\nactive_daemon = "local"\n'
@@ -1114,8 +1141,28 @@ def load_usai_key():
         raise RuntimeError("USAi key file must contain a UTF-8 token; its value was not logged") from error
 
 
-def fetch_usai_models(base_url, key):
-    """Return the sorted model IDs USAi advertises for ``key``; never logs the key or body."""
+def positive_int(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def advertised_model_limits(entry):
+    """Return Pi-style ``contextWindow``/``maxTokens`` a provider /models entry advertises."""
+    sources = [entry]
+    if isinstance(entry.get("top_provider"), dict):
+        sources.append(entry["top_provider"])
+    limits = {}
+    for name, fields in (("contextWindow", PROVIDER_CONTEXT_FIELDS), ("maxTokens", PROVIDER_OUTPUT_FIELDS)):
+        for source in sources:
+            value = next((positive_int(source.get(field)) for field in fields
+                          if positive_int(source.get(field))), None)
+            if value is not None:
+                limits[name] = value
+                break
+    return limits
+
+
+def fetch_usai_catalog(base_url, key):
+    """Return ``{"models": sorted IDs, "model_limits": {id: advertised limits}}``; never logs the key or body."""
     base_url = validate_base_url(base_url)
 
     class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -1140,26 +1187,69 @@ def fetch_usai_models(base_url, key):
     if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
         raise RuntimeError("USAi model list must contain a data array; no catalog was saved")
     ids = []
+    limits = {}
     for model in payload["data"]:
         if not isinstance(model, dict) or not isinstance(model.get("id"), str) or not model["id"].strip():
             raise RuntimeError("USAi model list has an invalid model ID; no partial catalog was saved")
         ids.append(model["id"])
+        advertised = advertised_model_limits(model)
+        if advertised:
+            limits[model["id"]] = advertised
     if not ids:
         raise RuntimeError("USAi returned an empty model list; no catalog was saved")
-    return sorted(set(ids))
+    return {"models": sorted(set(ids)), "model_limits": dict(sorted(limits.items()))}
 
 
-def save_usai_catalog(base_url, ids):
+def fetch_usai_models(base_url, key):
+    """Return the sorted model IDs USAi advertises for ``key``."""
+    return fetch_usai_catalog(base_url, key)["models"]
+
+
+def save_usai_catalog(base_url, ids, limits=None):
     json_write(STATE / "usai-models.json", {
         "base_url": validate_base_url(base_url), "fetched_at": datetime.now(timezone.utc).isoformat(),
-        "models": list(ids),
+        "models": list(ids), "model_limits": dict(limits or {}),
     }, replace=True)
+
+
+def load_usai_model_limits():
+    """Return the provider-advertised limits saved in usai-models.json (empty when absent or malformed)."""
+    try:
+        catalog = json.loads(private_read(STATE / "usai-models.json"))
+    except (FileNotFoundError, ValueError):
+        return {}
+    saved = catalog.get("model_limits") if isinstance(catalog, dict) else None
+    if not isinstance(saved, dict):
+        return {}
+    return {model: {name: value for name in ("contextWindow", "maxTokens")
+                    if (value := positive_int(limits.get(name)))}
+            for model, limits in saved.items() if isinstance(limits, dict)}
+
+
+def resolve_model_limits(model, catalog=None):
+    """Return the ``contextWindow``/``maxTokens`` Engineer applies to ``model`` (``{}`` when unknown).
+
+    The curated operational cap (``USAI_MODEL_LIMITS``) and the provider-advertised
+    limits (``catalog``, default the saved usai-models.json ``model_limits``) combine
+    so Engineer never exceeds either: the advertised value alone when there is no
+    cap, otherwise the smaller of the two.
+    """
+    operational = USAI_MODEL_LIMITS.get(model, {})
+    advertised = (load_usai_model_limits() if catalog is None else catalog).get(model, {})
+    context = [value for value in (operational.get("contextWindow"), advertised.get("contextWindow")) if value]
+    if not context:
+        return {}
+    context_window = min(context)
+    output = [value for value in (operational.get("maxTokens"), advertised.get("maxTokens")) if value]
+    max_tokens = min(output) if output else min(DEFAULT_MAX_OUTPUT_TOKENS, context_window // 2)
+    return {"contextWindow": context_window, "maxTokens": min(max_tokens, context_window // 2)}
 
 
 def list_models(base_url):
     settings()
-    ids = fetch_usai_models(base_url, load_usai_key())
-    save_usai_catalog(base_url, ids)
+    catalog = fetch_usai_catalog(base_url, load_usai_key())
+    ids = catalog["models"]
+    save_usai_catalog(base_url, ids, catalog["model_limits"])
     print(f"Saved {len(ids)} advertised model IDs to {STATE / 'usai-models.json'}")
     print("\n".join(ids))
     unknown = [model for model in ids if model not in USAI_EMBEDDING_MODELS and model not in USAI_CHAT_MODELS
@@ -1233,7 +1323,7 @@ def discovered_usai_chat_models():
 def migrate_managed_launcher(path, wrapper):
     """Repoint a Pi launcher left in a deleted Forge worktree at the canonical wrapper.
 
-    Only the managed launchers are touched: Forge agents ``pi``/``pi-argon`` (first
+    Only the managed launchers are touched: Forge agents ``pi-sonnet``/``pi-argon`` (and legacy ``pi``; first
     command element) and roborev's root ``pi_cmd``, and only when the value is a
     ``scripts/pi-local.py`` under the managed worktrees directory. The file is split
     into its TOML tables, each parsed on its own, and the stale string is replaced
@@ -1262,7 +1352,7 @@ def migrate_managed_launcher(path, wrapper):
     expected = tomllib.loads(raw)
     for agent in expected.get("agents", []):
         command = agent.get("command")
-        if agent.get("key") in ("pi", "pi-argon") and isinstance(command, list) and command and stale(command[0]):
+        if agent.get("key") in MANAGED_LAUNCHER_KEYS and isinstance(command, list) and command and stale(command[0]):
             command[0] = str(wrapper)
     if stale(expected.get("pi_cmd")):
         expected["pi_cmd"] = str(wrapper)
@@ -1276,7 +1366,7 @@ def migrate_managed_launcher(path, wrapper):
         agent = parsed["agents"][0] if is_agent else {}
         command = agent.get("command")
         value = None
-        if (agent.get("key") in ("pi", "pi-argon") and isinstance(command, list)
+        if (agent.get("key") in MANAGED_LAUNCHER_KEYS and isinstance(command, list)
                 and command and stale(command[0])):
             value = command[0]
         elif not table.lstrip().startswith("[") and stale(parsed.get("pi_cmd")):
@@ -1284,6 +1374,140 @@ def migrate_managed_launcher(path, wrapper):
         migrated.append(retarget(table, value) if value else table)
     migrated = "".join(migrated)
     if tomllib.loads(migrated) == expected:
+        private_write(path, migrated, replace=True)
+
+
+def toml_value(value):
+    """Render a TOML scalar, array or inline table made of str/bool/int/float values."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, str):
+        return json.dumps(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(toml_value(item) for item in value) + "]"
+    if isinstance(value, dict):
+        return "{ " + ", ".join(f"{json.dumps(str(key))} = {toml_value(item)}"
+                                for key, item in value.items()) + " }"
+    raise ValueError(f"cannot render {type(value).__name__} as TOML")
+
+
+def toml_agent(agent):
+    return "[[agents]]\n" + "".join(f"{key} = {toml_value(value)}\n" for key, value in agent.items())
+
+
+def forge_profile_model(profile):
+    """Return the model a managed Forge profile launches (the saved coder model when it pins none)."""
+    if profile["model"]:
+        return profile["model"]
+    try:
+        return json.loads(private_read(STATE / "usai.json"))["model"]
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        return FORGE_DEFAULT_MODEL
+
+
+def forge_profile_env(profile):
+    """Environment recorded in a managed Forge agent: its target key, model and resolved limits."""
+    model = forge_profile_model(profile)
+    env = {FORGE_TARGET_KEY_ENV: profile["key"], FORGE_MODEL_ENV: model}
+    limits = resolve_model_limits(model)
+    if limits:
+        env[FORGE_CONTEXT_ENV] = str(limits["contextWindow"])
+        env[FORGE_MAX_TOKENS_ENV] = str(limits["maxTokens"])
+    return env
+
+
+def forge_profile_agent(profile, wrapper):
+    command = [str(wrapper)] + (["--model", profile["model"]] if profile["model"] else [])
+    return {"key": profile["key"], "label": profile["label"], "enabled": True,
+            "command": command, "env": forge_profile_env(profile)}
+
+
+def forge_agents_toml(wrapper):
+    """Return the managed ``[[agents]]`` tables: the Pi profiles plus every disabled Forge builtin."""
+    agents = [forge_profile_agent(profile, wrapper) for profile in FORGE_PI_PROFILES]
+    agents += [{"key": key, "enabled": False} for key in FORGE_DISABLED_BUILTINS]
+    return "".join(toml_agent(agent) for agent in agents)
+
+
+def migrate_forge_agents(path, wrapper):
+    """Bring an existing ``forge/config.toml`` to the managed Pi launcher layout in place.
+
+    The legacy ``key = "pi"`` launcher (``LEGACY_FORGE_PI_KEY``, a ``pi-local.py`` command)
+    becomes the ``pi-sonnet`` profile, builtin ``pi`` and the other Forge builtins are
+    disabled when no agent defines them, missing managed profiles are added, and each
+    managed profile's ``env`` records its target key, model and resolved context limits
+    (other ``env`` entries and agent fields are kept). Only the affected ``[[agents]]``
+    tables are rewritten; every other table, ``[[repos]]`` and ``[[kata_projects]]``
+    included, keeps its text. Nothing is written unless the result parses to the
+    expected configuration.
+    """
+    if not path.exists():
+        return
+    raw = private_read(path)
+    config = tomllib.loads(raw)
+    agents = config.get("agents", [])
+    if not isinstance(agents, list) or not all(isinstance(agent, dict) for agent in agents):
+        return
+    profiles = {profile["key"]: profile for profile in FORGE_PI_PROFILES}
+    profile_keys = {profile["key"] for profile in FORGE_PI_PROFILES}
+
+    def legacy_launcher(agent):
+        command = agent.get("command")
+        return (agent.get("key") == LEGACY_FORGE_PI_KEY and agent.get("enabled") is not False
+                and isinstance(command, list) and command and isinstance(command[0], str)
+                and Path(command[0]).name == "pi-local.py")
+
+    sonnet_exists = "pi-sonnet" in {agent.get("key") for agent in agents}
+    desired = []
+    for agent in agents:
+        agent = dict(agent)
+        if legacy_launcher(agent) and not sonnet_exists:
+            agent["key"] = "pi-sonnet"
+            if agent.get("label") in (None, LEGACY_FORGE_PI_LABEL, "Pi"):
+                agent["label"] = profiles["pi-sonnet"]["label"]
+        elif legacy_launcher(agent):
+            agent = {"key": LEGACY_FORGE_PI_KEY, "enabled": False}
+        if agent.get("key") in profile_keys:
+            profile = profiles[agent["key"]]
+            env = agent.get("env") if isinstance(agent.get("env"), dict) else {}
+            env = {key: value for key, value in env.items()
+                   if key not in (FORGE_CONTEXT_ENV, FORGE_MAX_TOKENS_ENV)}
+            agent["env"] = {**env, **forge_profile_env(profile)}
+        desired.append(agent)
+    present = {agent.get("key") for agent in desired}
+    for profile in FORGE_PI_PROFILES:
+        if profile["key"] not in present:
+            desired.append(forge_profile_agent(profile, wrapper))
+    for key in FORGE_DISABLED_BUILTINS:
+        if key not in present:
+            desired.append({"key": key, "enabled": False})
+    if desired == agents:
+        return
+    expected = {**config, "agents": desired}
+    changed = {id(original): agent for original, agent in zip(agents, desired) if original != agent}
+    chunks = re.split(r"(?m)^(?=\s*\[)", raw)
+    rendered = []
+    index = -1
+    for chunk in chunks:
+        header = re.match(r"\s*(\[\[?[^\]]*\]\]?)", chunk)
+        header = header.group(1) if header else ""
+        if header == "[[agents]]":
+            index += 1
+            if index < len(agents) and id(agents[index]) in changed:
+                chunk = toml_agent(changed[id(agents[index])])
+        elif header.startswith("[agents.") and index >= 0 and index < len(agents) and id(agents[index]) in changed:
+            chunk = ""
+        rendered.append(chunk)
+    migrated = "".join(rendered)
+    for agent in desired[len(agents):]:
+        migrated += ("" if migrated.endswith("\n") or not migrated else "\n") + toml_agent(agent)
+    try:
+        parsed = tomllib.loads(migrated)
+    except tomllib.TOMLDecodeError:
+        return
+    if parsed == expected:
         private_write(path, migrated, replace=True)
 
 
@@ -1323,6 +1547,7 @@ def configure_provider(base_url, model, api, *, review_model=None):
     if review_model is not None:
         model, review_model = validate_paired_models(model, review_model)
     path = STATE / "pi/models.json"
+    catalog_limits = load_usai_model_limits()
     models = json.loads(private_read(path)) if path.exists() else {}
     providers = models.setdefault("providers", {})
     provider = providers.setdefault("usai", {})
@@ -1345,7 +1570,7 @@ def configure_provider(base_url, model, api, *, review_model=None):
         if isinstance(entry, dict) and entry.get("id"):
             compat = entry.get("compat")
             entry["compat"] = {**(compat if isinstance(compat, dict) else {}), "supportsDeveloperRole": False}
-            entry.update(USAI_MODEL_LIMITS.get(entry["id"], {}))
+            entry.update(resolve_model_limits(entry["id"], catalog_limits))
     json_write(path, models, replace=True)
     settings_path = STATE / "pi/settings.json"
     pi_settings = json.loads(private_read(settings_path)) if settings_path.exists() else {}
@@ -1359,6 +1584,7 @@ def configure_provider(base_url, model, api, *, review_model=None):
         usai_state["review_model"] = review_model
     json_write(STATE / "usai.json", usai_state, replace=True)
     sync_roborev_review_model(review_model)
+    migrate_forge_agents(STATE / "forge/config.toml", RUNTIME_ROOT / "scripts/pi-local.py")
     print("USAi provider configured without storing a key in model settings. No model call was made.")
 
 
@@ -1373,6 +1599,34 @@ def forge_kata_ref(cwd):
         return ""
     match = re.search(r"^- Qualified ID: ([A-Za-z0-9][A-Za-z0-9_.-]*#[A-Za-z0-9]+)$", section, re.M)
     return match.group(1) if match else ""
+
+
+def launch_model_limits(model, environ):
+    """Return the limits to launch ``model`` with: the Forge profile env, never above the tracked limits.
+
+    ``ENGINEER_MODEL_CONTEXT_WINDOW`` and ``ENGINEER_MODEL_MAX_TOKENS`` come from the
+    managed Forge ``[[agents]]`` entry. They apply only to the model named by
+    ``ENGINEER_MODEL`` (when set), must be positive integers with ``maxTokens`` below
+    ``contextWindow``, and are clamped to ``resolve_model_limits()``. Invalid values
+    raise; with none set the tracked limits are returned unchanged.
+    """
+    tracked = resolve_model_limits(model)
+    raw = {name: environ.get(variable, "").strip() for name, variable in
+           (("contextWindow", FORGE_CONTEXT_ENV), ("maxTokens", FORGE_MAX_TOKENS_ENV))}
+    pinned = environ.get(FORGE_MODEL_ENV, "").strip()
+    if not any(raw.values()) or (pinned and pinned != model):
+        return tracked
+    try:
+        wanted = {name: int(value) for name, value in raw.items() if value}
+    except ValueError:
+        raise RuntimeError(f"{FORGE_CONTEXT_ENV} and {FORGE_MAX_TOKENS_ENV} must be positive integers") from None
+    if any(value <= 0 for value in wanted.values()):
+        raise RuntimeError(f"{FORGE_CONTEXT_ENV} and {FORGE_MAX_TOKENS_ENV} must be positive integers")
+    merged = {**tracked, **{name: min(value, tracked[name]) if name in tracked else value
+                            for name, value in wanted.items()}}
+    if "contextWindow" not in merged or ("maxTokens" in merged and merged["maxTokens"] >= merged["contextWindow"]):
+        raise RuntimeError(f"{FORGE_MAX_TOKENS_ENV} must be below {FORGE_CONTEXT_ENV}")
+    return merged
 
 
 def pi_launch(args):
@@ -1451,9 +1705,17 @@ def pi_launch(args):
                 "entry or explicitly configure-provider before launching; no custom-model fallback"
             )
         load_usai_key()  # fail early; the key itself is never placed in the Pi environment
+        dirty = False
         if provider.get("apiKey") != usai_key_command():
             # Older installs used a ${USAI_API_KEY} placeholder that needed the key in Pi's environment.
             provider["apiKey"] = usai_key_command()
+            dirty = True
+        limits = launch_model_limits(model, os.environ)
+        entry = next(entry for entry in provider["models"] if entry.get("id") == model)
+        if limits and any(entry.get(name) != value for name, value in limits.items()):
+            entry.update(limits)
+            dirty = True
+        if dirty:
             json_write(STATE / "pi/models.json", models, replace=True)
     except FileNotFoundError as error:
         raise RuntimeError("USAi is not ready: run configure-provider and set-key; no provider fallback") from error
