@@ -198,12 +198,23 @@ def _discover_cdk_files(repo_map: dict[str, Path]) -> list[tuple[str, Path, str,
     return cdk_files
 
 
-def scan_seams(repo_map: dict[str, Path]) -> list[dict]:
-    """Scan supplied repositories for cross-repository and cross-layer seams."""
-    seams: list[dict] = []
-    seq = 0
+class _Emitter:
+    """Collects seams, numbers them, and applies one dedup policy: one seam per (kind, key)."""
 
-    def add_seam(
+    def __init__(self) -> None:
+        self.seams: list[dict] = []
+        self._seen: set[tuple] = set()
+
+    def claim(self, kind: str, *key: str) -> bool:
+        """Return True the first time (kind, key) is seen; False for a duplicate."""
+        token = (kind, *key)
+        if token in self._seen:
+            return False
+        self._seen.add(token)
+        return True
+
+    def add(
+        self,
         kind: str,
         s_repo: str,
         s_path: str,
@@ -215,11 +226,9 @@ def scan_seams(repo_map: dict[str, Path]) -> list[dict]:
         t_sym: str,
         resource: str,
         detail: str,
-    ):
-        nonlocal seq
-        seq += 1
-        seams.append({
-            'seam_id': f'seam-{seq:04d}',
+    ) -> None:
+        self.seams.append({
+            'seam_id': f'seam-{len(self.seams) + 1:04d}',
             'seam_kind': kind,
             'source_repo': s_repo,
             'source_path': s_path,
@@ -233,10 +242,9 @@ def scan_seams(repo_map: dict[str, Path]) -> list[dict]:
             'detail': detail,
         })
 
-    handlers = _discover_handlers(repo_map)
-    cdk_files = _discover_cdk_files(repo_map)
 
-    # 1. CDK -> Lambda handler wiring & orphan handler detection across all repos
+def _cdk_lambda_seams(handlers: list[dict], cdk_files: list, emit: _Emitter) -> None:
+    """CDK -> Lambda handler wiring (`cdk_wires_lambda`) and orphan handler detection."""
     for h in handlers:
         h_name = h['name']
         exact_pat = rf"['\"/`]{re.escape(h_name)}['\"/`]"
@@ -257,7 +265,7 @@ def scan_seams(repo_map: dict[str, Path]) -> list[dict]:
             notes = [f"CDK {c_repo}:{c_rel} wires {h['repo']}:{h['entry_rel']}"]
             if h['stub_note']:
                 notes.append(h['stub_note'])
-            add_seam(
+            emit.add(
                 'cdk_wires_lambda',
                 c_repo,
                 c_rel,
@@ -277,7 +285,7 @@ def scan_seams(repo_map: dict[str, Path]) -> list[dict]:
             ]
             if h['stub_note']:
                 orphan_notes.append(h['stub_note'])
-            add_seam(
+            emit.add(
                 'orphan_lambda_directory',
                 h['repo'],
                 h['entry_rel'],
@@ -291,13 +299,11 @@ def scan_seams(repo_map: dict[str, Path]) -> list[dict]:
                 ' | '.join(orphan_notes),
             )
 
-    seen_route_keys: set[tuple[str, str, str]] = set()
-    seen_apigw_keys: set[tuple[str, str, str]] = set()
-    seen_async_keys: set[tuple[str, str, str]] = set()
 
-    # 2. Content-driven UI -> API Gateway, API Gateway -> Lambda, Async SQS, and CloudFormation seams across ANY repositories
-    generic_apigw_routes: list[dict] = []
-    for c_repo, c_path, c_rel, c_text in cdk_files:
+def _find_apigw_routes(cdk_files: list) -> list[dict]:
+    """Collect every `addMethod(<verb>)` call in CDK files as an API Gateway route."""
+    routes: list[dict] = []
+    for c_repo, _c_path, c_rel, c_text in cdk_files:
         resource_paths = _resource_paths(c_text)
         for match in re.finditer(
             r'([\w.]*(?:\([^()]*\)[\w.]*)*)\.addMethod\(\s*["\'](GET|POST|PUT|DELETE|PATCH)["\']([^\n;]*)',
@@ -306,55 +312,60 @@ def scan_seams(repo_map: dict[str, Path]) -> list[dict]:
             res_expr, verb, rest = match.group(1), match.group(2), match.group(3)
             line_no = c_text[:match.start()].count('\n') + 1
             res_seg = _receiver_path(res_expr, resource_paths) or res_expr.split('.')[-1]
-            route_str = f"{verb} /{res_seg.strip('/')}"
-            generic_apigw_routes.append({
+            routes.append({
                 'repo': c_repo,
                 'path': c_rel,
                 'line': line_no,
                 'verb': verb,
-                'route': route_str,
+                'route': f"{verb} /{res_seg.strip('/')}",
                 'segment': res_seg.strip('/'),
                 'rest': rest,
                 'text': c_text,
             })
-            # Match to a discovered handler if referenced on the addMethod line or in the same CDK file
-            for h in handlers:
-                h_token = h['name']
-                h_camel = re.sub(r'-([a-z])', lambda m: m.group(1).upper(), h_token)
-                if h_token in rest or h_camel in rest or (h_token in c_text and len(handlers) == 1):
-                    key = (c_repo, c_rel, route_str)
-                    if key in seen_apigw_keys:
-                        continue
-                    seen_apigw_keys.add(key)
-                    lam_abs = h['root'] / h['entry_rel']
-                    lam_text = _read_text(lam_abs)
-                    sym = f"{h['name']}.handler"
-                    detail = f"API Gateway {route_str} in {c_repo}:{c_rel} invokes {h['repo']}:{h['entry_rel']}."
-                    if (
-                        re.search(r'httpMethod', lam_text)
-                        and not re.search(rf"""['"]{verb}['"]""", lam_text)
-                    ):
-                        sym = f"{sym} [ROUTE_MISMATCH]"
-                        detail = (
-                            f"POSSIBLE MISMATCH: {c_repo}:{c_rel}:L{line_no} wires {route_str} to "
-                            f"{h['repo']}:{h['entry_rel']}, which mentions httpMethod "
-                            f"but contains no quoted '{verb}' string."
-                        )
-                    add_seam(
-                        'apigw_to_lambda',
-                        c_repo,
-                        c_rel,
-                        line_no,
-                        f"{Path(c_rel).stem}:{route_str}",
-                        h['repo'],
-                        h['entry_rel'],
-                        _find_line(lam_abs, r'export|handler|httpMethod'),
-                        sym,
-                        route_str,
-                        detail,
-                    )
+    return routes
 
-        # Generic SqsEventSource -> handler batch failure check
+
+def _apigw_lambda_seams(routes: list[dict], handlers: list[dict], emit: _Emitter) -> None:
+    """API Gateway route -> Lambda handler (`apigw_to_lambda`), flagging verb mismatches."""
+    for route in routes:
+        c_repo, c_rel, line_no = route['repo'], route['path'], route['line']
+        verb, route_str = route['verb'], route['route']
+        for h in handlers:
+            h_token = h['name']
+            h_camel = re.sub(r'-([a-z])', lambda m: m.group(1).upper(), h_token)
+            if not (h_token in route['rest'] or h_camel in route['rest'] or (h_token in route['text'] and len(handlers) == 1)):
+                continue
+            if not emit.claim('apigw_to_lambda', c_repo, c_rel, route_str):
+                continue
+            lam_abs = h['root'] / h['entry_rel']
+            lam_text = _read_text(lam_abs)
+            sym = f"{h['name']}.handler"
+            detail = f"API Gateway {route_str} in {c_repo}:{c_rel} invokes {h['repo']}:{h['entry_rel']}."
+            if re.search(r'httpMethod', lam_text) and not re.search(rf"""['"]{verb}['"]""", lam_text):
+                sym = f"{sym} [ROUTE_MISMATCH]"
+                detail = (
+                    f"POSSIBLE MISMATCH: {c_repo}:{c_rel}:L{line_no} wires {route_str} to "
+                    f"{h['repo']}:{h['entry_rel']}, which mentions httpMethod "
+                    f"but contains no quoted '{verb}' string."
+                )
+            emit.add(
+                'apigw_to_lambda',
+                c_repo,
+                c_rel,
+                line_no,
+                f"{Path(c_rel).stem}:{route_str}",
+                h['repo'],
+                h['entry_rel'],
+                _find_line(lam_abs, r'export|handler|httpMethod'),
+                sym,
+                route_str,
+                detail,
+            )
+
+
+def _async_event_seams(handlers: list[dict], cdk_files: list, emit: _Emitter) -> None:
+    """SqsEventSource -> handler (`async_event_flow`), flagging batch-failure mismatches."""
+    for c_repo, _c_path, c_rel, c_text in cdk_files:
         for sqs_match in re.finditer(r'(?:(\w+)\s*\.addEventSource\(\s*)?new\s+[a-zA-Z0-9_.]*SqsEventSource\(([^)]*)\)', c_text):
             sqs_args = sqs_match.group(2)
             line_no = c_text[:sqs_match.start()].count('\n') + 1
@@ -366,32 +377,33 @@ def scan_seams(repo_map: dict[str, Path]) -> list[dict]:
                 scoped = [x for x in repo_handlers if decl and x['name'] in decl.group(1)]
                 repo_handlers = scoped or repo_handlers
             for h in repo_handlers:
-                if h['name'] in c_text or len(repo_handlers) == 1:
-                    key = (c_repo, c_rel, h['entry_rel'])
-                    if key in seen_async_keys:
-                        continue
-                    seen_async_keys.add(key)
-                    mismatch = h['returns_batch_failures'] and not reports_failures
-                    add_seam(
-                        'async_event_flow',
-                        c_repo,
-                        c_rel,
-                        line_no,
-                        f"{Path(c_rel).stem}:SqsEventSource",
-                        h['repo'],
-                        h['entry_rel'],
-                        1,
-                        f"{h['name']}.handler [BATCH_FAILURE_MISMATCH]" if mismatch else f"{h['name']}.handler",
-                        f"SQS -> {h['name']}",
-                        (
-                            f"POSSIBLE MISMATCH: source under {h['repo']}:{h['dir_rel']} mentions batchItemFailures, "
-                            f"but the SqsEventSource at {c_repo}:{c_rel}:L{line_no} has no reportBatchItemFailures: true in its arguments."
-                            if mismatch
-                            else f"{c_repo}:{c_rel}:L{line_no} SqsEventSource triggers {h['repo']}:{h['entry_rel']}."
-                        ),
-                    )
+                if not (h['name'] in c_text or len(repo_handlers) == 1):
+                    continue
+                if not emit.claim('async_event_flow', c_repo, c_rel, h['entry_rel']):
+                    continue
+                mismatch = h['returns_batch_failures'] and not reports_failures
+                emit.add(
+                    'async_event_flow',
+                    c_repo,
+                    c_rel,
+                    line_no,
+                    f"{Path(c_rel).stem}:SqsEventSource",
+                    h['repo'],
+                    h['entry_rel'],
+                    1,
+                    f"{h['name']}.handler [BATCH_FAILURE_MISMATCH]" if mismatch else f"{h['name']}.handler",
+                    f"SQS -> {h['name']}",
+                    (
+                        f"POSSIBLE MISMATCH: source under {h['repo']}:{h['dir_rel']} mentions batchItemFailures, "
+                        f"but the SqsEventSource at {c_repo}:{c_rel}:L{line_no} has no reportBatchItemFailures: true in its arguments."
+                        if mismatch
+                        else f"{c_repo}:{c_rel}:L{line_no} SqsEventSource triggers {h['repo']}:{h['entry_rel']}."
+                    ),
+                )
 
-    # Generic UI HTTP calls -> discovered API Gateway routes across any repository names
+
+def _ui_route_seams(repo_map: dict[str, Path], routes: list[dict], emit: _Emitter) -> None:
+    """UI HTTP calls -> discovered API Gateway routes (`ui_to_apigw_route`) across any repository."""
     for repo_name, root in sorted(repo_map.items()):
         for path in _iter_source_files(root, ('.ts', '.js')):
             rel = path.relative_to(root).as_posix()
@@ -405,13 +417,11 @@ def scan_seams(repo_map: dict[str, Path]) -> list[dict]:
                 verb = http_match.group(1).upper()
                 url_path = http_match.group(2)
                 ui_line = text[:http_match.start()].count('\n') + 1
-                for gw in generic_apigw_routes:
+                for gw in routes:
                     if gw['verb'] == verb and gw['segment'] and _routes_match(url_path, gw['segment']):
-                        key = (repo_name, rel, gw['route'])
-                        if key in seen_route_keys:
+                        if not emit.claim('ui_to_apigw_route', repo_name, rel, gw['route']):
                             continue
-                        seen_route_keys.add(key)
-                        add_seam(
+                        emit.add(
                             'ui_to_apigw_route',
                             repo_name,
                             rel,
@@ -425,11 +435,13 @@ def scan_seams(repo_map: dict[str, Path]) -> list[dict]:
                             f"UI HTTP {verb} {url_path} in {repo_name}:{rel} -> API Gateway {gw['route']} in {gw['repo']}:{gw['path']}",
                         )
 
-    # 3. Generic CloudFormation Fn.importValue & Canary Pattern Seams across any supplied repos
+
+def _cfn_import_seams(cdk_files: list, emit: _Emitter) -> None:
+    """CloudFormation `Fn.importValue` cross-stack imports (`cfn_cross_stack_import`)."""
     for c_repo, c_path, c_rel, c_text in cdk_files:
         if 'Fn.importValue' in c_text:
             line_no = _find_line(c_path, r'Fn\.importValue')
-            add_seam(
+            emit.add(
                 'cfn_cross_stack_import',
                 c_repo,
                 c_rel,
@@ -442,9 +454,14 @@ def scan_seams(repo_map: dict[str, Path]) -> list[dict]:
                 'Fn.importValue',
                 f'{c_repo}:{c_rel}:L{line_no} imports cross-stack CloudFormation export via Fn.importValue.',
             )
+
+
+def _canary_seams(cdk_files: list, emit: _Emitter) -> None:
+    """Canary / blue-green deployment settings (`canary_and_pattern_config`)."""
+    for c_repo, c_path, c_rel, c_text in cdk_files:
         if 'trafficShifting' in c_text or ('blueGreen' in c_text and 'cdk-patterns' in c_text):
             line_no = _find_line(c_path, r'trafficShifting|blueGreen')
-            add_seam(
+            emit.add(
                 'canary_and_pattern_config',
                 c_repo,
                 c_rel,
@@ -458,7 +475,20 @@ def scan_seams(repo_map: dict[str, Path]) -> list[dict]:
                 f'{c_repo}:{c_rel}:L{line_no} contains a trafficShifting or blueGreen deployment setting.',
             )
 
-    return seams
+
+def scan_seams(repo_map: dict[str, Path]) -> list[dict]:
+    """Scan supplied repositories for cross-repository and cross-layer seams."""
+    emit = _Emitter()
+    handlers = _discover_handlers(repo_map)
+    cdk_files = _discover_cdk_files(repo_map)
+    routes = _find_apigw_routes(cdk_files)
+    _cdk_lambda_seams(handlers, cdk_files, emit)
+    _apigw_lambda_seams(routes, handlers, emit)
+    _async_event_seams(handlers, cdk_files, emit)
+    _ui_route_seams(repo_map, routes, emit)
+    _cfn_import_seams(cdk_files, emit)
+    _canary_seams(cdk_files, emit)
+    return emit.seams
 
 
 def filter_seams(seams: list[dict], query: str = '', kind: str = '') -> list[dict]:
@@ -555,20 +585,29 @@ def render_seams(repo_map: dict[str, Path], seams: list[dict], fmt: str = 'compa
     return '\n'.join(output_lines)[:max_chars]
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+def add_arguments(parser: argparse.ArgumentParser) -> None:
+    """Register the seam-scan options; shared by `engineer-seams` and `engineer-context seams`."""
     parser.add_argument('--repos', nargs='*', default=[], help='Explicit repository root directories to scan')
     parser.add_argument('--workspace-root', type=Path, default=None, help='Parent directory containing multiple repositories')
     parser.add_argument('--query', default='', help='Case-insensitive substring filter across repos, routes, symbols, or paths')
     parser.add_argument('--kind', default='', choices=['', *SEAM_KINDS], help='Filter to a specific seam kind')
     parser.add_argument('--format', default='compact', choices=['compact', 'markdown', 'json'], help='Output format (default: compact)')
     parser.add_argument('--max-chars', type=int, default=4000, help='Maximum output characters (default: 4000)')
+
+
+def run(args: argparse.Namespace) -> str:
+    """Run the scan described by parsed `add_arguments` options and return the rendered report."""
+    repo_map = resolve_repositories(args.repos, args.workspace_root)
+    matched = filter_seams(scan_seams(repo_map), query=args.query, kind=args.kind)
+    return render_seams(repo_map, matched, fmt=args.format, max_chars=args.max_chars)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_arguments(parser)
     args = parser.parse_args(argv)
     try:
-        repo_map = resolve_repositories(args.repos, args.workspace_root)
-        all_seams = scan_seams(repo_map)
-        matched = filter_seams(all_seams, query=args.query, kind=args.kind)
-        print(render_seams(repo_map, matched, fmt=args.format, max_chars=args.max_chars))
+        print(run(args))
         return 0
     except (ValueError, OSError) as exc:
         print(f'Invalid seam scan input: {exc}', file=sys.stderr)
