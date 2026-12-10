@@ -12,15 +12,32 @@ export const FORGE_HOOK_TIMEOUT_MS = 1500;
 export const SESSION_START_SOURCES: Record<string, string> = { resume: "resume", fork: "fork", new: "clear" };
 export const SESSION_END_REASONS: Record<string, string> = { new: "clear", resume: "resume", fork: "clear" };
 
+// LEGACY: before the rename the default launcher was Forge target "pi"; a
+// session that was already running under it keeps that key until it restarts.
+export const LEGACY_FORGE_PI_TARGET_KEY = "pi";
+export const DEFAULT_FORGE_TARGET_KEY = "pi-sonnet";
+
 export function ownForgeTargetKey(): string {
+	const configured = (process.env.KENN_FORGE_TARGET_KEY || "").trim();
+	if (configured) {
+		return configured;
+	}
 	const args = process.argv.slice(2);
 	for (let i = 0; i < args.length; i++) {
 		const model = args[i] === "--model" ? args[i + 1] : args[i].startsWith("--model=") ? args[i].slice(8) : undefined;
 		if (model !== undefined) {
-			return model.trim() === PI_ARGON_MODEL ? "pi-argon" : "pi";
+			return model.trim() === PI_ARGON_MODEL ? "pi-argon" : DEFAULT_FORGE_TARGET_KEY;
 		}
 	}
-	return "pi";
+	return DEFAULT_FORGE_TARGET_KEY;
+}
+
+// Target keys this session may be registered under, best match first. The
+// default launcher also matches the legacy "pi" key for sessions started
+// before the rename.
+export function ownForgeTargetKeys(): string[] {
+	const key = ownForgeTargetKey();
+	return key === DEFAULT_FORGE_TARGET_KEY ? [key, LEGACY_FORGE_PI_TARGET_KEY] : [key];
 }
 
 export function forgeApiBaseUrl(): string {

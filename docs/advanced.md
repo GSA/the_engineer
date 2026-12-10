@@ -249,12 +249,12 @@ different root.
 | `environment.json` | Optional corpus path, Forge binary, Pi executable and version, optional Librarian binding, and any `port_offset`, written by `setup`; rerunning `setup` after upgrading the saved Pi executable in place updates only an older `pi_version` |
 | `secrets/usai-api-key` | USAi API key. This is the only place the key is stored. |
 | `usai.json` | Active coder `model` and `review_model` |
-| `usai-models.json` | Last model catalog fetched from USAi |
+| `usai-models.json` | Last model catalog fetched from USAi: `models` plus any `model_limits` (context window and output tokens) the provider advertises |
 | `pi/models.json` | Pi `usai` provider: base URL, API type, and models. The key field is a `!` command (`scripts/usai-key.py`) that Pi runs per request; the file never holds the key. |
 | `pi/settings.json` | Pi default provider and model, Superpowers and extension packages (`pi-subagents`, `pi-json-schema`), and subagent defaults (`model: inherit`) |
 | `pi/mcp.json` | Pi MCP servers: `kata`, `kenn-forge`, and `the-librarian` (or `<instance>-librarian`) only where a Librarian is bound |
 | `pi/extensions/forge-workspace/` | Forge workspace extension (session hooks, worktree isolation, PR/target registration) |
-| `forge/config.toml` | Forge host and port, MCP, and agent launchers `pi` (default model) and `pi-argon` (`gemini-4-argon`) |
+| `forge/config.toml` | Forge host and port, MCP, and agent launchers `pi-sonnet` (`Pi (Sonnet)`, the saved coder model) and `pi-argon` (`gemini-4-argon`), each with its resolved context limits in `env`; Forge's builtin `pi` and other builtins are disabled. `setup` and `configure-provider` migrate an existing file in place (the old `pi`/`Pi (USAi)` launcher becomes `pi-sonnet`) and keep `[[repos]]`, `[[kata_projects]]` and other sections |
 | `roborev/config.toml` | Daemon address, `pi` agent command, and reviewer model (linked from `~/.roborev`) |
 | `kata/config.toml` | Kata listen address |
 | `agentsview/config.toml` | AgentsView archive policy and session source directories (paired with `agentsview-tracking.json`) |
@@ -423,7 +423,7 @@ the key is expired or revoked; rotate it as shown above.
 
 ## Loading and changing USAi models
 
-The default Forge coder (`Pi (USAi)`) uses `claude-sonnet-5.5`. New sessions
+The default Forge coder (`Pi (Sonnet)`) uses `claude-sonnet-5.5`. New sessions
 pick up model changes automatically; restart an existing Pi session to switch.
 The alternate `Pi (Gemini 4 Argon)` target and the reviewer model are independent.
 
@@ -432,9 +432,17 @@ The alternate `Pi (Gemini 4 Argon)` target and the reviewer model are independen
 2. `configure-provider --base-url <url> --model <coder> [--review-model <reviewer>] --api openai-completions`
    writes every chat model (the built-in list plus the fetched catalog) to
    `pi/models.json` and skips embedding models. Main Claude and Gemini models
-   get a 400k `contextWindow` and GPT Sol models 272k, each with 32k
-   `maxTokens`, so Pi compacts near those caps rather than at its 128k
-   default (`USAI_MODEL_LIMITS` in `scripts/local_env.py`). It also sets the coder default
+   get a 400k `contextWindow`, `gemini-4-argon` 200k and GPT Sol models 272k,
+   each with 32k `maxTokens`, so Pi compacts near those caps rather than at its
+   128k default (`USAI_MODEL_LIMITS` in `scripts/local_env.py`). `gemini-4-argon`
+   is lower because USAi gives it no prompt-cache reads and drops the stream at
+   roughly 275k-340k uncached input tokens. `resolve_model_limits()` also reads the
+   limits the provider advertises in `usai-models.json` (`context_window`,
+   `context_length`, `max_input_tokens`, `max_output_tokens` and similar): an
+   advertised value applies to a model with no cap, and the smaller of the two
+   applies to a capped one. The result goes to `pi/models.json`, Copilot's
+   token limits and each Forge agent's `env` (`ENGINEER_MODEL_CONTEXT_WINDOW`,
+   `ENGINEER_MODEL_MAX_TOKENS`), which `pi-local.py` honors up to those limits. It also sets the coder default
    in `pi/settings.json` and `usai.json`, and syncs `--review-model` to
    `roborev/config.toml`. Omitting `--review-model` clears a previously
    configured reviewer pairing.
@@ -461,7 +469,7 @@ Delivery allows one branch review and one focused fix pass; see the
 `setup` adds missing medium-severity and passing-review auto-close defaults to
 existing private roborev configs without replacing explicit overrides.
 
-In Forge, create a workspace from a Kata task and launch **Pi (USAi)** or
+In Forge, create a workspace from a Kata task and launch **Pi (Sonnet)** or
 **Pi (Gemini 4 Argon)**. The Forge workspace extension pushes the branch, opens
 the PR, and registers the PR and Kata task in Forge. In a Kata-task workspace,
 `scripts/pi-local.py` sets `KATA_REF` to the task, so Kata's Pi attention

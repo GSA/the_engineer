@@ -1634,7 +1634,7 @@ def pi_launch(args):
     seed_isolated_gitconfig(STATE / "home")
     executable = verify_pi(config)
     env = base_environment()
-    for forge_var in ("KENN_FORGE_RUNTIME_SESSION_KEY", "KENN_FORGE_API_URL"):
+    for forge_var in ("KENN_FORGE_RUNTIME_SESSION_KEY", "KENN_FORGE_API_URL", FORGE_TARGET_KEY_ENV):
         value = os.environ.get(forge_var, "").strip()
         if value:
             env[forge_var] = value

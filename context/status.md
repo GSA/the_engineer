@@ -59,9 +59,10 @@ List live work with `kata list --agent` or
   `biggestbinary/helix-mirror` -> `helix-mirror`.
 - Models (`usai.json`, `pi/settings.json`, `roborev/config.toml`): coder
   `claude-sonnet-5.5`, reviewer `gpt-6.1-sol-latest-guardrails-defaultv2`,
-  alternate Forge coder target `pi-argon` (`gemini-4-argon`). `pi/models.json`
-  holds 26 USAi chat models; `USAI_MODEL_LIMITS` caps main Claude/Gemini at
-  400k context and GPT Sol at 272k, each with 32k output.
+  Forge targets `pi-sonnet` (`Pi (Sonnet)`) and `pi-argon` (`gemini-4-argon`).
+  `pi/models.json` holds 26 USAi chat models; `USAI_MODEL_LIMITS` caps Claude
+  5.x at 400k context, GPT Sol at 272k and `gemini-4-argon` at 200k, each with
+  32k output, combined with provider-advertised limits by `resolve_model_limits()`.
 
 ## Bash output compression
 
