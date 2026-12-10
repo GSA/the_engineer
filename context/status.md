@@ -34,7 +34,6 @@ List live work with `kata list --agent` or
 
 - `430a` (P2): upstream Forge support for explicit, evidence-backed Kata closure
   after a confirmed PR merge.
-- `4fw1` (P3): bound seams scanning and split the `scan_seams` monolith.
 - `64mb` (P3, blocked, deferred): host Forge, Kata and roborev on an always-on
   machine with stable networking.
 - `jmga` (P3, deferred): plan approved private hosting for Engineer and a

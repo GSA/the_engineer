@@ -215,7 +215,11 @@ seams`, MCP tool `seams`) for UI, API Gateway, CDK, Lambda, async and
 CloudFormation edges across repositories. It is content-driven and
 project-agnostic: no repository names, routes or behavior notes are embedded,
 and every `detail` is derived from the scanned files. Keep project-specific
-rules out of this public module.
+rules out of this public module. Scans are bounded by `ScanLimits` (files,
+bytes per file, total bytes, seconds); each file is read once per scan and
+truncation is reported in the output. `scan_seams` is one function per seam
+kind sharing one `_Emitter` dedup policy; `engineer-context seams` reuses
+`seams.add_arguments`/`seams.run`.
 
 Librarian facts to respect when extending it: identity is `the-librarian`
 0.3.0, it requires fresh `status` and returns exactly one JSON `TextContent`;

@@ -12,11 +12,14 @@ grounded in exact file:line citations.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
 import re
 import sys
+import time
 
 SCHEMA = 'engineer.cross-repo-seams/v1'
 SKIP_DIRS = {'.git', 'node_modules', 'dist', 'build', 'cdk.out', '.venv', 'venv', '__pycache__', 'coverage', '.angular'}
@@ -31,41 +34,119 @@ SEAM_KINDS = (
 )
 
 
-def _read_text(path: Path) -> str:
-    try:
-        return path.read_text(encoding='utf-8', errors='replace')
-    except OSError:
-        return ''
+@dataclass(frozen=True)
+class ScanLimits:
+    """Resource budget for one scan. Exceeding any budget truncates the scan and is reported."""
+    max_file_bytes: int = 1048576
+    max_files: int = 20000
+    max_total_bytes: int = 67108864
+    max_seconds: float = 30
+
+    def __post_init__(self) -> None:
+        for name in ('max_file_bytes', 'max_files', 'max_total_bytes', 'max_seconds'):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
+                raise ValueError(f'{name} must be positive')
 
 
-def _find_line_optional(path: Path, pattern: str) -> int | None:
-    text = _read_text(path)
-    if not text:
+@dataclass
+class ScanResult:
+    seams: list[dict]
+    notes: list[str] = field(default_factory=list)
+
+
+class _Source:
+    """File access for one scan: enforces the budgets and reads each file at most once."""
+
+    def __init__(self, limits: ScanLimits, clock: Callable[[], float] = time.monotonic) -> None:
+        self.limits = limits
+        self._clock = clock
+        self._started = clock()
+        self._cache: dict[Path, str] = {}
+        self._admitted: set[Path] = set()
+        self._total = 0
+        self._oversize: set[Path] = set()
+        self._files_exhausted = False
+        self._time_exhausted = False
+        self._read_exhausted = False
+
+    def _expired(self) -> bool:
+        if not self._time_exhausted and self._clock() - self._started >= self.limits.max_seconds:
+            self._time_exhausted = True
+        return self._time_exhausted
+
+    @property
+    def notes(self) -> list[str]:
+        limits, notes = self.limits, []
+        if self._files_exhausted:
+            notes.append(f'file budget ({limits.max_files}) reached; remaining files were not scanned')
+        if self._time_exhausted:
+            notes.append(f'time budget ({limits.max_seconds:g}s) reached; scan stopped early')
+        if self._read_exhausted:
+            notes.append(f'read budget ({limits.max_total_bytes} bytes) reached; remaining files were not read')
+        if self._oversize:
+            notes.append(f'{len(self._oversize)} file(s) over {limits.max_file_bytes} bytes skipped')
+        return notes
+
+    def read_text(self, path: Path) -> str:
+        if path in self._cache:
+            return self._cache[path]
+        if self._expired():
+            return ''
+        text = ''
+        try:
+            size = path.stat().st_size
+            if size > self.limits.max_file_bytes:
+                self._oversize.add(path)
+            elif self._total + size > self.limits.max_total_bytes:
+                self._read_exhausted = True
+            else:
+                with path.open('rb') as stream:
+                    raw = stream.read(self.limits.max_file_bytes + 1)
+                if len(raw) > self.limits.max_file_bytes:
+                    self._oversize.add(path)
+                else:
+                    self._total += len(raw)
+                    text = raw.decode('utf-8', errors='replace')
+        except OSError:
+            pass
+        self._cache[path] = text
+        return text
+
+    def find_line_optional(self, path: Path, pattern: str) -> int | None:
+        text = self.read_text(path)
+        if not text:
+            return None
+        rx = re.compile(pattern)
+        for idx, line in enumerate(text.splitlines(), start=1):
+            if rx.search(line):
+                return idx
         return None
-    rx = re.compile(pattern)
-    for idx, line in enumerate(text.splitlines(), start=1):
-        if rx.search(line):
-            return idx
-    return None
 
+    def find_line(self, path: Path, pattern: str, default: int = 1) -> int:
+        found = self.find_line_optional(path, pattern)
+        return found if found is not None else default
 
-def _find_line(path: Path, pattern: str, default: int = 1) -> int:
-    found = _find_line_optional(path, pattern)
-    return found if found is not None else default
-
-
-def _iter_source_files(root: Path, suffixes: tuple[str, ...] = ('.ts', '.js', '.py', '.json')):
-    for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
-        base = Path(dirpath)
-        dirnames[:] = sorted(
-            d for d in dirnames
-            if d not in SKIP_DIRS and not d.startswith('.') and not (base / d).is_symlink()
-        )
-        for name in sorted(filenames):
-            if name.endswith(('.spec.ts', '.test.ts', '.spec.js', '.test.js', '.d.ts')):
-                continue
-            path = base / name
-            if path.suffix in suffixes and path.is_file() and not path.is_symlink():
+    def iter_files(self, root: Path, suffixes: tuple[str, ...] = ('.ts', '.js', '.py', '.json')):
+        for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+            base = Path(dirpath)
+            dirnames[:] = sorted(
+                d for d in dirnames
+                if d not in SKIP_DIRS and not d.startswith('.') and not (base / d).is_symlink()
+            )
+            for name in sorted(filenames):
+                if name.endswith(('.spec.ts', '.test.ts', '.spec.js', '.test.js', '.d.ts')):
+                    continue
+                path = base / name
+                if path.suffix not in suffixes or not path.is_file() or path.is_symlink():
+                    continue
+                if self._expired():
+                    return
+                if path not in self._admitted:
+                    if len(self._admitted) >= self.limits.max_files:
+                        self._files_exhausted = True
+                        return
+                    self._admitted.add(path)
                 yield path
 
 
@@ -89,9 +170,9 @@ def resolve_repositories(repos: list[str | Path] | None = None, workspace_root: 
     return resolved
 
 
-def _classify_handler_health(entry_path: Path) -> str | None:
+def _classify_handler_health(src: _Source, entry_path: Path) -> str | None:
     """Detect pre-AI stub, commented-out, or deprecated no-op Lambda handlers."""
-    text = _read_text(entry_path)
+    text = src.read_text(entry_path)
     if not text:
         return None
     lower = text.lower()
@@ -106,7 +187,7 @@ def _classify_handler_health(entry_path: Path) -> str | None:
     return None
 
 
-def _discover_handlers(repo_map: dict[str, Path]) -> list[dict]:
+def _discover_handlers(src: _Source, repo_map: dict[str, Path]) -> list[dict]:
     """Find Lambda handler directories across `assets/lambda/*` and `functions/*`."""
     handlers: list[dict] = []
     for repo_name, root in sorted(repo_map.items()):
@@ -128,10 +209,10 @@ def _discover_handlers(repo_map: dict[str, Path]) -> list[dict]:
                 if entry_rel is None:
                     entry_rel = f'{rel_parent}/{child.name}'
                 entry_abs = root / entry_rel
-                stub_note = _classify_handler_health(entry_abs) if entry_abs.is_file() else None
+                stub_note = _classify_handler_health(src, entry_abs) if entry_abs.is_file() else None
                 returns_batch_failures = False
-                for src_file in _iter_source_files(child, ('.ts', '.js', '.py')):
-                    if 'batchItemFailures' in _read_text(src_file):
+                for src_file in src.iter_files(child, ('.ts', '.js', '.py')):
+                    if 'batchItemFailures' in src.read_text(src_file):
                         returns_batch_failures = True
                         break
                 handlers.append({
@@ -181,14 +262,14 @@ def _routes_match(ui_path: str, api_path: str) -> bool:
     return all(a == b or '{}' in (a, b) for a, b in zip(ui[-len(api):], api))
 
 
-def _discover_cdk_files(repo_map: dict[str, Path]) -> list[tuple[str, Path, str, str]]:
+def _discover_cdk_files(src: _Source, repo_map: dict[str, Path]) -> list[tuple[str, Path, str, str]]:
     """Return (repo_name, abs_path, rel_path, text) for CDK/infrastructure files."""
     cdk_files: list[tuple[str, Path, str, str]] = []
     for repo_name, root in sorted(repo_map.items()):
-        for path in _iter_source_files(root, ('.ts', '.py')):
+        for path in src.iter_files(root, ('.ts', '.py')):
             rel = path.relative_to(root).as_posix()
             if any(seg in rel for seg in ('lib/', 'infrastructure/', 'cdk/', 'bin/')):
-                text = _read_text(path)
+                text = src.read_text(path)
                 if any(tok in text for tok in (
                     'aws-cdk', 'cdk-patterns', 'NodejsFunction', 'NodejsVersioned',
                     'addResource', 'addMethod', 'SqsEventSource', 'KinesisEventSource',
@@ -243,7 +324,7 @@ class _Emitter:
         })
 
 
-def _cdk_lambda_seams(handlers: list[dict], cdk_files: list, emit: _Emitter) -> None:
+def _cdk_lambda_seams(src: _Source, handlers: list[dict], cdk_files: list, emit: _Emitter) -> None:
     """CDK -> Lambda handler wiring (`cdk_wires_lambda`) and orphan handler detection."""
     for h in handlers:
         h_name = h['name']
@@ -251,7 +332,7 @@ def _cdk_lambda_seams(handlers: list[dict], cdk_files: list, emit: _Emitter) -> 
         matches: list[tuple[str, Path, str, int, str]] = []
         for c_repo, c_path, c_rel, c_text in cdk_files:
             if re.search(exact_pat, c_text):
-                line_no = _find_line(c_path, exact_pat)
+                line_no = src.find_line(c_path, exact_pat)
                 lines = c_text.splitlines()
                 window = '\n'.join(lines[max(0, line_no - 15):min(len(lines), line_no + 5)])
                 props = re.findall(r'this\.([a-zA-Z0-9_]+)\s*=', window)
@@ -325,7 +406,7 @@ def _find_apigw_routes(cdk_files: list) -> list[dict]:
     return routes
 
 
-def _apigw_lambda_seams(routes: list[dict], handlers: list[dict], emit: _Emitter) -> None:
+def _apigw_lambda_seams(src: _Source, routes: list[dict], handlers: list[dict], emit: _Emitter) -> None:
     """API Gateway route -> Lambda handler (`apigw_to_lambda`), flagging verb mismatches."""
     for route in routes:
         c_repo, c_rel, line_no = route['repo'], route['path'], route['line']
@@ -338,7 +419,7 @@ def _apigw_lambda_seams(routes: list[dict], handlers: list[dict], emit: _Emitter
             if not emit.claim('apigw_to_lambda', c_repo, c_rel, route_str):
                 continue
             lam_abs = h['root'] / h['entry_rel']
-            lam_text = _read_text(lam_abs)
+            lam_text = src.read_text(lam_abs)
             sym = f"{h['name']}.handler"
             detail = f"API Gateway {route_str} in {c_repo}:{c_rel} invokes {h['repo']}:{h['entry_rel']}."
             if re.search(r'httpMethod', lam_text) and not re.search(rf"""['"]{verb}['"]""", lam_text):
@@ -356,14 +437,14 @@ def _apigw_lambda_seams(routes: list[dict], handlers: list[dict], emit: _Emitter
                 f"{Path(c_rel).stem}:{route_str}",
                 h['repo'],
                 h['entry_rel'],
-                _find_line(lam_abs, r'export|handler|httpMethod'),
+                src.find_line(lam_abs, r'export|handler|httpMethod'),
                 sym,
                 route_str,
                 detail,
             )
 
 
-def _async_event_seams(handlers: list[dict], cdk_files: list, emit: _Emitter) -> None:
+def _async_event_seams(src: _Source, handlers: list[dict], cdk_files: list, emit: _Emitter) -> None:
     """SqsEventSource -> handler (`async_event_flow`), flagging batch-failure mismatches."""
     for c_repo, _c_path, c_rel, c_text in cdk_files:
         for sqs_match in re.finditer(r'(?:(\w+)\s*\.addEventSource\(\s*)?new\s+[a-zA-Z0-9_.]*SqsEventSource\(([^)]*)\)', c_text):
@@ -402,14 +483,14 @@ def _async_event_seams(handlers: list[dict], cdk_files: list, emit: _Emitter) ->
                 )
 
 
-def _ui_route_seams(repo_map: dict[str, Path], routes: list[dict], emit: _Emitter) -> None:
+def _ui_route_seams(src: _Source, repo_map: dict[str, Path], routes: list[dict], emit: _Emitter) -> None:
     """UI HTTP calls -> discovered API Gateway routes (`ui_to_apigw_route`) across any repository."""
     for repo_name, root in sorted(repo_map.items()):
-        for path in _iter_source_files(root, ('.ts', '.js')):
+        for path in src.iter_files(root, ('.ts', '.js')):
             rel = path.relative_to(root).as_posix()
             if not any(tok in rel.lower() for tok in ('service', 'client', 'api')):
                 continue
-            text = _read_text(path)
+            text = src.read_text(path)
             for http_match in re.finditer(
                 r'\bhttp\.(get|post|put|delete|patch)\b[^\n;]*?["\'`](/[a-zA-Z0-9_{}/-]+)["\'`]',
                 text,
@@ -436,11 +517,11 @@ def _ui_route_seams(repo_map: dict[str, Path], routes: list[dict], emit: _Emitte
                         )
 
 
-def _cfn_import_seams(cdk_files: list, emit: _Emitter) -> None:
+def _cfn_import_seams(src: _Source, cdk_files: list, emit: _Emitter) -> None:
     """CloudFormation `Fn.importValue` cross-stack imports (`cfn_cross_stack_import`)."""
     for c_repo, c_path, c_rel, c_text in cdk_files:
         if 'Fn.importValue' in c_text:
-            line_no = _find_line(c_path, r'Fn\.importValue')
+            line_no = src.find_line(c_path, r'Fn\.importValue')
             emit.add(
                 'cfn_cross_stack_import',
                 c_repo,
@@ -456,11 +537,11 @@ def _cfn_import_seams(cdk_files: list, emit: _Emitter) -> None:
             )
 
 
-def _canary_seams(cdk_files: list, emit: _Emitter) -> None:
+def _canary_seams(src: _Source, cdk_files: list, emit: _Emitter) -> None:
     """Canary / blue-green deployment settings (`canary_and_pattern_config`)."""
     for c_repo, c_path, c_rel, c_text in cdk_files:
         if 'trafficShifting' in c_text or ('blueGreen' in c_text and 'cdk-patterns' in c_text):
-            line_no = _find_line(c_path, r'trafficShifting|blueGreen')
+            line_no = src.find_line(c_path, r'trafficShifting|blueGreen')
             emit.add(
                 'canary_and_pattern_config',
                 c_repo,
@@ -476,19 +557,25 @@ def _canary_seams(cdk_files: list, emit: _Emitter) -> None:
             )
 
 
-def scan_seams(repo_map: dict[str, Path]) -> list[dict]:
-    """Scan supplied repositories for cross-repository and cross-layer seams."""
+def scan(repo_map: dict[str, Path], limits: ScanLimits | None = None, clock: Callable[[], float] = time.monotonic) -> ScanResult:
+    """Scan repositories within `limits`; `notes` says which budget truncated the scan."""
+    src = _Source(limits or ScanLimits(), clock)
     emit = _Emitter()
-    handlers = _discover_handlers(repo_map)
-    cdk_files = _discover_cdk_files(repo_map)
+    handlers = _discover_handlers(src, repo_map)
+    cdk_files = _discover_cdk_files(src, repo_map)
     routes = _find_apigw_routes(cdk_files)
-    _cdk_lambda_seams(handlers, cdk_files, emit)
-    _apigw_lambda_seams(routes, handlers, emit)
-    _async_event_seams(handlers, cdk_files, emit)
-    _ui_route_seams(repo_map, routes, emit)
-    _cfn_import_seams(cdk_files, emit)
-    _canary_seams(cdk_files, emit)
-    return emit.seams
+    _cdk_lambda_seams(src, handlers, cdk_files, emit)
+    _apigw_lambda_seams(src, routes, handlers, emit)
+    _async_event_seams(src, handlers, cdk_files, emit)
+    _ui_route_seams(src, repo_map, routes, emit)
+    _cfn_import_seams(src, cdk_files, emit)
+    _canary_seams(src, cdk_files, emit)
+    return ScanResult(emit.seams, src.notes)
+
+
+def scan_seams(repo_map: dict[str, Path], limits: ScanLimits | None = None) -> list[dict]:
+    """Scan supplied repositories for cross-repository and cross-layer seams."""
+    return scan(repo_map, limits).seams
 
 
 def filter_seams(seams: list[dict], query: str = '', kind: str = '') -> list[dict]:
@@ -513,7 +600,10 @@ def filter_seams(seams: list[dict], query: str = '', kind: str = '') -> list[dic
     return results
 
 
-def render_seams(repo_map: dict[str, Path], seams: list[dict], fmt: str = 'compact', max_chars: int = 4000) -> str:
+def render_seams(
+    repo_map: dict[str, Path], seams: list[dict], fmt: str = 'compact', max_chars: int = 4000,
+    notes: list[str] | None = None,
+) -> str:
     """Render filtered seams in compact 1-line text, Markdown table, or JSON."""
     if max_chars <= 0:
         raise ValueError('max_chars must be positive')
@@ -532,6 +622,8 @@ def render_seams(repo_map: dict[str, Path], seams: list[dict], fmt: str = 'compa
             'counts_by_kind': by_kind,
             'seams': seams,
         }
+        if notes:
+            payload['scan_truncated'] = list(notes)
         raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
         if len(raw) <= max_chars:
             return raw
@@ -559,6 +651,7 @@ def render_seams(repo_map: dict[str, Path], seams: list[dict], fmt: str = 'compa
             src = f"`{s['source_repo']}:{s['source_path']}:L{s['source_line']}` ({s['source_symbol']})"
             tgt = f"`{s['target_repo']}:{s['target_path']}:L{s['target_line']}` ({s['target_symbol']})"
             lines.append(f"| `{s['seam_kind']}` | {src} | `{s['route_or_resource']}` | {tgt} | {s['detail']} |")
+        lines.extend(f'> scan truncated: {note}' for note in notes or ())
     else:
         summary = ', '.join(f'{k}={v}' for k, v in sorted(by_kind.items())) or 'none'
         lines = [f'# Cross-Repo Seams: {len(seams)} matched ({summary}) across {sorted(repo_map.keys())}']
@@ -568,6 +661,7 @@ def render_seams(repo_map: dict[str, Path], seams: list[dict], fmt: str = 'compa
                 f"--[{s['route_or_resource']}]--> "
                 f"{s['target_repo']}:{s['target_path']}:L{s['target_line']} ({s['target_symbol']}) | {s['detail']}"
             )
+        lines.extend(f'# scan truncated: {note}' for note in notes or ())
 
     footer = f'... [truncated to {max_chars} chars; narrow --query or --kind]'
     output_lines: list[str] = []
@@ -593,13 +687,20 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument('--kind', default='', choices=['', *SEAM_KINDS], help='Filter to a specific seam kind')
     parser.add_argument('--format', default='compact', choices=['compact', 'markdown', 'json'], help='Output format (default: compact)')
     parser.add_argument('--max-chars', type=int, default=4000, help='Maximum output characters (default: 4000)')
+    defaults = ScanLimits()
+    parser.add_argument('--max-files', type=int, default=defaults.max_files, help='Maximum source files to scan (default: %(default)s)')
+    parser.add_argument('--max-file-bytes', type=int, default=defaults.max_file_bytes, help='Skip files larger than this (default: %(default)s)')
+    parser.add_argument('--max-total-bytes', type=int, default=defaults.max_total_bytes, help='Maximum bytes read in total (default: %(default)s)')
+    parser.add_argument('--max-seconds', type=float, default=defaults.max_seconds, help='Wall-clock budget in seconds (default: %(default)s)')
 
 
 def run(args: argparse.Namespace) -> str:
     """Run the scan described by parsed `add_arguments` options and return the rendered report."""
     repo_map = resolve_repositories(args.repos, args.workspace_root)
-    matched = filter_seams(scan_seams(repo_map), query=args.query, kind=args.kind)
-    return render_seams(repo_map, matched, fmt=args.format, max_chars=args.max_chars)
+    limits = ScanLimits(args.max_file_bytes, args.max_files, args.max_total_bytes, args.max_seconds)
+    result = scan(repo_map, limits)
+    matched = filter_seams(result.seams, query=args.query, kind=args.kind)
+    return render_seams(repo_map, matched, fmt=args.format, max_chars=args.max_chars, notes=result.notes)
 
 
 def main(argv: list[str] | None = None) -> int:
