@@ -189,7 +189,13 @@ Treat every agent output like a draft from a fast, confident junior teammate:
 
 ## Related projects and documentation
 
-Engineer is part of a four-product open-source suite at GSA:
+Engineer is the local agentic coding platform in a four-product suite at GSA.
+Each product has its own authority: the Collector acquires raw source bytes
+(Bronze), the Librarian builds business context and process ontology (Silver),
+the Explorer analyzes code and cloud wiring and correlates it across domains
+(Silver and Gold), and Engineer runs the coding workstation and operator
+console. Engineer needs neither the Librarian nor the Explorer to install or
+run.
 
 | Repository | Role |
 | --- | --- |
@@ -197,6 +203,7 @@ Engineer is part of a four-product open-source suite at GSA:
 | **Engineer** (`GSA/the_engineer`) | Full local AI engineering workstation (Pi, Copilot, Forge, Kata, roborev, AgentsView) |
 | [The Collector](https://github.com/GSA/the_collector) | Read-only source connectors (Jira, Confluence, Gmail, dropbox) with SHA-256 provenance |
 | [The Librarian](https://github.com/GSA/the_librarian) | Reviewed, source-cited business context corpus served to agents over MCP |
+| The Explorer (`GSA/the_explorer`, planned) | Code and cloud Silver analysis plus cross-domain Gold correlation (archival, refactors, consolidation) |
 
 Further reading in this repository:
 
