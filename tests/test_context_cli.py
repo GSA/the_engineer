@@ -115,3 +115,18 @@ class CliTests(unittest.TestCase):
         report = json.loads(out_path.read_text())
         self.assertEqual(report['status'], 'needs-reread')
         self.assertEqual(report['affected_tasks'][0]['latest_receipt_id'], rcpt_v3)
+
+
+class SeamsCliTests(unittest.TestCase):
+    def test_seams_reports_budget_truncation_and_rejects_bad_budget(self):
+        with tempfile.TemporaryDirectory() as temp:
+            lib=Path(temp)/'svc'/'lib'; lib.mkdir(parents=True)
+            for i in range(3): (lib/f'stack{i}.ts').write_text("const x = Fn.importValue('e');\n")
+            args=['seams','--repos',str(Path(temp)/'svc'),'--format','json']
+            out=io.StringIO()
+            with redirect_stdout(out): self.assertEqual(main([*args,'--max-files','1']),0)
+            payload=json.loads(out.getvalue())
+            self.assertEqual(payload['total_seams'],1)
+            self.assertIn('file budget (1)',payload['scan_truncated'][0])
+            with redirect_stdout(io.StringIO()),redirect_stderr(io.StringIO()):
+                self.assertEqual(main([*args,'--max-files','0']),1)

@@ -3,8 +3,11 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from engineer_context.seams import filter_seams, render_seams, resolve_repositories, scan_seams
+from engineer_context.seams import (
+    ScanLimits, filter_seams, render_seams, resolve_repositories, scan, scan_seams,
+)
 
 
 class SeamScannerTests(unittest.TestCase):
@@ -212,3 +215,144 @@ class SeamScannerTests(unittest.TestCase):
         self.assertEqual(ui_routes, {"DELETE /orders/cancel"})
         sqs_targets = {s["target_path"] for s in acme_seams if s["seam_kind"] == "async_event_flow"}
         self.assertEqual(sqs_targets, {"functions/order-cancel/index.ts"})
+
+    def test_one_route_wired_to_two_handlers_yields_one_apigw_seam(self):
+        self._write(
+            "svc/lib/stack.ts",
+            "const a = createLambda('pay-a');\n"
+            "const b = createLambda('pay-b');\n"
+            "api.root.addMethod('POST', new LambdaIntegration(payA), payB);\n",
+        )
+        self._write("svc/functions/pay-a/index.ts", "export const handler = async () => ({});\n")
+        self._write("svc/functions/pay-b/index.ts", "export const handler = async () => ({});\n")
+        seams = scan_seams(resolve_repositories(repos=[self.root / "svc"]))
+        apigw = [s for s in seams if s["seam_kind"] == "apigw_to_lambda"]
+        self.assertEqual(len(apigw), 1)
+        self.assertEqual(apigw[0]["target_path"], "functions/pay-a/index.ts")
+
+
+class SeamScanBudgetTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def _write(self, rel_path: str, content: str) -> Path:
+        target = self.root / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        return target
+
+    def _scan(self, **limits):
+        return scan(resolve_repositories(repos=[self.root / "svc"]), ScanLimits(**limits))
+
+    def test_oversize_file_is_skipped_and_reported(self):
+        self._write("svc/lib/stack.ts", "const x = Fn.importValue('e');\n" + "// pad\n" * 200)
+        full = self._scan()
+        self.assertEqual([s["seam_kind"] for s in full.seams], ["cfn_cross_stack_import"])
+        self.assertEqual(full.notes, [])
+        bounded = self._scan(max_file_bytes=100)
+        self.assertEqual(bounded.seams, [])
+        self.assertEqual(len(bounded.notes), 1)
+        self.assertIn("1 file(s) over 100 bytes skipped", bounded.notes[0])
+
+    def test_file_count_budget_stops_the_walk_and_is_reported(self):
+        for i in range(5):
+            self._write(f"svc/lib/stack{i}.ts", "const x = Fn.importValue('e');\n")
+        self.assertEqual(len(self._scan().seams), 5)
+        bounded = self._scan(max_files=2)
+        self.assertEqual(len(bounded.seams), 2)
+        self.assertEqual(len(bounded.notes), 1)
+        self.assertIn("file budget (2)", bounded.notes[0])
+
+    def test_total_read_budget_stops_reading_and_is_reported(self):
+        for i in range(5):
+            self._write(f"svc/lib/stack{i}.ts", "const x = Fn.importValue('e');\n")
+        bounded = self._scan(max_total_bytes=70)
+        self.assertLess(len(bounded.seams), 5)
+        self.assertTrue(any("read budget (70 bytes)" in n for n in bounded.notes))
+
+    def test_wall_clock_budget_stops_the_scan_and_is_reported(self):
+        for i in range(5):
+            self._write(f"svc/lib/stack{i}.ts", "const x = Fn.importValue('e');\n")
+        ticks = iter(range(1000))
+        bounded = scan(
+            resolve_repositories(repos=[self.root / "svc"]),
+            ScanLimits(max_seconds=3),
+            clock=lambda: float(next(ticks)),
+        )
+        self.assertLess(len(bounded.seams), 5)
+        self.assertTrue(any("time budget (3" in n for n in bounded.notes))
+
+    def test_each_file_is_read_once_per_scan(self):
+        self._write(
+            "svc/lib/stack.ts",
+            "const fn = createLambda('order-cancel');\n"
+            "api.root.addMethod('DELETE', new LambdaIntegration(orderCancel));\n"
+            "const x = Fn.importValue('e');\n",
+        )
+        self._write("svc/functions/order-cancel/index.ts", "export const handler = async () => ({});\n")
+        opened: list[str] = []
+        real_open = Path.open
+
+        def counting_open(path, *args, **kwargs):
+            opened.append(path.name)
+            return real_open(path, *args, **kwargs)
+
+        with patch.object(Path, "open", counting_open):
+            self._scan()
+        self.assertEqual(sorted(opened), sorted(set(opened)))
+        self.assertIn("stack.ts", opened)
+
+    def test_limits_must_be_positive(self):
+        for field in ("max_file_bytes", "max_files", "max_total_bytes", "max_seconds"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                ScanLimits(**{field: 0})
+
+    def test_render_reports_truncation_in_every_format(self):
+        self._write("svc/lib/stack.ts", "const x = Fn.importValue('e');\n")
+        repo_map = resolve_repositories(repos=[self.root / "svc"])
+        notes = ["file budget (2) reached"]
+        payload = json.loads(render_seams(repo_map, [], fmt="json", max_chars=5000, notes=notes))
+        self.assertEqual(payload["scan_truncated"], notes)
+        for fmt in ("compact", "markdown"):
+            with self.subTest(fmt=fmt):
+                self.assertIn("file budget (2) reached", render_seams(repo_map, [], fmt=fmt, max_chars=5000, notes=notes))
+        self.assertNotIn("scan_truncated", json.loads(render_seams(repo_map, [], fmt="json", max_chars=5000)))
+
+    def test_file_budget_also_bounds_handler_entry_reads(self):
+        for i in range(5):
+            self._write(f"svc/functions/fn{i}/index.ts", "export const handler = async () => ({});\n")
+        opened: list[str] = []
+        real_open = Path.open
+
+        def counting_open(path, *args, **kwargs):
+            opened.append(path.name)
+            return real_open(path, *args, **kwargs)
+
+        with patch.object(Path, "open", counting_open):
+            result = self._scan(max_files=2)
+        self.assertLessEqual(len(opened), 2)
+        self.assertTrue(any("file budget (2)" in n for n in result.notes))
+
+    def test_time_budget_applies_while_walking_directories_without_source_files(self):
+        for i in range(10):
+            self._write(f"svc/docs{i}/readme.md", "text\n")
+        ticks = iter(range(1000))
+        result = scan(
+            resolve_repositories(repos=[self.root / "svc"]),
+            ScanLimits(max_seconds=3),
+            clock=lambda: float(next(ticks)),
+        )
+        self.assertTrue(any("time budget (3" in n for n in result.notes))
+
+    def test_scan_notes_survive_character_clipping_in_text_formats(self):
+        for i in range(40):
+            self._write(f"svc/lib/stack{i:02d}.ts", "const x = Fn.importValue('e');\n")
+        repo_map = resolve_repositories(repos=[self.root / "svc"])
+        seams = scan_seams(repo_map)
+        for fmt in ("compact", "markdown"):
+            with self.subTest(fmt=fmt):
+                out = render_seams(repo_map, seams, fmt=fmt, max_chars=600, notes=["file budget (2) reached"])
+                self.assertIn("file budget (2) reached", out)
+                self.assertIn("truncated to 600 chars", out)
