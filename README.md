@@ -22,9 +22,7 @@ that an agent runs do not inherit it.
 
 > **On Windows and only want an AI assistant?**
 > [Pocket Engineer](https://github.com/GSA/pocket-engineer) is a one-double-click
-> Windows installer for Copilot CLI, Pi, and the usage dashboard on USAi. Do
-> not install both on the same machine (Pocket Engineer asks you to uninstall
-> `~/engineer` first).
+> Windows installer for Copilot CLI, Pi, and the usage dashboard on USAi.
 
 ## What it looks like
 
