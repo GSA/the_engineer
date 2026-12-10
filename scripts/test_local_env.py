@@ -2531,6 +2531,14 @@ class LocalEnvironmentTests(unittest.TestCase):
         _, agents = self.forge_agents()
         self.assertEqual(agents["pi-sonnet"]["env"]["ENGINEER_MODEL_MAX_TOKENS"], "4000")
         self.assertNotIn("ENGINEER_MODEL_CONTEXT_WINDOW", agents["pi-sonnet"]["env"])
+        # Launching with that generated Forge environment succeeds and keeps the output cap.
+        self.key()
+        with patch.dict(os.environ, agents["pi-sonnet"]["env"]):
+            local_env.pi_launch(["--no-session"])
+        entries = {entry["id"]: entry for entry in
+                   json.loads((self.state / "pi/models.json").read_text())["providers"]["usai"]["models"]}
+        self.assertEqual(entries["llama_4_maverick"]["maxTokens"], 4_000)
+        self.assertNotIn("contextWindow", entries["llama_4_maverick"])
 
     def test_configure_provider_applies_advertised_limits_to_uncapped_models(self):
         self.save_catalog({"llama_4_maverick": {"contextWindow": 131_072, "maxTokens": 8_000},

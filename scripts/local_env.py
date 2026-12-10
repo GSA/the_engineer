@@ -1625,9 +1625,10 @@ def launch_model_limits(model, environ):
         raise RuntimeError(f"{FORGE_CONTEXT_ENV} and {FORGE_MAX_TOKENS_ENV} must be positive integers") from None
     if any(value <= 0 for value in wanted.values()):
         raise RuntimeError(f"{FORGE_CONTEXT_ENV} and {FORGE_MAX_TOKENS_ENV} must be positive integers")
+    # An output-only limit (no context window anywhere) keeps Pi's default window.
     merged = {**tracked, **{name: min(value, tracked[name]) if name in tracked else value
                             for name, value in wanted.items()}}
-    if "contextWindow" not in merged or merged.get("maxTokens", 0) >= merged["contextWindow"]:
+    if "contextWindow" in merged and merged.get("maxTokens", 0) >= merged["contextWindow"]:
         raise RuntimeError(f"{FORGE_MAX_TOKENS_ENV} must be below {FORGE_CONTEXT_ENV}")
     return merged
 
