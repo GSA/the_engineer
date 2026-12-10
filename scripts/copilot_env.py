@@ -122,7 +122,7 @@ def copilot_launch(args):
     if binary is None:
         raise RuntimeError("Copilot CLI is not installed; run ./engineer install")
     model = copilot_model()
-    limits = local_env.USAI_MODEL_LIMITS.get(model, {})
+    limits = local_env.resolve_model_limits(model)
     env = {key: value for key, value in os.environ.items() if key not in INHERITED_SECRETS}
     env.update({
         "COPILOT_HOME": str(copilot_home()),
@@ -134,9 +134,10 @@ def copilot_launch(args):
         "COPILOT_MODEL": model,
         "PATH": host_setup.tool_path(path=os.pathsep.join([str(TOOLS_BIN), env.get("PATH", "")])),
     })
-    if limits:
-        env["COPILOT_PROVIDER_MAX_PROMPT_TOKENS"] = str(limits["contextWindow"] - limits["maxTokens"])
+    if "maxTokens" in limits:
         env["COPILOT_PROVIDER_MAX_OUTPUT_TOKENS"] = str(limits["maxTokens"])
+        if "contextWindow" in limits:
+            env["COPILOT_PROVIDER_MAX_PROMPT_TOKENS"] = str(limits["contextWindow"] - limits["maxTokens"])
     command = [binary, "--plugin-dir", str(local_env.RUNTIME_ROOT / "superpowers"), *args]
     return command, env
 

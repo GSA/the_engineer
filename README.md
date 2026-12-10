@@ -106,7 +106,7 @@ creates `.kata.toml` and `.roborev.toml` in the repository: commit them through
 a pull request.
 
 Then, in Forge, open the repository, create a task, and click
-**Pi (USAi)** to start a workspace. The AI works on its own branch, its changes
+**Pi (Sonnet)** to start a workspace. The AI works on its own branch, its changes
 are reviewed by roborev, and it opens a pull request for you to review. **Only
 a person merges.**
 

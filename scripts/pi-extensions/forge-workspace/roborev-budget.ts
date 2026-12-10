@@ -25,7 +25,7 @@ function currentBranch(cwd: string): string {
 
 const BUDGET_FILE = "forge-roborev-budget.json";
 export const REVIEW_LOOP_PROMPT =
-	"Review loop self-check: Pi flagged a possible roborev review loop on this branch. Stop and assess whether you are in a review loop and need a human. Do not run further reviews or fix passes. Summarize the open findings (job IDs, severity, location, disposition) and hand off by PR comment, Forge or Kata, then wait for the human.";
+	"Review loop self-check: Pi flagged a possible roborev review loop on this branch. Stop and assess whether you are in a review loop and need a human. Do not run further reviews or fix passes. Summarize the open findings (job IDs, severity, location, disposition) and hand off by PR comment, Forge or Kata. The stop applies to reviewing, not publishing: never leave completed work only on a local branch. When every remaining finding is out of scope, stale or disputed (dispositions recorded with `roborev respond <job>`), push the workspace branch (`git push -u origin HEAD`), create or update the PR (`gh pr create` / `gh pr edit`) and summarize the dispositions in it for the owner. When a confirmed task-scoped medium/high/critical defect is unresolved, still push the branch and open or update the PR as a draft (`gh pr create --draft`, or a comment on the existing PR) that names the defect. Then wait for the human.";
 
 type RoborevKind = "branch" | "loop" | "narrow" | "other";
 

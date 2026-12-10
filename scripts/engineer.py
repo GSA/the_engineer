@@ -139,7 +139,7 @@ def install_choices(ask, *, saved, copilot_flag, dev_tools_flag=None):
     if "pi_command" in saved:
         choices["pi_command"] = saved["pi_command"]
     else:
-        choices["pi_command"] = ask("Should the plain `pi` command open Engineer's Pi (USAi)?",
+        choices["pi_command"] = ask("Should the plain `pi` command open Engineer's Pi on USAi?",
                                     not (HOME / ".pi").exists())
     return choices
 
@@ -294,7 +294,8 @@ def save_key(ask):
     base_url = copilot_env.usai_base_url()
     models = None
     try:
-        models = local_env.fetch_usai_models(base_url, key)
+        catalog = local_env.fetch_usai_catalog(base_url, key)
+        models = catalog["models"]
     except RuntimeError as error:
         if "HTTP 401" in str(error) or "HTTP 403" in str(error):
             raise RuntimeError("USAi rejected this key. Check that you copied all of it (or create a "
@@ -307,7 +308,7 @@ def save_key(ask):
     local_env.private_dir(local_env.STATE / "secrets")
     local_env.private_write(local_env.STATE / "secrets/usai-api-key", key + "\n", replace=True)
     if models:
-        local_env.save_usai_catalog(base_url, models)
+        local_env.save_usai_catalog(base_url, models, catalog["model_limits"])
         print(f"USAi accepted the key ({len(models)} models available). It is saved privately and was not displayed.")
     else:
         print("Key saved privately; it was not displayed. Run ./engineer doctor once you are online.")
@@ -356,8 +357,9 @@ def models_command(args):
     require_installed()
     base_url = copilot_env.usai_base_url()
     try:
-        catalog = local_env.fetch_usai_models(base_url, local_env.load_usai_key())
-        local_env.save_usai_catalog(base_url, catalog)
+        fetched = local_env.fetch_usai_catalog(base_url, local_env.load_usai_key())
+        catalog = fetched["models"]
+        local_env.save_usai_catalog(base_url, catalog, fetched["model_limits"])
     except FileNotFoundError:
         raise RuntimeError("add your USAi key first: ./engineer key") from None
     except (RuntimeError, urllib.error.URLError, OSError, TimeoutError) as error:

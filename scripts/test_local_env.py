@@ -343,7 +343,8 @@ class LocalEnvironmentTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             local_env.setup(self.corpus, self.binary)
         agents = {agent["key"]: agent for agent in tomllib.loads(forge.read_text())["agents"]}
-        self.assertEqual(agents["pi"]["command"], [canonical])
+        self.assertEqual(agents["pi-sonnet"]["command"], [canonical])
+        self.assertEqual(agents["pi"], {"key": "pi", "enabled": False})
         self.assertEqual(agents["pi-argon"]["command"], [canonical, "--model", "gemini-4-argon"])
         self.assertEqual(agents["claude"]["command"], [stale])
         self.assertIn("# retained comment", forge.read_text())
@@ -2450,16 +2451,235 @@ class LocalEnvironmentTests(unittest.TestCase):
             entry["id"]: entry
             for entry in json.loads((self.state / "pi/models.json").read_text())["providers"]["usai"]["models"]
         }
-        for model_id in ("claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5",
-                         "claude-haiku-5.5", "gemini-4-argon"):
+        for model_id in ("claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5", "claude-haiku-5.5"):
             self.assertEqual(entries[model_id]["contextWindow"], 400_000)
             self.assertEqual(entries[model_id]["maxTokens"], 32_000)
+        self.assertEqual(entries["gemini-4-argon"]["contextWindow"], 200_000)
+        self.assertEqual(entries["gemini-4-argon"]["maxTokens"], 32_000)
         for model_id in ("gpt-6.1-sol-latest-guardrails-defaultv2",
                          "gpt-5.6-sol-latest-guardrails-defaultv2"):
             self.assertEqual(entries[model_id]["contextWindow"], 272_000)
             self.assertEqual(entries[model_id]["maxTokens"], 32_000)
         self.assertNotIn("contextWindow", entries["llama_4_maverick"])
         self.assertNotIn("maxTokens", entries["llama_4_maverick"])
+
+    def save_catalog(self, limits):
+        local_env.save_usai_catalog("https://usai.example.test/v1", sorted(limits), limits)
+
+    def test_catalog_discovery_extracts_advertised_limits_and_keeps_models_list(self):
+        self.key()
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value.read.return_value = json.dumps({"data": [
+            {"id": "a", "context_window": 300000, "max_output_tokens": 8000},
+            {"id": "b", "context_length": 100000, "output_token_limit": 4000},
+            {"id": "c", "max_input_tokens": 90000, "max_completion_tokens": 2000},
+            {"id": "d", "input_token_limit": 70000},
+            {"id": "e", "top_provider": {"context_length": 60000, "max_completion_tokens": 1000}},
+            {"id": "f", "context_window": "big", "max_output_tokens": True},
+            {"id": "g"},
+        ]}).encode()
+        with patch.object(local_env.urllib.request, "build_opener", return_value=opener), \
+                contextlib.redirect_stdout(io.StringIO()):
+            local_env.list_models("https://usai.example.test/v1")
+        saved = json.loads((self.state / "usai-models.json").read_text())
+        self.assertEqual(saved["models"], list("abcdefg"))
+        self.assertEqual(saved["model_limits"], {
+            "a": {"contextWindow": 300000, "maxTokens": 8000},
+            "b": {"contextWindow": 100000, "maxTokens": 4000},
+            "c": {"contextWindow": 90000, "maxTokens": 2000},
+            "d": {"contextWindow": 70000},
+            "e": {"contextWindow": 60000, "maxTokens": 1000},
+        })
+
+    def test_resolve_model_limits_precedence(self):
+        resolve = local_env.resolve_model_limits
+        self.assertEqual(resolve("gemini-4-argon", {}), {"contextWindow": 200_000, "maxTokens": 32_000})
+        self.assertEqual(resolve("claude-sonnet-5.5", {}), {"contextWindow": 400_000, "maxTokens": 32_000})
+        self.assertEqual(resolve("gpt-6.1-sol-latest-guardrails-defaultv2", {}),
+                         {"contextWindow": 272_000, "maxTokens": 32_000})
+        # Advertised limits clamp the operational cap; the cap clamps a larger advertised window.
+        self.assertEqual(resolve("gemini-4-argon", {"gemini-4-argon": {"contextWindow": 120_000, "maxTokens": 8_000}}),
+                         {"contextWindow": 120_000, "maxTokens": 8_000})
+        self.assertEqual(resolve("gemini-4-argon", {"gemini-4-argon": {"contextWindow": 1_000_000, "maxTokens": 64_000}}),
+                         {"contextWindow": 200_000, "maxTokens": 32_000})
+        # Without an operational cap the advertised window applies; no window means Pi's defaults.
+        self.assertEqual(resolve("llama_4_maverick", {"llama_4_maverick": {"contextWindow": 131_072}}),
+                         {"contextWindow": 131_072, "maxTokens": 16_000})
+        self.assertEqual(resolve("llama_4_maverick", {"llama_4_maverick": {"contextWindow": 8_000, "maxTokens": 9_000}}),
+                         {"contextWindow": 8_000, "maxTokens": 4_000})
+        self.assertEqual(resolve("llama_4_maverick", {}), {})
+        # An advertised output cap alone still bounds output; Pi keeps its default window.
+        self.assertEqual(resolve("llama_4_maverick", {"llama_4_maverick": {"maxTokens": 4_000}}),
+                         {"maxTokens": 4_000})
+
+    def test_resolve_model_limits_reads_the_saved_catalog(self):
+        self.assertEqual(local_env.resolve_model_limits("llama_4_maverick"), {})
+        self.save_catalog({"llama_4_maverick": {"contextWindow": 131_072, "maxTokens": 8_000}})
+        self.assertEqual(local_env.resolve_model_limits("llama_4_maverick"),
+                         {"contextWindow": 131_072, "maxTokens": 8_000})
+        local_env.json_write(self.state / "usai-models.json", {"models": ["x"]}, replace=True)
+        self.assertEqual(local_env.resolve_model_limits("llama_4_maverick"), {})
+
+    def test_output_only_advertised_limit_reaches_pi_models_forge_env_and_copilot(self):
+        self.save_catalog({"llama_4_maverick": {"maxTokens": 4_000}})
+        with contextlib.redirect_stdout(io.StringIO()):
+            local_env.configure_provider("https://usai.example.test/v1", "llama_4_maverick", "openai-completions")
+        entries = {entry["id"]: entry for entry in
+                   json.loads((self.state / "pi/models.json").read_text())["providers"]["usai"]["models"]}
+        self.assertEqual(entries["llama_4_maverick"]["maxTokens"], 4_000)
+        self.assertNotIn("contextWindow", entries["llama_4_maverick"])
+        _, agents = self.forge_agents()
+        self.assertEqual(agents["pi-sonnet"]["env"]["ENGINEER_MODEL_MAX_TOKENS"], "4000")
+        self.assertNotIn("ENGINEER_MODEL_CONTEXT_WINDOW", agents["pi-sonnet"]["env"])
+        # Launching with that generated Forge environment succeeds and keeps the output cap.
+        self.key()
+        with patch.dict(os.environ, agents["pi-sonnet"]["env"]):
+            local_env.pi_launch(["--no-session"])
+        entries = {entry["id"]: entry for entry in
+                   json.loads((self.state / "pi/models.json").read_text())["providers"]["usai"]["models"]}
+        self.assertEqual(entries["llama_4_maverick"]["maxTokens"], 4_000)
+        self.assertNotIn("contextWindow", entries["llama_4_maverick"])
+
+    def test_configure_provider_applies_advertised_limits_to_uncapped_models(self):
+        self.save_catalog({"llama_4_maverick": {"contextWindow": 131_072, "maxTokens": 8_000},
+                           "gemini-4-argon": {"contextWindow": 150_000}})
+        self.provider()
+        entries = {entry["id"]: entry for entry in
+                   json.loads((self.state / "pi/models.json").read_text())["providers"]["usai"]["models"]}
+        self.assertEqual((entries["llama_4_maverick"]["contextWindow"], entries["llama_4_maverick"]["maxTokens"]),
+                         (131_072, 8_000))
+        self.assertEqual(entries["gemini-4-argon"]["contextWindow"], 150_000)
+
+    def forge_agents(self):
+        config = tomllib.loads((self.state / "forge/config.toml").read_text())
+        return config, {agent["key"]: agent for agent in config["agents"]}
+
+    def test_fresh_forge_config_defines_sonnet_argon_and_disables_every_builtin(self):
+        _, agents = self.forge_agents()
+        wrapper = str(local_env.RUNTIME_ROOT / "scripts/pi-local.py")
+        self.assertEqual(agents["pi-sonnet"]["label"], "Pi (Sonnet)")
+        self.assertEqual(agents["pi-sonnet"]["command"], [wrapper])
+        self.assertEqual(agents["pi-argon"]["label"], "Pi (Gemini 4 Argon)")
+        self.assertEqual(agents["pi-argon"]["command"], [wrapper, "--model", "gemini-4-argon"])
+        for key in ("pi", "claude", "codex", "gemini", "opencode", "aider"):
+            self.assertEqual(agents[key], {"key": key, "enabled": False})
+        self.assertEqual(agents["pi-sonnet"]["env"], {
+            "KENN_FORGE_TARGET_KEY": "pi-sonnet", "ENGINEER_MODEL": "claude-sonnet-5.5",
+            "ENGINEER_MODEL_CONTEXT_WINDOW": "400000", "ENGINEER_MODEL_MAX_TOKENS": "32000"})
+        self.assertEqual(agents["pi-argon"]["env"], {
+            "KENN_FORGE_TARGET_KEY": "pi-argon", "ENGINEER_MODEL": "gemini-4-argon",
+            "ENGINEER_MODEL_CONTEXT_WINDOW": "200000", "ENGINEER_MODEL_MAX_TOKENS": "32000"})
+        self.assertNotIn("Pi (USAi)", (self.state / "forge/config.toml").read_text())
+
+    def test_legacy_forge_config_migrates_in_place_keeping_user_tables(self):
+        wrapper = str(local_env.RUNTIME_ROOT / "scripts/pi-local.py")
+        forge = self.state / "forge/config.toml"
+        legacy = (
+            'host = "127.0.0.1"\nport = 18091\n'
+            "# user comment\n"
+            '[[repos]]\nowner = "gsa"\nname = "the_engineer"\npath = "/x"\n'
+            '[[agents]]\nkey = "pi"\nlabel = "Pi (USAi)"\nenabled = true\n'
+            f'command = ["{wrapper}"]\n'
+            '[agents.env]\nCUSTOM = "kept"\nENGINEER_MODEL_CONTEXT_WINDOW = "1"\n'
+            '[[agents]]\nkey = "pi-argon"\nlabel = "Pi (Gemini 4 Argon)"\nenabled = true\n'
+            f'command = ["{wrapper}", "--model", "gemini-4-argon"]\n'
+            '[[agents]]\nkey = "claude"\nenabled = false\n'
+            '[[kata_projects]]\nrepo = "gsa/the_engineer"\nproject = "the_engineer"\n'
+            '[activity]\nenabled = true\n'
+        )
+        local_env.private_write(forge, legacy, replace=True)
+        before = tomllib.loads(legacy)
+        local_env.migrate_forge_agents(forge, Path(wrapper))
+        text = forge.read_text()
+        config, agents = self.forge_agents()
+        self.assertIn("# user comment", text)
+        for table in ("repos", "kata_projects", "activity"):
+            self.assertEqual(config[table], before[table])
+        self.assertEqual(agents["pi-sonnet"]["label"], "Pi (Sonnet)")
+        self.assertEqual(agents["pi-sonnet"]["command"], [wrapper])
+        self.assertEqual(agents["pi-sonnet"]["env"]["CUSTOM"], "kept")
+        self.assertEqual(agents["pi-sonnet"]["env"]["ENGINEER_MODEL_CONTEXT_WINDOW"], "400000")
+        self.assertEqual(agents["pi-argon"]["env"]["ENGINEER_MODEL_CONTEXT_WINDOW"], "200000")
+        self.assertEqual(agents["pi"], {"key": "pi", "enabled": False})
+        for key in ("codex", "gemini", "opencode", "aider"):
+            self.assertEqual(agents[key], {"key": key, "enabled": False})
+        self.assertEqual(len(config["agents"]), len({agent["key"] for agent in config["agents"]}))
+        self.assertNotIn("Pi (USAi)", text)
+        # A second run is a no-op.
+        local_env.migrate_forge_agents(forge, Path(wrapper))
+        self.assertEqual(forge.read_text(), text)
+
+    def test_setup_runs_the_forge_agent_migration_on_an_existing_config(self):
+        wrapper = str(local_env.RUNTIME_ROOT / "scripts/pi-local.py")
+        forge = self.state / "forge/config.toml"
+        local_env.private_write(forge, (
+            '[[repos]]\nowner = "gsa"\nname = "r"\n'
+            f'[[agents]]\nkey = "pi"\nlabel = "Pi (USAi)"\ncommand = ["{wrapper}"]\n'), replace=True)
+        with patch.object(local_env, "ROOT", local_env.RUNTIME_ROOT), contextlib.redirect_stdout(io.StringIO()):
+            local_env.setup(self.corpus, self.binary)
+        config, agents = self.forge_agents()
+        self.assertEqual(config["repos"], [{"owner": "gsa", "name": "r"}])
+        self.assertEqual(agents["pi-sonnet"]["label"], "Pi (Sonnet)")
+        self.assertEqual(agents["pi"], {"key": "pi", "enabled": False})
+        self.assertIn("pi-argon", agents)
+
+    def test_migration_keeps_an_existing_sonnet_and_disables_the_legacy_launcher(self):
+        wrapper = str(local_env.RUNTIME_ROOT / "scripts/pi-local.py")
+        forge = self.state / "forge/config.toml"
+        local_env.private_write(forge, (
+            f'[[agents]]\nkey = "pi"\nlabel = "Pi (USAi)"\ncommand = ["{wrapper}"]\n'
+            f'[[agents]]\nkey = "pi-sonnet"\nlabel = "Mine"\ncommand = ["{wrapper}"]\n'), replace=True)
+        local_env.migrate_forge_agents(forge, Path(wrapper))
+        _, agents = self.forge_agents()
+        self.assertEqual(agents["pi"], {"key": "pi", "enabled": False})
+        self.assertEqual(agents["pi-sonnet"]["label"], "Mine")
+
+    def test_migration_leaves_a_user_owned_pi_agent_alone(self):
+        forge = self.state / "forge/config.toml"
+        local_env.private_write(forge, '[[agents]]\nkey = "pi"\nlabel = "My Pi"\ncommand = ["pi"]\n', replace=True)
+        local_env.migrate_forge_agents(forge, Path("/w/scripts/pi-local.py"))
+        _, agents = self.forge_agents()
+        self.assertEqual(agents["pi"]["command"], ["pi"])
+        self.assertEqual(agents["pi"]["label"], "My Pi")
+
+    def test_configure_provider_syncs_forge_env_with_the_saved_catalog(self):
+        self.save_catalog({"claude-sonnet-5.5": {"contextWindow": 300_000, "maxTokens": 16_000}})
+        with contextlib.redirect_stdout(io.StringIO()):
+            local_env.configure_provider("https://usai.example.test/v1", "claude-sonnet-5.5", "openai-completions")
+        _, agents = self.forge_agents()
+        self.assertEqual(agents["pi-sonnet"]["env"]["ENGINEER_MODEL"], "claude-sonnet-5.5")
+        self.assertEqual(agents["pi-sonnet"]["env"]["ENGINEER_MODEL_CONTEXT_WINDOW"], "300000")
+        self.assertEqual(agents["pi-sonnet"]["env"]["ENGINEER_MODEL_MAX_TOKENS"], "16000")
+        # A coder model with no known limits records the model but no stale limits.
+        self.provider()
+        _, agents = self.forge_agents()
+        self.assertEqual(agents["pi-sonnet"]["env"]["ENGINEER_MODEL"], "demo-model")
+        self.assertNotIn("ENGINEER_MODEL_CONTEXT_WINDOW", agents["pi-sonnet"]["env"])
+
+    def test_pi_launch_honors_forge_limit_env_without_exceeding_tracked_limits(self):
+        self.provider()
+        self.key()
+        local_env.json_write(self.state / "usai.json", {"model": "gemini-4-argon"}, replace=True)
+        path = self.state / "pi/models.json"
+
+        def window():
+            entries = json.loads(path.read_text())["providers"]["usai"]["models"]
+            return next(e for e in entries if e["id"] == "gemini-4-argon")
+        with patch.dict(os.environ, {"ENGINEER_MODEL": "gemini-4-argon", "ENGINEER_MODEL_CONTEXT_WINDOW": "150000",
+                                     "ENGINEER_MODEL_MAX_TOKENS": "20000"}):
+            local_env.pi_launch(["--no-session"])
+        self.assertEqual((window()["contextWindow"], window()["maxTokens"]), (150_000, 20_000))
+        with patch.dict(os.environ, {"ENGINEER_MODEL_CONTEXT_WINDOW": "900000"}):
+            local_env.pi_launch(["--no-session"])
+        self.assertEqual(window()["contextWindow"], 200_000)
+        # A limit pinned for another model is ignored.
+        with patch.dict(os.environ, {"ENGINEER_MODEL": "claude-sonnet-5.5", "ENGINEER_MODEL_CONTEXT_WINDOW": "1000"}):
+            local_env.pi_launch(["--no-session"])
+        self.assertEqual(window()["contextWindow"], 200_000)
+        for bad in ({"ENGINEER_MODEL_CONTEXT_WINDOW": "lots"}, {"ENGINEER_MODEL_CONTEXT_WINDOW": "0"},
+                    {"ENGINEER_MODEL_CONTEXT_WINDOW": "10000", "ENGINEER_MODEL_MAX_TOKENS": "10000"}):
+            with self.subTest(bad=bad), patch.dict(os.environ, bad), self.assertRaises(RuntimeError):
+                local_env.pi_launch(["--no-session"])
 
     def test_configure_provider_supports_adversarial_coder_reviewer_pairings_and_rollback(self):
         self.key()

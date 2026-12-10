@@ -8,7 +8,7 @@ import {
 	SESSION_END_REASONS,
 	SESSION_START_SOURCES,
 	forgeApiBaseUrl,
-	ownForgeTargetKey,
+	ownForgeTargetKeys,
 	readOverrideFile,
 } from "./forge-api.ts";
 import { extractResultText, summarizePrWithGemini } from "./pr-summary.ts";
@@ -88,14 +88,18 @@ export default function forgeWorkspaceExtension(pi: any): void {
 				typeof item?.key === "string" &&
 				item.key.trim(),
 		);
-		const targetKey = ownForgeTargetKey();
-		const liveOwn = live.filter((item: any) => item?.target_key === targetKey);
 		// Only trust an unambiguous match so a sibling agent's key is never adopted.
-		if (liveOwn.length === 1) {
-			resolvedRuntimeKey = liveOwn[0].key.trim();
-			return resolvedRuntimeKey;
-		}
-		if (liveOwn.length === 0) {
+		// The default launcher falls back to the legacy "pi" key only when no
+		// session is registered under its current key.
+		for (const targetKey of ownForgeTargetKeys()) {
+			const liveOwn = live.filter((item: any) => item?.target_key === targetKey);
+			if (liveOwn.length === 1) {
+				resolvedRuntimeKey = liveOwn[0].key.trim();
+				return resolvedRuntimeKey;
+			}
+			if (liveOwn.length > 1) {
+				return "";
+			}
 			const reported = await fetchJson("/agent-sessions");
 			const sessions = (Array.isArray(reported?.sessions) ? reported.sessions : []).filter(
 				(item: any) => item?.target_key === targetKey && typeof item?.runtime_session_key === "string",

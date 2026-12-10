@@ -113,7 +113,7 @@ class KeyTests(EngineerTestCase):
 
     def save(self, fetch, ask=None, key="test-only-token"):
         with patch.object(engineer.getpass, "getpass", return_value=key), \
-                patch.object(engineer.local_env, "fetch_usai_models", side_effect=fetch), \
+                patch.object(engineer.local_env, "fetch_usai_catalog", side_effect=lambda base, key: {"models": fetch(base, key), "model_limits": {}}), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             engineer.save_key(ask or answers())
         return output.getvalue()
@@ -146,8 +146,9 @@ class KeyTests(EngineerTestCase):
         output = io.StringIO()
         with patch.object(engineer.sys, "stdin", io.StringIO("piped-test-only-token\n")), \
                 patch.object(engineer.local_env.getpass, "getpass", side_effect=AssertionError("tty prompt")), \
-                patch.object(engineer.local_env, "fetch_usai_models",
-                             return_value=["claude-sonnet-5.5", "gpt-6.1-sol-latest-guardrails-defaultv2"]), \
+                patch.object(engineer.local_env, "fetch_usai_catalog",
+                             return_value={"models": ["claude-sonnet-5.5", "gpt-6.1-sol-latest-guardrails-defaultv2"],
+                                           "model_limits": {}}), \
                 contextlib.redirect_stdout(output):
             engineer.save_key(answers(True))
         path = self.state / "secrets/usai-api-key"
@@ -157,7 +158,7 @@ class KeyTests(EngineerTestCase):
         self.assertNotIn("Paste your USAi API key", output.getvalue())
         path.unlink()
         with patch.object(engineer.sys, "stdin", io.StringIO("piped-test-only-token\n")), \
-                patch.object(engineer.local_env, "fetch_usai_models",
+                patch.object(engineer.local_env, "fetch_usai_catalog",
                              side_effect=urllib.error.URLError("no route")), \
                 contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(RuntimeError, "Nothing was saved"):

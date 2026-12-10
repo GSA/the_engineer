@@ -4,6 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import forgeWorkspaceExtension, { humanOnlyPublication } from "./index.ts";
+import { ownForgeTargetKey, ownForgeTargetKeys } from "./forge-api.ts";
+import { REVIEW_LOOP_PROMPT } from "./roborev-budget.ts";
+import { FINISHING_BRANCH_OVERRIDE, FORGE_WORKSPACE_SECTION } from "./prompts.ts";
 
 let server;
 let cwd;
@@ -313,6 +316,7 @@ test("loaded workspace policy keeps the review allowance across resume and skill
     expect(policy).toContain("at most one focused, verified fix pass");
     expect(policy).toContain("leave valid out-of-scope findings open");
     expect(policy).toContain("pause publication and completion");
+    expect(policy).toContain("open or update a draft PR");
     expect(policy).toContain("Reloads, resumes, and skill transitions reuse");
     for (const skill of ["writing-plans", "finishing-a-development-branch"]) {
         const result = await h.tool_result({
@@ -338,7 +342,7 @@ async function fireToolStart() {
 test("fresh session without env key or activity reports resolves the key from the live runtime", async () => {
     runtimeSessions = [
         { key: "sh", target_key: "shell", kind: "shell", status: "running" },
-        { key: "pi-live", target_key: "pi", kind: "agent", status: "running" },
+        { key: "pi-live", target_key: "pi-sonnet", kind: "agent", status: "running" },
     ];
     await fireToolStart();
     expect(hookKeys).toEqual(["pi-live"]);
@@ -346,15 +350,15 @@ test("fresh session without env key or activity reports resolves the key from th
 
 test("ambiguous live pi sessions are not guessed", async () => {
     runtimeSessions = [
-        { key: "a", target_key: "pi", kind: "agent", status: "running" },
-        { key: "b", target_key: "pi", kind: "agent", status: "running" },
+        { key: "a", target_key: "pi-sonnet", kind: "agent", status: "running" },
+        { key: "b", target_key: "pi-sonnet", kind: "agent", status: "running" },
     ];
     await fireToolStart();
     expect(hookKeys).toEqual([]);
 });
 
 const siblings = [
-    { key: "pi-key", target_key: "pi", kind: "agent", status: "running" },
+    { key: "pi-key", target_key: "pi-sonnet", kind: "agent", status: "running" },
     { key: "argon-key", target_key: "pi-argon", kind: "agent", status: "running" },
 ];
 
@@ -376,6 +380,61 @@ test("pi-argon alone resolves its key and pi alongside argon keeps its own", asy
     runtimeSessions = siblings;
     await fireToolStart();
     expect(hookKeys).toEqual(["pi-key"]);
+});
+
+test("a session launched under the legacy pi target still resolves its key", async () => {
+    runtimeSessions = [{ key: "legacy", target_key: "pi", kind: "agent", status: "running" }];
+    await fireToolStart();
+    expect(hookKeys).toEqual(["legacy"]);
+});
+
+test("the pi-sonnet key wins over a legacy pi key", async () => {
+    runtimeSessions = [
+        { key: "legacy", target_key: "pi", kind: "agent", status: "running" },
+        { key: "sonnet", target_key: "pi-sonnet", kind: "agent", status: "running" },
+    ];
+    await fireToolStart();
+    expect(hookKeys).toEqual(["sonnet"]);
+});
+
+test("pi-argon never adopts the legacy pi key", async () => {
+    process.argv = [...savedArgv.slice(0, 2), "--model", "gemini-4-argon"];
+    runtimeSessions = [{ key: "legacy", target_key: "pi", kind: "agent", status: "running" }];
+    await fireToolStart();
+    expect(hookKeys).toEqual([]);
+});
+
+test("ownForgeTargetKey prefers the launcher environment, then the model, defaulting to pi-sonnet", () => {
+    const savedKey = process.env.KENN_FORGE_TARGET_KEY;
+    try {
+        delete process.env.KENN_FORGE_TARGET_KEY;
+        process.argv = [...savedArgv.slice(0, 2)];
+        expect(ownForgeTargetKey()).toBe("pi-sonnet");
+        expect(ownForgeTargetKeys()).toEqual(["pi-sonnet", "pi"]);
+        process.argv = [...savedArgv.slice(0, 2), "--model", "claude-opus-5"];
+        expect(ownForgeTargetKey()).toBe("pi-sonnet");
+        process.argv = [...savedArgv.slice(0, 2), "--model=gemini-4-argon"];
+        expect(ownForgeTargetKey()).toBe("pi-argon");
+        expect(ownForgeTargetKeys()).toEqual(["pi-argon"]);
+        process.env.KENN_FORGE_TARGET_KEY = "pi";
+        expect(ownForgeTargetKey()).toBe("pi");
+        expect(ownForgeTargetKeys()).toEqual(["pi"]);
+    } finally {
+        if (savedKey === undefined) delete process.env.KENN_FORGE_TARGET_KEY;
+        else process.env.KENN_FORGE_TARGET_KEY = savedKey;
+    }
+});
+
+test("the review-loop prompt stops reviews but still publishes the branch", () => {
+    expect(REVIEW_LOOP_PROMPT).toContain("Do not run further reviews or fix passes");
+    expect(REVIEW_LOOP_PROMPT).toContain("never leave completed work only on a local branch");
+    expect(REVIEW_LOOP_PROMPT).toContain("git push -u origin HEAD");
+    expect(REVIEW_LOOP_PROMPT).toContain("gh pr create");
+    expect(REVIEW_LOOP_PROMPT).toContain("gh pr edit");
+    expect(REVIEW_LOOP_PROMPT).toContain("gh pr create --draft");
+    expect(REVIEW_LOOP_PROMPT).toContain("roborev respond");
+    expect(FINISHING_BRANCH_OVERRIDE).toContain("gh pr create --draft");
+    expect(FORGE_WORKSPACE_SECTION).toContain("never blocks pushing the feature branch");
 });
 
 test("reports to the pi hook endpoint so Forge resumes with pi --session", async () => {

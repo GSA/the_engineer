@@ -3,7 +3,7 @@
 ## Core workflow loop
 
 1. **Discover and claim in Kata**: inspect ready issues (`kata ready --no-label blocked --no-label deferred --agent`), read the issue (`kata show <id>`), and claim it (`kata claim <id>`) before editing code.
-2. **Execute in an isolated worktree or checkout**: launch a Forge workspace (`Pi (USAi)`) or work in the bound repository checkout using `scripts/pi-local.py` or Copilot CLI.
+2. **Execute in an isolated worktree or checkout**: launch a Forge workspace (`Pi (Sonnet)`) or work in the bound repository checkout using `scripts/pi-local.py` or Copilot CLI.
 3. **Validate incrementally**: run targeted unit/integration tests for each change and commit coherent slices locally.
 4. **Review with a bounded delivery pass**: native `post-commit` hooks batch every 5 commits (`post_commit_batch_size = 5`) into background `roborev` jobs and `pre-push` flushes unreviewed commits. Apply the review and disposition rules below before delivery.
 5. **Run `./engineer preflight`** (`python3 scripts/workflow-gates.py preflight`) before delivery for a read-only readiness report and its `next_steps`. **Complete the Forge workspace PR and register targets**: in a Kenn Forge workspace (`AGENTS.override.md` present or `KENN_FORGE_RUNTIME_SESSION_KEY` set), edit and commit only in the workspace worktree (other repositories get a feature branch and PR, never a `main` commit), then always finish verified work by pushing the workspace branch (`git push -u origin HEAD`), creating or updating the GitHub PR (`gh pr create` / `gh pr edit`) without stopping on `finishing-a-development-branch`'s local-merge menu, and registering what Forge does not link from the branch (other-repository PRs, extra stacked PRs, worked Kata/GitHub items) via `kenn_forge_add_workspace_target` and `kenn_forge_add_workspace_kata_target` (confirming with `kenn_forge_list_workspace_targets`). This flow is pre-authorized: agents never ask to push `main` or merge a PR; they open a PR instead (outside a workspace, only after owner approval, and still as a feature branch + PR).
@@ -86,7 +86,14 @@ delivery's allowance.
   Pi adds a prompt to the Forge workspace policy telling the agent to stop,
   assess whether it is in a review loop and needs a human, summarize open
   findings (job IDs, severity, location, disposition) and hand off by PR
-  comment, Forge or Kata. The flag persists with the budget.
+  comment, Forge or Kata. The flag persists with the budget. The stop covers
+  further reviews and fix passes, never publication: the agent still pushes
+  the workspace branch (`git push -u origin HEAD`) and creates or updates the
+  PR (`gh pr create` / `gh pr edit`) with the dispositions summarized when
+  every remaining finding is out of scope, stale or disputed, or as a draft PR
+  (`gh pr create --draft`) while a confirmed task-scoped medium/high/critical
+  defect is unresolved, so completed work is never left only on a local
+  branch.
 - Copilot has no runtime hook (the `roborev agent-hook` was not installed by
   owner choice), so it follows this policy as prose only.
 
@@ -129,7 +136,7 @@ Each Pi surface loads one policy set; check it with
 | Surface | Loaded policy |
 |---|---|
 | Private Pi (`scripts/pi-local.py` in a checkout) | private `.local/environment/pi/AGENTS.md` (installed coder contract), the repository `AGENTS.md`, Superpowers skills and bootstrap, `pi-subagents` |
-| Forge-launched Pi (`pi`, `pi-argon`) | the same coder policy with the Forge-generated `AGENTS.override.md` in place of the root `AGENTS.md`, plus the `forge_workspace` section and skill overrides from `forge-workspace/` |
+| Forge-launched Pi (`pi-sonnet`, `pi-argon`) | the same coder policy with the Forge-generated `AGENTS.override.md` in place of the root `AGENTS.md`, plus the `forge_workspace` section and skill overrides from `forge-workspace/` |
 | roborev structured review (`--json-schema`) | Pi's base prompt, the roborev prompt with `.roborev.toml` `review_guidelines`, read-only tools and the pinned schema extension only |
 
 `pi_launch()` isolates every structured review with `--no-context-files
