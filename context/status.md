@@ -33,7 +33,9 @@ List live work with `kata list --agent` or
 ### Post-1.0 backlog (`post-1.0`)
 
 - `430a` (P2): upstream Forge support for explicit, evidence-backed Kata closure
-  after a confirmed PR merge.
+  after a confirmed PR merge. The owner-review proposal is
+  `docs/upstream/forge-kata-closure-proposal.md`; nothing is implemented or
+  filed upstream until the owner answers its open questions.
 - `8s8d` (P3): extract `engineer_context/seams.py` to `the_explorer`. The
   Medallion boundary docs are shipped. Once `the_explorer#p0yt` lands, mark the
   `seams` CLI/MCP surface an archived shim for one release, then remove it. Any Explorer
