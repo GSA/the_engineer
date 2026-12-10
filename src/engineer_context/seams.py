@@ -70,7 +70,8 @@ class _Source:
         self._time_exhausted = False
         self._read_exhausted = False
 
-    def _expired(self) -> bool:
+    def expired(self) -> bool:
+        """True once the wall-clock budget is spent; callers stop starting new work."""
         if not self._time_exhausted and self._clock() - self._started >= self.limits.max_seconds:
             self._time_exhausted = True
         return self._time_exhausted
@@ -88,10 +89,20 @@ class _Source:
             notes.append(f'{len(self._oversize)} file(s) over {limits.max_file_bytes} bytes skipped')
         return notes
 
+    def _admit(self, path: Path) -> bool:
+        """Count `path` against the file budget once; False when the budget is spent."""
+        if path in self._admitted:
+            return True
+        if len(self._admitted) >= self.limits.max_files:
+            self._files_exhausted = True
+            return False
+        self._admitted.add(path)
+        return True
+
     def read_text(self, path: Path) -> str:
         if path in self._cache:
             return self._cache[path]
-        if self._expired():
+        if self.expired() or not self._admit(path):
             return ''
         text = ''
         try:
@@ -129,6 +140,8 @@ class _Source:
 
     def iter_files(self, root: Path, suffixes: tuple[str, ...] = ('.ts', '.js', '.py', '.json')):
         for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+            if self.expired():
+                return
             base = Path(dirpath)
             dirnames[:] = sorted(
                 d for d in dirnames
@@ -140,13 +153,8 @@ class _Source:
                 path = base / name
                 if path.suffix not in suffixes or not path.is_file() or path.is_symlink():
                     continue
-                if self._expired():
+                if self.expired() or not self._admit(path):
                     return
-                if path not in self._admitted:
-                    if len(self._admitted) >= self.limits.max_files:
-                        self._files_exhausted = True
-                        return
-                    self._admitted.add(path)
                 yield path
 
 
@@ -191,6 +199,8 @@ def _discover_handlers(src: _Source, repo_map: dict[str, Path]) -> list[dict]:
     """Find Lambda handler directories across `assets/lambda/*` and `functions/*`."""
     handlers: list[dict] = []
     for repo_name, root in sorted(repo_map.items()):
+        if src.expired():
+            break
         for rel_parent, sub_candidates in [
             ('assets/lambda', ('index.ts', 'index.js', 'index.py', 'handler.ts', 'handler.py')),
             ('functions', ('src/index.ts', 'src/index.js', 'src/index.py', 'index.ts', 'index.py')),
@@ -201,6 +211,8 @@ def _discover_handlers(src: _Source, repo_map: dict[str, Path]) -> list[dict]:
             for child in sorted(parent.iterdir()):
                 if not child.is_dir() or child.name.startswith('.'):
                     continue
+                if src.expired():
+                    return handlers
                 entry_rel = None
                 for cand in sub_candidates:
                     if (child / cand).is_file():
@@ -564,12 +576,17 @@ def scan(repo_map: dict[str, Path], limits: ScanLimits | None = None, clock: Cal
     handlers = _discover_handlers(src, repo_map)
     cdk_files = _discover_cdk_files(src, repo_map)
     routes = _find_apigw_routes(cdk_files)
-    _cdk_lambda_seams(src, handlers, cdk_files, emit)
-    _apigw_lambda_seams(src, routes, handlers, emit)
-    _async_event_seams(src, handlers, cdk_files, emit)
-    _ui_route_seams(src, repo_map, routes, emit)
-    _cfn_import_seams(src, cdk_files, emit)
-    _canary_seams(src, cdk_files, emit)
+    for phase in (
+        lambda: _cdk_lambda_seams(src, handlers, cdk_files, emit),
+        lambda: _apigw_lambda_seams(src, routes, handlers, emit),
+        lambda: _async_event_seams(src, handlers, cdk_files, emit),
+        lambda: _ui_route_seams(src, repo_map, routes, emit),
+        lambda: _cfn_import_seams(src, cdk_files, emit),
+        lambda: _canary_seams(src, cdk_files, emit),
+    ):
+        if src.expired():
+            break
+        phase()
     return ScanResult(emit.seams, src.notes)
 
 
@@ -647,21 +664,22 @@ def render_seams(
             '| Seam Kind | Source (`repo:path:line`) | Route / Resource | Target (`repo:path:line`) | Detail |',
             '| --- | --- | --- | --- | --- |',
         ]
+        # Scan-budget notes come first so output clipping never hides them.
+        lines[1:1] = [f'> scan truncated: {note}' for note in notes or ()]
         for s in seams:
             src = f"`{s['source_repo']}:{s['source_path']}:L{s['source_line']}` ({s['source_symbol']})"
             tgt = f"`{s['target_repo']}:{s['target_path']}:L{s['target_line']}` ({s['target_symbol']})"
             lines.append(f"| `{s['seam_kind']}` | {src} | `{s['route_or_resource']}` | {tgt} | {s['detail']} |")
-        lines.extend(f'> scan truncated: {note}' for note in notes or ())
     else:
         summary = ', '.join(f'{k}={v}' for k, v in sorted(by_kind.items())) or 'none'
         lines = [f'# Cross-Repo Seams: {len(seams)} matched ({summary}) across {sorted(repo_map.keys())}']
+        lines.extend(f'# scan truncated: {note}' for note in notes or ())
         for s in seams:
             lines.append(
                 f"[{s['seam_kind']}] {s['source_repo']}:{s['source_path']}:L{s['source_line']} ({s['source_symbol']}) "
                 f"--[{s['route_or_resource']}]--> "
                 f"{s['target_repo']}:{s['target_path']}:L{s['target_line']} ({s['target_symbol']}) | {s['detail']}"
             )
-        lines.extend(f'# scan truncated: {note}' for note in notes or ())
 
     footer = f'... [truncated to {max_chars} chars; narrow --query or --kind]'
     output_lines: list[str] = []

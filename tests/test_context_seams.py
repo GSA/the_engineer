@@ -319,3 +319,40 @@ class SeamScanBudgetTests(unittest.TestCase):
             with self.subTest(fmt=fmt):
                 self.assertIn("file budget (2) reached", render_seams(repo_map, [], fmt=fmt, max_chars=5000, notes=notes))
         self.assertNotIn("scan_truncated", json.loads(render_seams(repo_map, [], fmt="json", max_chars=5000)))
+
+    def test_file_budget_also_bounds_handler_entry_reads(self):
+        for i in range(5):
+            self._write(f"svc/functions/fn{i}/index.ts", "export const handler = async () => ({});\n")
+        opened: list[str] = []
+        real_open = Path.open
+
+        def counting_open(path, *args, **kwargs):
+            opened.append(path.name)
+            return real_open(path, *args, **kwargs)
+
+        with patch.object(Path, "open", counting_open):
+            result = self._scan(max_files=2)
+        self.assertLessEqual(len(opened), 2)
+        self.assertTrue(any("file budget (2)" in n for n in result.notes))
+
+    def test_time_budget_applies_while_walking_directories_without_source_files(self):
+        for i in range(10):
+            self._write(f"svc/docs{i}/readme.md", "text\n")
+        ticks = iter(range(1000))
+        result = scan(
+            resolve_repositories(repos=[self.root / "svc"]),
+            ScanLimits(max_seconds=3),
+            clock=lambda: float(next(ticks)),
+        )
+        self.assertTrue(any("time budget (3" in n for n in result.notes))
+
+    def test_scan_notes_survive_character_clipping_in_text_formats(self):
+        for i in range(40):
+            self._write(f"svc/lib/stack{i:02d}.ts", "const x = Fn.importValue('e');\n")
+        repo_map = resolve_repositories(repos=[self.root / "svc"])
+        seams = scan_seams(repo_map)
+        for fmt in ("compact", "markdown"):
+            with self.subTest(fmt=fmt):
+                out = render_seams(repo_map, seams, fmt=fmt, max_chars=600, notes=["file budget (2) reached"])
+                self.assertIn("file budget (2) reached", out)
+                self.assertIn("truncated to 600 chars", out)
