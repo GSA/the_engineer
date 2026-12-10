@@ -200,14 +200,18 @@ Use synthetic inputs only and inspect every frame and output before running
 ## Optional: connect a Librarian instance
 
 Engineer installs and operates without [The Librarian](https://github.com/GSA/the_librarian).
-To bind a local Librarian instance so Pi and Copilot can query reviewed business
-context over MCP:
+To bind a local Librarian instance so Pi (and optionally Copilot) can query
+reviewed business context over MCP:
 
 ```sh
 python3 scripts/local_env.py configure-librarian --librarian-root /abs/path/to/librarian-instance \
-  [--librarian-mcp-name NAME] [--audit] [--copilot-config ~/.copilot/mcp-config.json]
+  [--librarian-mcp-name NAME] [--audit] \
+  [--copilot-config .local/environment/copilot/mcp-config.json]
 ```
 
+- Pass `--copilot-config .local/environment/copilot/mcp-config.json` to bind
+  Engineer's isolated `./engineer copilot` profile (`COPILOT_HOME`), or pass
+  `~/.copilot/mcp-config.json` to opt in a standalone personal Copilot profile.
 - `--audit` enables full-text MCP access logging (`--audit-log --agent-label`)
   into `<librarian-root>/.local/audit/<label>-mcp-access.jsonl` (`pi-forge` for
   Pi/Forge, `copilot` when `--copilot-config` is passed). Restart Pi and Copilot
@@ -223,14 +227,37 @@ python3 scripts/local_env.py configure-librarian --librarian-root /abs/path/to/l
 `engineer-context` (installed in a dedicated venv via
 `python3 -m venv .local/context-venv && .local/context-venv/bin/pip install -e '.[test]'`)
 provides read-only evidence collection from a bound Librarian plus the
-stdlib-only cross-repository `seams` scanner:
+stdlib-only cross-repository `seams` scanner.
+
+Create a private (`0700`) working directory — packets can hold restricted
+source text, and `engineer-context` refuses to write into group- or
+world-accessible directories — with a binding config and request file:
+
+**`.local/task-context/binding.json`:**
+
+```json
+{"schema": "engineer.context-config/v2",
+ "librarian": {"project_id": "<project>", "executable": "<librarian-mcp>",
+               "root": "<instance-root>", "reader": null, "selection": null}}
+```
+
+**`.local/task-context/request.json`:**
+
+```json
+{"task": {"daemon_id": "...", "project_uid": "...", "issue_uid": "...", "workspace_id": "..."},
+ "business": [{"locator": "documents/guide.md#overview", "required": true}]}
+```
 
 ```sh
-engineer-context collect --config binding.json --request request.json --output packet.json
-engineer-context report --packet packet.json
-engineer-context revalidate --config binding.json --packet packet.json --task task.json --output recheck.json
+install -d -m 0700 .local/task-context
+engineer-context collect --config .local/task-context/binding.json \
+  --request .local/task-context/request.json --output .local/task-context/packet.json
+engineer-context report --packet .local/task-context/packet.json
+engineer-context revalidate --config .local/task-context/binding.json \
+  --packet .local/task-context/packet.json --task .local/task-context/task.json \
+  --output .local/task-context/recheck.json
 engineer-context seams --workspace-root ~/src --format markdown --max-chars 4000
-engineer-context-mcp --config binding.json   # stdio MCP server exposing the same four read-only tools
+engineer-context-mcp --config .local/task-context/binding.json   # stdio MCP server
 ```
 
 `seams` scans local checkouts for UI-to-API routes, CDK-to-Lambda handlers,
