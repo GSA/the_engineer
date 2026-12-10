@@ -160,6 +160,7 @@ def detect_pocket_engineer():
     ``key`` is the path of its USAi key only when that file is safe to read: a regular file
     that this user owns and that no one else can read. Otherwise ``key`` is None.
     """
+    fallback = None
     for name in POCKET_NAMES:
         app, config = HOME / ".local/share" / name, HOME / ".config" / name
         if not (app.is_dir() or config.is_dir()):
@@ -168,9 +169,10 @@ def detect_pocket_engineer():
         try:
             local_env.private_read(key)  # refuses symlinks, other owners and group/other access
         except (OSError, RuntimeError):
-            key = None
+            fallback = fallback or PocketEngineer(name, None)
+            continue
         return PocketEngineer(name, key)
-    return None
+    return fallback
 
 
 def check_pocket_host(version=None):
