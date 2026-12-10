@@ -134,6 +134,12 @@ commits, and the agent opens a pull request for you. **Only a human merges.**
 ./engineer models    # pick your coding model and review model
 ```
 
+- **Pocket Engineer:** If Pocket Engineer is already installed in your home,
+  `./engineer install` offers to reuse its USAi key. Engineer checks the key
+  with USAi, saves its own private copy, and does not change Pocket Engineer's
+  files. Pocket Engineer's Ubuntu 24.04 (Python 3.12) is too old for Engineer;
+  the install then stops and points to
+  [Try Engineer in a second WSL distro](docs/try-in-a-second-wsl-distro.md).
 - **Key rotation:** Paste the new key at the hidden prompt. Engineer tests it
   with USAi before overwriting `.local/environment/secrets/usai-api-key`.
   Reopen any running Pi or Copilot terminals so they use the new key.

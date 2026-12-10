@@ -318,6 +318,127 @@ class InstallRecordTests(EngineerTestCase):
         self.assertTrue(record["prefix"])
 
 
+class PocketEngineerTests(EngineerTestCase):
+    """Pocket Engineer (GSA/pocket-engineer) may already be installed in the same home."""
+
+    def make_pocket(self, name="pocket-engineer", key="pocket-test-token\n", mode=0o600, app=True):
+        if app:
+            (self.home / ".local/share" / name).mkdir(parents=True)
+        config = self.home / ".config" / name
+        config.mkdir(parents=True, mode=0o700)
+        if key is not None:
+            path = config / "usai-api-key"
+            path.write_text(key)
+            path.chmod(mode)
+        return config
+
+    def test_a_home_without_pocket_engineer_is_not_detected(self):
+        self.assertIsNone(engineer.detect_pocket_engineer())
+
+    def test_pocket_engineer_is_detected_by_its_folder_and_its_private_key_is_found(self):
+        config = self.make_pocket()
+        found = engineer.detect_pocket_engineer()
+        self.assertEqual(found.key, config / "usai-api-key")
+
+    def test_the_older_simple_engineer_name_is_detected_too(self):
+        config = self.make_pocket("simple-engineer")
+        self.assertEqual(engineer.detect_pocket_engineer().key, config / "usai-api-key")
+
+    def test_pocket_engineer_without_a_key_is_detected_with_no_key(self):
+        self.make_pocket(key=None)
+        found = engineer.detect_pocket_engineer()
+        self.assertIsNotNone(found)
+        self.assertIsNone(found.key)
+
+    def test_a_key_that_others_can_read_is_not_offered_for_reuse(self):
+        self.make_pocket(mode=0o644)
+        self.assertIsNone(engineer.detect_pocket_engineer().key)
+
+    def test_a_symlinked_key_is_not_offered_for_reuse(self):
+        config = self.make_pocket(key=None)
+        target = self.root / "elsewhere"
+        target.write_text("pocket-test-token\n")
+        target.chmod(0o600)
+        (config / "usai-api-key").symlink_to(target)
+        self.assertIsNone(engineer.detect_pocket_engineer().key)
+
+    def reuse(self, ask, fetch=None):
+        self.installed_state()
+        calls = []
+
+        def fake_fetch(base, key):
+            calls.append(key)
+            if fetch:
+                return fetch(base, key)
+            return {"models": ["claude-sonnet-5.5"], "model_limits": {}}
+        with patch.object(engineer.local_env, "fetch_usai_catalog", side_effect=fake_fetch), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            saved = engineer.reuse_pocket_key(ask)
+        return saved, calls, output.getvalue()
+
+    def test_accepting_reuse_checks_then_saves_the_key_privately_without_printing_it(self):
+        self.make_pocket()
+        saved, calls, output = self.reuse(answers(True))
+        path = self.state / "secrets/usai-api-key"
+        self.assertTrue(saved)
+        self.assertEqual(calls, ["pocket-test-token"])
+        self.assertEqual(path.read_text(), "pocket-test-token\n")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("pocket-test-token", output)
+        self.assertEqual((self.home / ".config/pocket-engineer/usai-api-key").read_text(), "pocket-test-token\n")
+
+    def test_declining_reuse_saves_nothing_and_never_contacts_usai(self):
+        self.make_pocket()
+        saved, calls, _ = self.reuse(answers(False))
+        self.assertFalse(saved)
+        self.assertEqual(calls, [])
+        self.assertFalse((self.state / "secrets/usai-api-key").exists())
+
+    def test_a_rejected_pocket_key_is_not_saved_and_install_can_fall_back_to_a_new_key(self):
+        self.make_pocket()
+
+        def reject(base, key):
+            raise RuntimeError("USAi model list returned HTTP 401; response body not logged")
+        saved, _, output = self.reuse(answers(True), reject)
+        self.assertFalse(saved)
+        self.assertFalse((self.state / "secrets/usai-api-key").exists())
+        self.assertIn("did not work", output)
+        self.assertNotIn("pocket-test-token", output)
+
+    def test_no_question_is_asked_without_a_usable_pocket_key(self):
+        ask = answers(True)
+        saved, calls, _ = self.reuse(ask)
+        self.assertFalse(saved)
+        self.assertEqual(ask.asked, [])
+        self.assertEqual(calls, [])
+
+    def test_pocket_engineer_on_an_older_python_gets_upgrade_steps(self):
+        self.make_pocket()
+        with self.assertRaisesRegex(RuntimeError, r"Ubuntu 26\.04.*try-in-a-second-wsl-distro"):
+            engineer.check_pocket_host(version=(3, 12, 3))
+        engineer.check_pocket_host(version=(3, 14, 0))
+
+    def test_a_home_without_pocket_engineer_gets_no_extra_python_check(self):
+        engineer.check_pocket_host(version=(3, 12, 3))
+
+    def test_install_offers_the_pocket_key_after_the_build_and_skips_the_blank_prompt(self):
+        self.make_pocket()
+        asked = answers()
+        with patch.object(engineer.host_setup, "prepare", return_value={}), \
+                patch.object(engineer, "make_ask", return_value=asked), \
+                patch.object(engineer.sys.stdin, "isatty", return_value=True), \
+                patch.object(engineer, "reuse_pocket_key", return_value=True) as reuse, \
+                patch.object(engineer, "save_key", side_effect=AssertionError("prompted")), \
+                patch.object(engineer, "github_signed_in", return_value=True), \
+                patch.object(engineer, "doctor", return_value=True), \
+                patch.object(engineer, "check_pocket_host"), \
+                patch.object(engineer.host_setup, "write_shell_block"), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            engineer.install(engineer.build_parser().parse_args(["install", "--copilot", "no"]))
+        reuse.assert_called_once()
+        self.assertIn("Pocket Engineer", output.getvalue())
+
+
 class UninstallTests(EngineerTestCase):
     def setUp(self):
         super().setUp()
