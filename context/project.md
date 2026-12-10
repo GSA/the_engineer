@@ -4,15 +4,20 @@
 
 **Engineer** (`engineer`, repository `GSA/the_engineer`, teammate checkout
 `~/engineer`) provides the persistent local engineering
-environment and operator console for a human-directed, two-product federal
-engineering workflow:
+environment and operator console for a human-directed federal engineering
+workflow across three public product repositories and their private project
+instances:
 
 1. **Librarian** (`GSA/the_librarian`): documentation and review-state corpus
-   platform (`falcon-librarian` CLI and MCP server). It is owner-only and
+   platform (`the-librarian` CLI and `librarian-mcp` MCP server; bound per
+   project as `the-librarian` or `<instance>-librarian`). It is owner-only and
    optional today; teammate installs have no Librarian or corpus, and no
    Engineer code path requires one. It becomes a remote MCP server with its
    own installer under `the_librarian#a4ra` (hosting in `jmga`).
-2. **Engineer** (`GSA/the_engineer`): local orchestration across
+2. **Collector** (`GSA/the_collector`): upstream Jira and Confluence ingestion
+   and normalization toolkit (deployed privately per project as
+   `<instance>-collector`).
+3. **Engineer** (`GSA/the_engineer`): local orchestration across
    Forge, Pi (`usai`), Superpowers, roborev, Kata, and AgentsView.
 
 Engineer owns the stdlib-only cross-repository seam scanner
@@ -22,7 +27,7 @@ Engineer owns the stdlib-only cross-repository seam scanner
 
 - Product name: **Engineer** (`engineer`) in user-facing documentation and UI
   copy.
-- Kata projects match repository names (`the_engineer`, `the_librarian`).
+- Kata projects match repository names (`the_engineer`, `the_librarian`, `the_collector`).
 - Installs use `engineer-*.service` units (`unit_prefix = "engineer"` in
   `environment.json`).
 - Teammates use the `./engineer` front door (`scripts/engineer.py`): install,
@@ -79,5 +84,5 @@ Engineer owns the stdlib-only cross-repository seam scanner
 | --- | --- |
 | `AGENTS.md` + `context/*.md` | Current-state operating agreements, tool commands and the active status summary, updated in place. |
 | **Kata** (`http://127.0.0.1:17777`) | Actionable work items, dependencies, claims and closure evidence. |
-| **Librarian** (`falcon-librarian`, optional) | Versioned corpus documents and recorded review coverage. |
+| **Librarian** (`the-librarian` / `<instance>-librarian`, optional) | Versioned corpus documents and recorded review coverage. |
 | **AgentsView** (`http://127.0.0.1:18080`) | Session transcripts and token/cost telemetry. |

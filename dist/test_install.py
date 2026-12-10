@@ -634,6 +634,9 @@ class InstallerTests(unittest.TestCase):
                               executable, reader, root, selection)
             installer.install(self.root, self.corpus, "manual",
                               executable, None, root, selection)
+            installer.install(self.root, self.corpus, "manual",
+                              executable, None, root, selection,
+                              librarian_mcp_name="team-librarian")
         setups = [call.args[0] for call in run.call_args_list if "setup" in call.args[0]]
         self.assertEqual(setups[0][-8:], [
             "--librarian-executable", str(executable),
@@ -645,6 +648,12 @@ class InstallerTests(unittest.TestCase):
             "--librarian-executable", str(executable),
             "--librarian-root", str(root),
             "--librarian-selection", str(selection),
+        ])
+        self.assertEqual(setups[2][-8:], [
+            "--librarian-executable", str(executable),
+            "--librarian-root", str(root),
+            "--librarian-selection", str(selection),
+            "--librarian-mcp-name", "team-librarian",
         ])
 
     def test_manual_install_initializes_builds_and_configures_without_services(self):

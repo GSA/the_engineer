@@ -572,7 +572,51 @@ def librarian_binding(corpus, executable=None, reader=None, root=None, selection
 
 
 LIBRARIAN_CONFIG_KEYS = ("corpus", "librarian_executable", "librarian_reader",
-                         "librarian_root", "librarian_selection")
+                         "librarian_root", "librarian_selection", "librarian_mcp_name")
+
+
+def validate_librarian_mcp_name(name):
+    if name is None:
+        return None
+    name = str(name).strip()
+    if not name or not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+        raise RuntimeError("Librarian MCP server name must be a non-empty alphanumeric/hyphen/underscore identifier")
+    if name in DEV_TOOL_MCP_SERVERS:
+        raise RuntimeError(f"Librarian MCP server name cannot conflict with {name}")
+    return name
+
+
+def is_librarian_mcp_entry(name, server):
+    if not isinstance(server, dict):
+        return False
+    command = Path(str(server.get("command", ""))).name
+    return (
+        name == LIBRARIAN_MCP_SERVER
+        or str(name).endswith("-librarian")
+        or command in LIBRARIAN_COMMANDS
+    )
+
+
+def ensure_available_librarian_mcp_name(name, servers, path):
+    if not isinstance(servers, dict) or name not in servers:
+        return
+    if not is_librarian_mcp_entry(name, servers.get(name)):
+        raise RuntimeError(f"MCP server name {name!r} is already used by a non-Librarian MCP server in {path}")
+
+
+def detect_librarian_mcp_name(saved_config=None, saved_mcp_servers=None, explicit=None):
+    explicit = validate_librarian_mcp_name(explicit)
+    if explicit is not None:
+        return explicit
+    if isinstance(saved_config, dict) and saved_config.get("librarian_mcp_name"):
+        return validate_librarian_mcp_name(saved_config["librarian_mcp_name"])
+    if isinstance(saved_mcp_servers, dict):
+        if LIBRARIAN_MCP_SERVER in saved_mcp_servers:
+            return LIBRARIAN_MCP_SERVER
+        for name, entry in saved_mcp_servers.items():
+            if is_librarian_mcp_entry(name, entry):
+                return name
+    return LIBRARIAN_MCP_SERVER
 
 
 def check_librarian_binding(corpus, executable=None, reader=None, root=None, selection=None):
@@ -597,11 +641,12 @@ def check_librarian_binding(corpus, executable=None, reader=None, root=None, sel
 
 
 def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None,
-          librarian_root=None, librarian_selection=None):
+          librarian_root=None, librarian_selection=None, librarian_mcp_name=None):
     """Create missing private settings; ``corpus=None`` installs without a Librarian binding.
 
     ``forge_binary=None`` installs without the developer tools (Forge, Kata and roborev).
     """
+    explicit_mcp_name = validate_librarian_mcp_name(librarian_mcp_name)
     if forge_binary is not None:
         forge_binary = forge_binary.resolve()
         if not forge_binary.is_file() or not os.access(forge_binary, os.R_OK):
@@ -614,6 +659,12 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
             corpus, librarian_executable, librarian_reader, librarian_root, librarian_selection)
     config_path = STATE / "environment.json"
     saved = json.loads(private_read(config_path)) if config_path.exists() else None
+    mcp_path = STATE / "pi/mcp.json"
+    existing_mcp = json.loads(private_read(mcp_path)) if mcp_path.exists() else None
+    existing_mcp_servers = existing_mcp.get("mcpServers") if isinstance(existing_mcp, dict) else None
+    mcp_server_name = detect_librarian_mcp_name(saved, existing_mcp_servers, explicit_mcp_name)
+    if server is not None:
+        ensure_available_librarian_mcp_name(mcp_server_name, existing_mcp_servers, mcp_path)
     pi = shutil.which("pi")
     if pi is None:
         raise RuntimeError(f"install Pi {PI_VERSION} before setup")
@@ -629,6 +680,10 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
     if server is None and saved is not None:
         # A rerun that names no Librarian keeps the binding saved by an earlier setup.
         config.update({key: saved[key] for key in LIBRARIAN_CONFIG_KEYS if key in saved})
+    elif saved is not None and "librarian_mcp_name" in saved and explicit_mcp_name is None:
+        config["librarian_mcp_name"] = saved["librarian_mcp_name"]
+    if explicit_mcp_name is not None:
+        config["librarian_mcp_name"] = explicit_mcp_name
     if librarian_executable is not None:
         config.update({
             "librarian_executable": str(server),
@@ -725,24 +780,23 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
         },
     }
     if server is not None:
-        servers[LIBRARIAN_MCP_SERVER] = {
+        servers[mcp_server_name] = {
             "command": str(server),
             "args": librarian_server_args(root, reader, selection),
             "exposure": "codemode",
             "timeout": 60,
         }
-    mcp_path = STATE / "pi/mcp.json"
     if mcp_path.exists():
         mcp = json.loads(private_read(mcp_path))
         saved = mcp.get("mcpServers")
         if not isinstance(saved, dict):
             raise RuntimeError(f"invalid saved MCP settings; inspect {mcp_path} first")
         saved = dict(saved)
-        saved_librarian = saved.get(LIBRARIAN_MCP_SERVER)
+        saved_librarian = saved.get(mcp_server_name)
         if saved_librarian is not None and server is not None:
-            audited = {**servers[LIBRARIAN_MCP_SERVER],
-                       "args": servers[LIBRARIAN_MCP_SERVER]["args"] + audit_args(PI_AUDIT_LABEL)}
-            if saved_librarian not in (servers[LIBRARIAN_MCP_SERVER], audited):
+            audited = {**servers[mcp_server_name],
+                       "args": servers[mcp_server_name]["args"] + audit_args(PI_AUDIT_LABEL)}
+            if saved_librarian not in (servers[mcp_server_name], audited):
                 raise RuntimeError(f"saved Librarian binding differs; inspect {mcp_path} first")
         missing = {name: value for name, value in servers.items() if name not in saved}
         dropped = [] if forge_binary is not None else [name for name in DEV_TOOL_MCP_SERVERS if name in saved]
@@ -764,7 +818,8 @@ COPILOT_AUDIT_LABEL = "copilot"
 COPILOT_TOOLS = ["status", "search", "get", "get_many", "catalog", "review_events"]
 AUDIT_FLAGS = ("--audit-log", "--agent-label")
 LIBRARIAN_COMMANDS = ("librarian-mcp", "qualified-context-mcp")
-LIBRARIAN_MCP_SERVER = "falcon-librarian"
+DEFAULT_LIBRARIAN_MCP_SERVER = "the-librarian"
+LIBRARIAN_MCP_SERVER = DEFAULT_LIBRARIAN_MCP_SERVER
 
 
 def audit_args(label):
@@ -813,8 +868,8 @@ def unmanaged_binding_report(paths, managed=()):
         for name, server in servers.items():
             if not isinstance(server, dict):
                 continue
-            command, args = str(server.get("command", "")), server.get("args", [])
-            if name != LIBRARIAN_MCP_SERVER and Path(command).name not in LIBRARIAN_COMMANDS:
+            args = server.get("args", [])
+            if not is_librarian_mcp_entry(name, server):
                 continue
             args = args if isinstance(args, list) else []
             if "--audit-log" in args and "--agent-label" in args[:-1:]:
@@ -829,8 +884,9 @@ def unmanaged_binding_report(paths, managed=()):
 
 def configure_librarian(librarian_root, librarian_executable=None,
                         librarian_reader=None, librarian_selection=None,
-                        audit=False, copilot_config=None):
+                        audit=False, copilot_config=None, librarian_mcp_name=None):
     config = settings()
+    explicit_mcp_name = validate_librarian_mcp_name(librarian_mcp_name)
     root = librarian_root.expanduser().resolve()
     executable = (
         (root / ".venv/bin/librarian-mcp")
@@ -874,6 +930,28 @@ def configure_librarian(librarian_root, librarian_executable=None,
         else:
             copilot = {}
         copilot_servers = copilot.setdefault("mcpServers", {})
+    mcp_path = STATE / "pi/mcp.json"
+    mcp = json.loads(private_read(mcp_path)) if mcp_path.exists() else {}
+    saved = mcp.get("mcpServers") if mcp else {}
+    if not isinstance(saved, dict):
+        raise RuntimeError(f"invalid saved MCP settings; inspect {mcp_path} first")
+    saved = dict(saved)
+    mcp_server_name = detect_librarian_mcp_name(config, saved, explicit_mcp_name)
+    ensure_available_librarian_mcp_name(mcp_server_name, saved, mcp_path)
+    if copilot_path is not None:
+        servers = copilot_servers
+        existing_copilot_entry = next(
+            (old_entry for old_name, old_entry in servers.items() if is_librarian_mcp_entry(old_name, old_entry)),
+            None,
+        )
+        if explicit_mcp_name is not None:
+            copilot_server_name = explicit_mcp_name
+        else:
+            copilot_server_name = next(
+                (old_name for old_name, old_entry in servers.items() if is_librarian_mcp_entry(old_name, old_entry)),
+                mcp_server_name,
+            )
+        ensure_available_librarian_mcp_name(copilot_server_name, servers, copilot_path)
     updated_config = {
         **config,
         "librarian_executable": str(server),
@@ -881,14 +959,15 @@ def configure_librarian(librarian_root, librarian_executable=None,
         "librarian_root": str(root),
         "librarian_selection": str(selection) if selection is not None else None,
     }
+    if explicit_mcp_name is not None:
+        updated_config["librarian_mcp_name"] = explicit_mcp_name
     librarian_args = librarian_server_args(root, reader, selection, PI_AUDIT_LABEL if audit else None)
-    mcp_path = STATE / "pi/mcp.json"
-    mcp = json.loads(private_read(mcp_path)) if mcp_path.exists() else {}
-    saved = mcp.get("mcpServers") if mcp else {}
-    if not isinstance(saved, dict):
-        raise RuntimeError(f"invalid saved MCP settings; inspect {mcp_path} first")
-    saved = dict(saved)
-    previously_audited = "--audit-log" in (saved.get(LIBRARIAN_MCP_SERVER) or {}).get("args", [])
+    previously_audited = "--audit-log" in (saved.get(mcp_server_name) or {}).get("args", [])
+    if explicit_mcp_name is not None:
+        for old_name, old_entry in list(saved.items()):
+            if old_name != mcp_server_name and is_librarian_mcp_entry(old_name, old_entry):
+                previously_audited = previously_audited or ("--audit-log" in (old_entry.get("args") or []))
+                saved.pop(old_name, None)
     json_write(STATE / "environment.json", updated_config, replace=True)
     json_write(
         mcp_path,
@@ -896,7 +975,7 @@ def configure_librarian(librarian_root, librarian_executable=None,
             **mcp,
             "mcpServers": {
                 **saved,
-                LIBRARIAN_MCP_SERVER: {
+                mcp_server_name: {
                     "command": str(server),
                     "args": librarian_args,
                     "exposure": "codemode",
@@ -907,14 +986,16 @@ def configure_librarian(librarian_root, librarian_executable=None,
         replace=True,
     )
     if copilot_path is not None:
-        servers = copilot_servers
-        entry = servers.get(LIBRARIAN_MCP_SERVER)
+        entry = servers.get(copilot_server_name) or existing_copilot_entry
         entry = dict(entry) if isinstance(entry, dict) else {"type": "local", "tools": COPILOT_TOOLS,
                                                               "timeout": 60000}
         entry.update({"command": str(server), "cwd": str(root),
                       "args": librarian_server_args(root, reader, selection,
                                                     COPILOT_AUDIT_LABEL if audit else None)})
-        servers[LIBRARIAN_MCP_SERVER] = entry
+        for old_name, old_entry in list(servers.items()):
+            if old_name != copilot_server_name and is_librarian_mcp_entry(old_name, old_entry):
+                servers.pop(old_name, None)
+        servers[copilot_server_name] = entry
         copilot_path.parent.mkdir(parents=True, exist_ok=True)
         json_write(copilot_path, copilot, replace=True)
     print(f"Librarian MCP provider bound to {root}")
@@ -2445,7 +2526,8 @@ def accept(home=None, repos=()):
         else:
             print("PASS github-login")
     try:
-        librarian_bound = LIBRARIAN_MCP_SERVER in json.loads(private_read(STATE / "pi/mcp.json"))["mcpServers"]
+        mcp_servers = json.loads(private_read(STATE / "pi/mcp.json"))["mcpServers"]
+        librarian_bound = any(is_librarian_mcp_entry(name, entry) for name, entry in mcp_servers.items())
     except (OSError, ValueError, KeyError, TypeError):
         librarian_bound = True
     if not librarian_bound:
@@ -2813,14 +2895,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     init = commands.add_parser("setup", help="create missing private settings without overwriting existing ones")
-    init.add_argument("--corpus", type=Path,
-                      help="optional legacy Falcon corpus checkout; omit to install without Librarian")
+    init.add_argument("--librarian-corpus", "--corpus", dest="corpus", type=Path,
+                      help="optional legacy Librarian corpus checkout; omit to install without Librarian")
     init.add_argument("--forge-binary", type=Path,
                       help="Forge executable; omit to install without Forge, Kata and roborev")
     init.add_argument("--librarian-executable", type=Path)
     init.add_argument("--librarian-reader", type=Path)
     init.add_argument("--librarian-root", type=Path)
     init.add_argument("--librarian-selection", type=Path)
+    init.add_argument("--librarian-mcp-name",
+                      help=f"Librarian MCP server name (default: {DEFAULT_LIBRARIAN_MCP_SERVER}, or preserve existing)")
     commands.add_parser("run", help="run supervised services; retain independent services and saved state")
     commands.add_parser("stop", help="signal only the verified local supervisor")
     commands.add_parser("status", help="show the verified supervisor and persistent project registry")
@@ -2878,24 +2962,28 @@ def main():
     init_repo_parser.add_argument("--remove-guard", action="store_true",
                                   help="only remove the protected-branch push guard")
     lib_cfg = commands.add_parser("configure-librarian",
-                                  help="rebind the private falcon-librarian MCP server to an isolated Librarian instance")
+                                  help="rebind the private Librarian MCP server to an isolated Librarian instance")
     lib_cfg.add_argument("--librarian-root", type=Path, required=True)
     lib_cfg.add_argument("--librarian-executable", type=Path)
     lib_cfg.add_argument("--librarian-reader", type=Path)
     lib_cfg.add_argument("--librarian-selection", type=Path)
+    lib_cfg.add_argument("--librarian-mcp-name",
+                         help=f"Librarian MCP server name (default: preserve existing or {DEFAULT_LIBRARIAN_MCP_SERVER})")
     lib_cfg.add_argument("--audit", action="store_true",
                          help="opt in to the Librarian's private full-text audit log for managed bindings")
     lib_cfg.add_argument("--copilot-config", type=Path,
-                         help="also bind this Copilot MCP config's falcon-librarian server (never implicit)")
+                         help="also bind this Copilot MCP config's Librarian server (never implicit)")
     args = parser.parse_args()
     try:
         if args.command == "setup":
             setup(args.corpus, args.forge_binary, args.librarian_executable,
-                  args.librarian_reader, args.librarian_root, args.librarian_selection)
+                  args.librarian_reader, args.librarian_root, args.librarian_selection,
+                  librarian_mcp_name=args.librarian_mcp_name)
         elif args.command == "configure-librarian":
             configure_librarian(args.librarian_root, args.librarian_executable,
                                 args.librarian_reader, args.librarian_selection,
-                                audit=args.audit, copilot_config=args.copilot_config)
+                                audit=args.audit, copilot_config=args.copilot_config,
+                                librarian_mcp_name=args.librarian_mcp_name)
         elif args.command == "run":
             serve()
         elif args.command == "stop":

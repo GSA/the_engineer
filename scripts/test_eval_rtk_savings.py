@@ -9,6 +9,7 @@ from pathlib import Path
 import stat
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import eval_rtk_savings as evaluation
 
@@ -112,16 +113,20 @@ class SessionScanTests(unittest.TestCase):
         path.write_text("\n".join(lines) + "\n")
         return path
 
-    def test_only_bash_calls_are_read_and_falcon_paths_are_never_entered(self):
+    def test_only_bash_calls_are_read_and_sensitive_paths_are_never_entered(self):
         kept = self.write("pi/--repo--/session.jsonl", ["git status", "echo hi"])
-        self.write("pi/--falcon-corpus--/secret.jsonl", ["git log"])
-        self.write("pi/--repo--/falcon-notes.jsonl", ["git diff"])
-        self.assertEqual(evaluation.session_files(self.root), [kept])
+        self.write("pi/--restricted-corpus--/secret.jsonl", ["git log"])
+        self.write("pi/--repo--/private-librarian-notes.jsonl", ["git diff"])
+        self.write("pi/--customer-instance--/secret.jsonl", ["git status"])
+        self.assertEqual(evaluation.session_files(self.root, skip_parts=("customer-instance",)), [kept])
         self.assertEqual(list(evaluation.bash_commands(kept)), ["git status", "echo hi"])
 
-    def test_a_falcon_root_is_refused(self):
-        with self.assertRaisesRegex(ValueError, "falcon"):
-            evaluation.session_files(self.root / "falcon-sessions")
+    def test_a_sensitive_root_or_configured_denylist_root_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "restricted"):
+            evaluation.session_files(self.root / "restricted-sessions")
+        with patch.dict(os.environ, {"ENGINEER_RTK_SKIP_PATH_PARTS": "custom-cui,internal-instance"}):
+            with self.assertRaisesRegex(ValueError, "custom-cui"):
+                evaluation.session_files(self.root / "custom-cui-sessions")
 
     def test_scan_counts_rewritable_commands_by_program_without_running_them(self):
         marker = self.root / "executed"

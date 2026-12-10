@@ -55,14 +55,15 @@ class ClassifyTests(unittest.TestCase):
             ("bash", {"command": "git push"}, "push_main is human-controlled", "human-gate"),
             ("bash", {"command": "ls"}, 'Tool call "bash" was not executed: the response hit the output token limit', "output-limit"),
             ("bash", {"command": "pytest"}, "FAILED\nCommand exited with code 1", "nonzero-exit"),
-            ("mcp__falcon_context", {}, "context-index: Index is stale; run build", "stale-index"),
+            ("mcp__the_librarian__status", {}, "context-index: Index is stale; run build", "stale-index"),
             ("codemode", {}, "TypeError: tools.kata.show does not exist. Did you mean", "codemode-tool-name"),
             ("codemode", {}, 'Validation failed for tool "x":\n  - ref: must have', "bad-arguments"),
             ("ls", {}, "Path not found: /x/y", "missing-path"),
             ("glob", {}, "rg: /x: Permission denied (os error 13)", "permission-denied"),
             ("web_fetch", {}, "Error: Failed to fetch https://x - status code 404", "web-fetch"),
-            ("falcon-context-search", {}, "MCP server 'falcon-context': Error executing tool search: Reader failed (exit 2): bad", "librarian-reader"),
-            ("falcon-librarian-status", {}, "MCP server 'falcon-librarian': Error executing tool status: Reader failed (exit 1): context-index: Index is stale", "stale-index"),
+            ("the-librarian-search", {}, "MCP server 'the-librarian': Error executing tool search: Reader failed (exit 2): bad", "librarian-reader"),
+            ("team-context-search", {}, "MCP server 'team-context': Error executing tool search: Reader failed (exit 2): bad", "librarian-reader"),
+            ("team-librarian-status", {}, "MCP server 'team-librarian': Error executing tool status: Reader failed (exit 1): context-index: Index is stale", "stale-index"),
             ("web_search", {}, "weird", "other"),
         ]
         for tool, args, text, expected in cases:
