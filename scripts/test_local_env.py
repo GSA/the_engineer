@@ -2508,7 +2508,9 @@ class LocalEnvironmentTests(unittest.TestCase):
         self.assertEqual(resolve("llama_4_maverick", {"llama_4_maverick": {"contextWindow": 8_000, "maxTokens": 9_000}}),
                          {"contextWindow": 8_000, "maxTokens": 4_000})
         self.assertEqual(resolve("llama_4_maverick", {}), {})
-        self.assertEqual(resolve("llama_4_maverick", {"llama_4_maverick": {"maxTokens": 4_000}}), {})
+        # An advertised output cap alone still bounds output; Pi keeps its default window.
+        self.assertEqual(resolve("llama_4_maverick", {"llama_4_maverick": {"maxTokens": 4_000}}),
+                         {"maxTokens": 4_000})
 
     def test_resolve_model_limits_reads_the_saved_catalog(self):
         self.assertEqual(local_env.resolve_model_limits("llama_4_maverick"), {})
@@ -2517,6 +2519,18 @@ class LocalEnvironmentTests(unittest.TestCase):
                          {"contextWindow": 131_072, "maxTokens": 8_000})
         local_env.json_write(self.state / "usai-models.json", {"models": ["x"]}, replace=True)
         self.assertEqual(local_env.resolve_model_limits("llama_4_maverick"), {})
+
+    def test_output_only_advertised_limit_reaches_pi_models_forge_env_and_copilot(self):
+        self.save_catalog({"llama_4_maverick": {"maxTokens": 4_000}})
+        with contextlib.redirect_stdout(io.StringIO()):
+            local_env.configure_provider("https://usai.example.test/v1", "llama_4_maverick", "openai-completions")
+        entries = {entry["id"]: entry for entry in
+                   json.loads((self.state / "pi/models.json").read_text())["providers"]["usai"]["models"]}
+        self.assertEqual(entries["llama_4_maverick"]["maxTokens"], 4_000)
+        self.assertNotIn("contextWindow", entries["llama_4_maverick"])
+        _, agents = self.forge_agents()
+        self.assertEqual(agents["pi-sonnet"]["env"]["ENGINEER_MODEL_MAX_TOKENS"], "4000")
+        self.assertNotIn("ENGINEER_MODEL_CONTEXT_WINDOW", agents["pi-sonnet"]["env"])
 
     def test_configure_provider_applies_advertised_limits_to_uncapped_models(self):
         self.save_catalog({"llama_4_maverick": {"contextWindow": 131_072, "maxTokens": 8_000},

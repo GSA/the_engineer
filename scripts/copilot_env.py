@@ -134,9 +134,10 @@ def copilot_launch(args):
         "COPILOT_MODEL": model,
         "PATH": host_setup.tool_path(path=os.pathsep.join([str(TOOLS_BIN), env.get("PATH", "")])),
     })
-    if limits:
-        env["COPILOT_PROVIDER_MAX_PROMPT_TOKENS"] = str(limits["contextWindow"] - limits["maxTokens"])
+    if "maxTokens" in limits:
         env["COPILOT_PROVIDER_MAX_OUTPUT_TOKENS"] = str(limits["maxTokens"])
+        if "contextWindow" in limits:
+            env["COPILOT_PROVIDER_MAX_PROMPT_TOKENS"] = str(limits["contextWindow"] - limits["maxTokens"])
     command = [binary, "--plugin-dir", str(local_env.RUNTIME_ROOT / "superpowers"), *args]
     return command, env
 

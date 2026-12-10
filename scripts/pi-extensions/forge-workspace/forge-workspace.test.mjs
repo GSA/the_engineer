@@ -6,6 +6,7 @@ import { join } from "node:path";
 import forgeWorkspaceExtension, { humanOnlyPublication } from "./index.ts";
 import { ownForgeTargetKey, ownForgeTargetKeys } from "./forge-api.ts";
 import { REVIEW_LOOP_PROMPT } from "./roborev-budget.ts";
+import { FINISHING_BRANCH_OVERRIDE, FORGE_WORKSPACE_SECTION } from "./prompts.ts";
 
 let server;
 let cwd;
@@ -315,6 +316,7 @@ test("loaded workspace policy keeps the review allowance across resume and skill
     expect(policy).toContain("at most one focused, verified fix pass");
     expect(policy).toContain("leave valid out-of-scope findings open");
     expect(policy).toContain("pause publication and completion");
+    expect(policy).toContain("open or update a draft PR");
     expect(policy).toContain("Reloads, resumes, and skill transitions reuse");
     for (const skill of ["writing-plans", "finishing-a-development-branch"]) {
         const result = await h.tool_result({
@@ -431,6 +433,8 @@ test("the review-loop prompt stops reviews but still publishes the branch", () =
     expect(REVIEW_LOOP_PROMPT).toContain("gh pr edit");
     expect(REVIEW_LOOP_PROMPT).toContain("gh pr create --draft");
     expect(REVIEW_LOOP_PROMPT).toContain("roborev respond");
+    expect(FINISHING_BRANCH_OVERRIDE).toContain("gh pr create --draft");
+    expect(FORGE_WORKSPACE_SECTION).toContain("never blocks pushing the feature branch");
 });
 
 test("reports to the pi hook endpoint so Forge resumes with pi --session", async () => {

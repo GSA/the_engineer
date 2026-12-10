@@ -1229,6 +1229,8 @@ def load_usai_model_limits():
 def resolve_model_limits(model, catalog=None):
     """Return the ``contextWindow``/``maxTokens`` Engineer applies to ``model`` (``{}`` when unknown).
 
+    A model whose provider advertises only an output limit yields ``maxTokens`` alone.
+
     The curated operational cap (``USAI_MODEL_LIMITS``) and the provider-advertised
     limits (``catalog``, default the saved usai-models.json ``model_limits``) combine
     so Engineer never exceeds either: the advertised value alone when there is no
@@ -1237,10 +1239,11 @@ def resolve_model_limits(model, catalog=None):
     operational = USAI_MODEL_LIMITS.get(model, {})
     advertised = (load_usai_model_limits() if catalog is None else catalog).get(model, {})
     context = [value for value in (operational.get("contextWindow"), advertised.get("contextWindow")) if value]
-    if not context:
-        return {}
-    context_window = min(context)
     output = [value for value in (operational.get("maxTokens"), advertised.get("maxTokens")) if value]
+    if not context:
+        # An output cap alone still bounds requests; Pi keeps its default context window.
+        return {"maxTokens": min(output)} if output else {}
+    context_window = min(context)
     max_tokens = min(output) if output else min(DEFAULT_MAX_OUTPUT_TOKENS, context_window // 2)
     return {"contextWindow": context_window, "maxTokens": min(max_tokens, context_window // 2)}
 
@@ -1412,9 +1415,9 @@ def forge_profile_env(profile):
     model = forge_profile_model(profile)
     env = {FORGE_TARGET_KEY_ENV: profile["key"], FORGE_MODEL_ENV: model}
     limits = resolve_model_limits(model)
-    if limits:
-        env[FORGE_CONTEXT_ENV] = str(limits["contextWindow"])
-        env[FORGE_MAX_TOKENS_ENV] = str(limits["maxTokens"])
+    for name, variable in (("contextWindow", FORGE_CONTEXT_ENV), ("maxTokens", FORGE_MAX_TOKENS_ENV)):
+        if name in limits:
+            env[variable] = str(limits[name])
     return env
 
 
@@ -1624,7 +1627,7 @@ def launch_model_limits(model, environ):
         raise RuntimeError(f"{FORGE_CONTEXT_ENV} and {FORGE_MAX_TOKENS_ENV} must be positive integers")
     merged = {**tracked, **{name: min(value, tracked[name]) if name in tracked else value
                             for name, value in wanted.items()}}
-    if "contextWindow" not in merged or ("maxTokens" in merged and merged["maxTokens"] >= merged["contextWindow"]):
+    if "contextWindow" not in merged or merged.get("maxTokens", 0) >= merged["contextWindow"]:
         raise RuntimeError(f"{FORGE_MAX_TOKENS_ENV} must be below {FORGE_CONTEXT_ENV}")
     return merged
 
