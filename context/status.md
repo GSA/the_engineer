@@ -33,7 +33,9 @@ List live work with `kata list --agent` or
 ### Post-1.0 backlog (`post-1.0`)
 
 - `430a` (P2): upstream Forge support for explicit, evidence-backed Kata closure
-  after a confirmed PR merge.
+  after a confirmed PR merge. The owner-review proposal is
+  `docs/upstream/forge-kata-closure-proposal.md`; nothing is implemented or
+  filed upstream until the owner answers its open questions.
 - `4fw1` (P3): bound seams scanning and split the `scan_seams` monolith.
 - `64mb` (P3, blocked, deferred): host Forge, Kata and roborev on an always-on
   machine with stable networking.
