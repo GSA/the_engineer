@@ -267,6 +267,13 @@ engineer-context-mcp --config .local/task-context/binding.json   # stdio MCP ser
 async queue/stream wiring, and CloudFormation cross-stack imports, emitting
 compact `file:line` citations with zero project-specific hardcoding.
 
+Scans are bounded. Defaults: 20000 files, 1 MiB per file (larger files are
+skipped), 64 MiB read in total, and 30 seconds. Override them with
+`--max-files`, `--max-file-bytes`, `--max-total-bytes` and `--max-seconds`.
+When a budget stops the scan, the output says so (`scan truncated:` line, or
+`scan_truncated` in JSON). The MCP `seams` tool runs in a worker thread and
+uses the configured `limits.timeout_seconds` as its time budget.
+
 ## Host checks and diagnostics
 
 - `python3 scripts/local_env.py accept [--repo PATH]...` — read-only check of

@@ -1,6 +1,7 @@
 """Read-only bounded context operations for session-local agent use."""
 import argparse
 from pathlib import Path
+import anyio
 from mcp.server import MCPServer
 from mcp.types import TextContent,ToolAnnotations
 from .collect import collect as collect_context
@@ -8,7 +9,7 @@ from .config import load_config,parse_task
 from .packet import canonical_bytes
 from .report import render_report
 from .revalidate import reread_plan as reread_plan_context, revalidate as revalidate_context
-from .seams import filter_seams, render_seams, resolve_repositories, scan_seams
+from .seams import ScanLimits, filter_seams, render_seams, resolve_repositories, scan
 from .upstream import check_upstream_changes
 
 
@@ -79,12 +80,15 @@ def create_server(config):
         except (ValueError,OSError): raise ValueError('invalid upstream check input') from None
 
     @server.tool(annotations=readonly,structured_output=False)
-    def seams(repos:list[str]|None=None,workspace_root:str|None=None,query:str='',kind:str='',format:str='compact',max_chars:int=4000)->TextContent:
-        """Scan cross-repository seams (UI HTTP -> API Gateway -> CDK -> Lambda, orphan/stub handlers, async queues/streams, CloudFormation imports)."""
+    async def seams(repos:list[str]|None=None,workspace_root:str|None=None,query:str='',kind:str='',format:str='compact',max_chars:int=4000)->TextContent:
+        """Scan cross-repository seams (UI HTTP -> API Gateway -> CDK -> Lambda, orphan/stub handlers, async queues/streams, CloudFormation imports). The scan is bounded by file, byte and time budgets; truncation is reported."""
+        limits=ScanLimits(max_seconds=config.limits.timeout_seconds)
         try:
-            repo_map=resolve_repositories(repos,workspace_root)
-            matched=filter_seams(scan_seams(repo_map),query=query,kind=kind)
-            return output(render_seams(repo_map,matched,fmt=format,max_chars=max_chars))
+            # Blocking filesystem work runs off the event loop; the time budget bounds the worker.
+            repo_map=await anyio.to_thread.run_sync(resolve_repositories,repos,workspace_root)
+            result=await anyio.to_thread.run_sync(scan,repo_map,limits)
+            matched=filter_seams(result.seams,query=query,kind=kind)
+            return output(render_seams(repo_map,matched,fmt=format,max_chars=max_chars,notes=result.notes))
         except (ValueError,OSError): raise ValueError('invalid seam scan input') from None
     return server
 

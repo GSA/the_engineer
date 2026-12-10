@@ -9,7 +9,7 @@ from .config import load_config, parse_task
 from .packet import validate_packet
 from .report import render_report
 from .revalidate import reread_plan, revalidate
-from .seams import SEAM_KINDS, filter_seams, render_seams, resolve_repositories, scan_seams
+from . import seams as seam_scan
 from .storage import _path, read_private_json, write_private_json
 from .upstream import ack_upstream_changes, apply_kata_notifications, check_upstream_changes, load_kata_tasks
 
@@ -65,18 +65,11 @@ def main(argv=None):
     upstream_cmd.add_argument('--json',action='store_true')
     upstream_cmd.add_argument('--max-bytes',type=int,default=1048576)
     seams=commands.add_parser('seams')
-    seams.add_argument('--repos',nargs='*',default=[])
-    seams.add_argument('--workspace-root',type=Path,default=None)
-    seams.add_argument('--query',default='')
-    seams.add_argument('--kind',default='',choices=['',*SEAM_KINDS])
-    seams.add_argument('--format',default='compact',choices=['compact','markdown','json'])
-    seams.add_argument('--max-chars',type=int,default=4000)
+    seam_scan.add_arguments(seams)
     args=parser.parse_args(argv)
     try:
         if args.command=='seams':
-            repo_map=resolve_repositories(args.repos,args.workspace_root)
-            matched=filter_seams(scan_seams(repo_map),query=args.query,kind=args.kind)
-            print(render_seams(repo_map,matched,fmt=args.format,max_chars=args.max_chars))
+            print(seam_scan.run(args))
             return 0
         if args.command=='reread-plan':
             if args.max_bytes<=0: raise ValueError('invalid budget')
