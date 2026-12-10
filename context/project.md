@@ -5,29 +5,45 @@
 **Engineer** (`engineer`, repository `GSA/the_engineer`, teammate checkout
 `~/engineer`) provides the persistent local engineering
 environment and operator console for a human-directed federal engineering
-workflow across three public product repositories and their private project
-instances:
+workflow across four public product repositories (organized in a Medallion
+separation of authority) and their private project instances:
 
-1. **Librarian** (`GSA/the_librarian`): documentation and review-state corpus
-   platform (`the-librarian` CLI and `librarian-mcp` MCP server; bound per
-   project as `the-librarian` or `<instance>-librarian`). It is owner-only and
-   optional today; teammate installs have no Librarian or corpus, and no
-   Engineer code path requires one. It becomes a remote MCP server with its
-   own installer under `the_librarian#a4ra` (hosting in `jmga`).
-2. **Collector** (`GSA/the_collector`): upstream Jira and Confluence ingestion
-   and normalization toolkit (deployed privately per project as
+1. **Collector** (`GSA/the_collector`, **Bronze**): read-only upstream source
+   acquisition (Jira, Confluence, Gmail/EML, local dropbox, and planned Google
+   Drive and ServiceNow connectors), content-addressed SHA-256 byte retention,
+   and `collector.receipt/v1` provenance (deployed privately per project as
    `<instance>-collector`).
-3. **Engineer** (`GSA/the_engineer`): local orchestration across
-   Forge, Pi (`usai`), Superpowers, roborev, Kata, and AgentsView.
+2. **Librarian** (`GSA/the_librarian`, **Silver — Business Context & Ontology**):
+   business corpus, normalized work-item and CMDB projections, evidence-backed
+   business-process/domain ontologies, and contradiction-driven claim
+   corrections educating downstream agents (`the-librarian` CLI and
+   `librarian-mcp` MCP server; bound per project as `the-librarian` or
+   `<instance>-librarian`). It is owner-only and optional today; teammate
+   installs have no Librarian or corpus, and no Engineer code path requires one.
+   When an optional Librarian MCP is bound, coding and refinement agents report
+   **concrete contradictions** (citing `repo@commit:path#line` or authoritative
+   records plus relative descriptive-vs-normative authority, `the_librarian#a420`)
+   and explicit **retrieval gaps**, rather than open-ended context notes. It
+   becomes a remote MCP server with its own installer under `the_librarian#a4ra`
+   (hosting in `jmga`).
+3. **Explorer** (`GSA/the_explorer`, **Silver — Code/Cloud + Gold**): static and
+   live code/infrastructure graph indexing plus cross-domain Gold correlation
+   (joining code/cloud reality with Librarian Silver business/CMDB context for
+   archival, cross-repo refactors, and cross-application consolidation).
+4. **Engineer** (`GSA/the_engineer`, **Agentic Coding Platform**): local
+   orchestration across Forge, Pi (`usai`), Superpowers, roborev, Kata, and
+   AgentsView.
 
-Engineer owns the stdlib-only cross-repository seam scanner
-(`src/engineer_context/seams.py`) for code that crosses repository boundaries.
+Engineer currently hosts the stdlib-only cross-repository seam scanner
+(`src/engineer_context/seams.py`), which is scheduled for extraction into
+`GSA/the_explorer` (`the_engineer#8s8d` / `the_explorer#p0yt`) so Engineer stays
+focused on the coding platform.
 
 ## Product identity
 
 - Product name: **Engineer** (`engineer`) in user-facing documentation and UI
   copy.
-- Kata projects match repository names (`the_engineer`, `the_librarian`, `the_collector`).
+- Kata projects match repository names (`the_engineer`, `the_librarian`, `the_collector`, `the_explorer`).
 - Installs use `engineer-*.service` units (`unit_prefix = "engineer"` in
   `environment.json`).
 - Teammates use the `./engineer` front door (`scripts/engineer.py`): install,
