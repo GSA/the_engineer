@@ -36,7 +36,12 @@ List live work with `kata list --agent` or
   after a confirmed PR merge. The owner-review proposal is
   `docs/upstream/forge-kata-closure-proposal.md`; nothing is implemented or
   filed upstream until the owner answers its open questions.
-- `4fw1` (P3): bound seams scanning and split the `scan_seams` monolith.
+- `4fw1` (P3): bound seams scanning and split the `scan_seams` monolith. It
+  migrates to `GSA/the_explorer` (`the_explorer#p0yt`).
+- `8s8d` (P3): extract `engineer_context/seams.py` to `the_explorer`. The
+  Medallion boundary docs are shipped. Once `the_explorer#p0yt` lands, mark the
+  `seams` CLI/MCP surface an archived shim for one release, then remove it, and
+  close `4fw1`. Any Explorer binding stays optional, like Librarian.
 - `64mb` (P3, blocked, deferred): host Forge, Kata and roborev on an always-on
   machine with stable networking.
 - `jmga` (P3, deferred): plan approved private hosting for Engineer and a

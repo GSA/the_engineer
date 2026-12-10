@@ -22,9 +22,7 @@ that an agent runs do not inherit it.
 
 > **On Windows and only want an AI assistant?**
 > [Pocket Engineer](https://github.com/GSA/pocket-engineer) is a one-double-click
-> Windows installer for Copilot CLI, Pi, and the usage dashboard on USAi. Do
-> not install both on the same machine (Pocket Engineer asks you to uninstall
-> `~/engineer` first).
+> Windows installer for Copilot CLI, Pi, and the usage dashboard on USAi.
 
 ## What it looks like
 
@@ -134,6 +132,12 @@ commits, and the agent opens a pull request for you. **Only a human merges.**
 ./engineer models    # pick your coding model and review model
 ```
 
+- **Pocket Engineer:** If Pocket Engineer is already installed in your home,
+  `./engineer install` offers to reuse its USAi key. Engineer checks the key
+  with USAi, saves its own private copy, and does not change Pocket Engineer's
+  files. Pocket Engineer's Ubuntu 24.04 (Python 3.12) is too old for Engineer;
+  the install then stops and points to
+  [Try Engineer in a second WSL distro](docs/try-in-a-second-wsl-distro.md).
 - **Key rotation:** Paste the new key at the hidden prompt. Engineer tests it
   with USAi before overwriting `.local/environment/secrets/usai-api-key`.
   Reopen any running Pi or Copilot terminals so they use the new key.
@@ -189,7 +193,13 @@ Treat every agent output like a draft from a fast, confident junior teammate:
 
 ## Related projects and documentation
 
-Engineer is part of a four-product open-source suite at GSA:
+Engineer is the local agentic coding platform in a four-product suite at GSA.
+Each product has its own authority: the Collector acquires raw source bytes
+(Bronze), the Librarian builds business context and process ontology (Silver),
+the Explorer analyzes code and cloud wiring and correlates it across domains
+(Silver and Gold), and Engineer runs the coding workstation and operator
+console. Engineer needs neither the Librarian nor the Explorer to install or
+run.
 
 | Repository | Role |
 | --- | --- |
@@ -197,6 +207,7 @@ Engineer is part of a four-product open-source suite at GSA:
 | **Engineer** (`GSA/the_engineer`) | Full local AI engineering workstation (Pi, Copilot, Forge, Kata, roborev, AgentsView) |
 | [The Collector](https://github.com/GSA/the_collector) | Read-only source connectors (Jira, Confluence, Gmail, dropbox) with SHA-256 provenance |
 | [The Librarian](https://github.com/GSA/the_librarian) | Reviewed, source-cited business context corpus served to agents over MCP |
+| The Explorer (`GSA/the_explorer`, planned) | Code and cloud Silver analysis plus cross-domain Gold correlation (archival, refactors, consolidation) |
 
 Further reading in this repository:
 
