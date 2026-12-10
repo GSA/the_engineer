@@ -1,40 +1,60 @@
 # Engineer
 
-Engineer sets up a private AI engineering workstation on your Ubuntu computer
-(WSL on Windows, or an AWS WorkSpace). It gives you two AI coding assistants
-that use GSA's **USAi** models, plus the tools that keep their work
-organized and reviewed:
+Engineer sets up a private AI coding workstation on Ubuntu (WSL2 on Windows, or
+an AWS WorkSpace). It connects terminal coding agents to GSA's **USAi** models
+and adds local web dashboards to manage tasks, review every change with a
+second AI model, and track usage.
 
-| Tool | What it does for you |
+| Component | Role |
 | --- | --- |
-| **Pi** | AI coding assistant in your terminal, using USAi |
-| **GitHub Copilot CLI** (optional) | Copilot's terminal assistant, also using USAi; no Copilot license needed |
-| **Forge** (developer tools) | Web dashboard: start an AI "workspace" for a task and watch it work |
-| **Kata** (developer tools) | Task list the AI and you share |
-| **roborev** (developer tools) | A second AI model reviews every change before you see it |
-| **AgentsView** | History and usage of every AI session |
-| **Superpowers** | Built-in skills that make the AI plan, test and verify, not just type |
+| **Pi** | Terminal coding agent powered by USAi |
+| **GitHub Copilot CLI** (optional) | GitHub's terminal agent running on USAi (no Copilot license required) |
+| **Forge** (developer tools) | Web console: launch isolated Git workspaces for tasks and review pull requests |
+| **Kata** (developer tools) | Shared local task tracker for you and your agents |
+| **roborev** (developer tools) | Continuous background code review using a second model family |
+| **AgentsView** | Searchable archive and usage dashboard across your AI sessions |
+| **Superpowers** | Built-in agent skills that enforce planning, testing, and verification |
 
-Everything runs on your own computer and is reachable only from it
-(`127.0.0.1`). Your USAi key stays in one private file and is never shown,
-logged or put in Git. It is not placed in any environment variable, so agent
-shell commands do not inherit it.
+Every service runs on your computer and listens only on `127.0.0.1` (loopback).
+Your USAi API key stays in one owner-only file (`0600`). Engineer never writes
+the key to Git, logs, settings files, or environment variables, so commands
+that an agent runs do not inherit it.
 
-**New to terminals and on Windows?** [Pocket Engineer](https://github.com/GSA/pocket-engineer)
-is a separate, lighter product: a one-double-click Windows installer for Pi and
-Copilot on USAi. It has its own setup and does not use this repository. Do not install both on one machine (its installer asks you to
-uninstall `~/engineer` first).
+> **On Windows and only want an AI assistant?**
+> [Pocket Engineer](https://github.com/GSA/pocket-engineer) is a one-double-click
+> Windows installer for Copilot CLI, Pi, and the usage dashboard on USAi. Do
+> not install both on the same machine (Pocket Engineer asks you to uninstall
+> `~/engineer` first).
 
-## What you need
+## What it looks like
 
-- Ubuntu 26.04 or newer (WSL2 on Windows, or an AWS WorkSpace), with `sudo`
+Engineer builds and wires upstream open-source tools on your machine:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/kenn-io/forge/docs-assets/maintainer-overview-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/kenn-io/forge/docs-assets/maintainer-overview-light.svg">
+  <img src="https://raw.githubusercontent.com/kenn-io/forge/docs-assets/maintainer-overview-light.svg" alt="Forge dashboard showing a pull request beside its live coding-agent workspace">
+</picture>
+
+*Forge keeps each pull request and task beside its isolated Git worktree and live agent terminal.*
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/kenn-io/roborev/docs-generated-assets/web-ui.png" alt="roborev browser UI showing commit review queue and structured findings" width="49%">
+  <img src="https://raw.githubusercontent.com/kenn-io/agentsview/docs-generated-assets/screenshots/dashboard.png" alt="AgentsView analytics dashboard showing session activity and token usage" width="49%">
+</p>
+
+*Left: **roborev** reviews commits in the background with a second model family. Right: **AgentsView** archives transcripts and tracks token usage locally.*
+
+## Requirements
+
+- Ubuntu 26.04 LTS or newer (`x86_64`) on WSL2 or an AWS WorkSpace, with `sudo`
 - A **USAi API key**
-- A **GitHub account** (to open pull requests)
-- About 20 minutes and 10 GB of disk space for the first install
+- A **GitHub account** (required when opening pull requests from Forge)
+- About 10 GB of free disk space and 20 minutes for the first build
 
 ## Install
 
-Open an Ubuntu terminal and run:
+Open an Ubuntu terminal and run one command at a time:
 
 ```sh
 git clone https://github.com/GSA/the_engineer.git ~/engineer
@@ -42,153 +62,151 @@ cd ~/engineer
 ./engineer install
 ```
 
-The installer explains each step and asks before it changes anything:
+The installer explains each step and asks before changing your system:
 
-1. **Ubuntu packages.** It lists the packages it needs and installs them with
-   `sudo`, so it may ask for your Ubuntu password. On WSL it can also turn on
-   systemd. If it does, it asks you to run `wsl --shutdown` in PowerShell,
+1. **System packages.** Installs required Ubuntu packages with `sudo`. On WSL2,
+   it can enable `systemd`; if it does, run `wsl --shutdown` in PowerShell,
    reopen Ubuntu, and run `./engineer install` again.
-2. **Copilot.** It asks whether to set up GitHub Copilot CLI on USAi as well
-   (Pi is always set up). If you already use GitHub Copilot with your own
-   license, you can keep the plain `copilot` command as it is and use
-   `./engineer copilot` for USAi.
-3. **Developer tools.** It asks whether to install the developer tools
-   (Forge, Kata and roborev). If you only want an AI assistant, answer no:
-   you still get Pi and AgentsView, which shows your AI usage. Add them later
-   with `./engineer install --dev-tools yes`.
-4. **Build.** It builds and starts the services: all four with the developer
-   tools (10–20 minutes the first time), otherwise only AgentsView.
-5. **Your USAi key.** It asks for the key at a hidden prompt and checks it
-   with USAi before saving it.
-6. **GitHub.** It shows a code and a link for signing in to GitHub (optional
-   without the developer tools).
-7. **Check.** It runs `./engineer doctor` and prints the dashboard links.
+2. **Copilot CLI.** Asks whether to set up Copilot CLI on USAi alongside Pi. If
+   you already have a licensed `copilot` setup, Engineer keeps your `~/.copilot`
+   untouched and runs USAi Copilot in its own profile via `./engineer copilot`.
+3. **Developer tools.** Asks whether to build Forge, Kata, and roborev. Answer
+   `no` if you only want Pi and AgentsView; add them any time with
+   `./engineer install --dev-tools yes`.
+4. **Build and services.** Compiles the selected tools from pinned source (10–20
+   minutes on the first run) and starts them as user `systemd` services.
+5. **USAi API key.** Prompts for your key (input stays hidden) and verifies it
+   against USAi before saving.
+6. **GitHub login.** Prints a one-time device code to sign in to GitHub
+   (optional without developer tools).
+7. **Health check.** Runs `./engineer doctor` and prints your local dashboard
+   links.
 
-Open a new terminal afterwards so the `engineer` command works from any folder.
-If something stops the install, fix what the message says and run
-`./engineer install` again. It picks up where it left off and remembers your
-answers; `--copilot yes|no` and `--dev-tools yes|no` change them.
+Open a new terminal when it finishes so `engineer` is on your `PATH`. If
+anything interrupts setup, fix the reported issue and rerun `./engineer install`
+— it resumes safely and remembers your choices (`--copilot yes|no` and
+`--dev-tools yes|no` override them).
 
-## Everyday use
+## Everyday commands
 
 ```sh
-./engineer pi          # start Pi (USAi)
-./engineer copilot     # start Copilot CLI (USAi), if you set it up
-./engineer status      # are the services running? (also prints the dashboard links)
-./engineer start       # start the services (they also start when you log in)
-./engineer stop        # stop them; nothing is lost
-./engineer doctor      # check everything; every problem comes with the command that fixes it
-./engineer install --dev-tools yes   # add Forge, Kata and roborev later (`no` removes their services)
+./engineer pi          # start Pi on USAi
+./engineer copilot     # start Copilot CLI on USAi (if enabled)
+./engineer status      # check service health and print dashboard URLs
+./engineer start       # start background services (they also start at login)
+./engineer stop        # stop background services (keeps all data)
+./engineer doctor      # verify setup; prints the exact fix command for any issue
+./engineer login       # sign in to GitHub for pull requests
+./engineer preflight   # check that a repo branch is ready to push and open a PR
 ```
 
-Dashboards (open them in your browser; without the developer tools only
+Open the local dashboards in your browser (without developer tools, only
 AgentsView runs):
 
-| Dashboard | Link |
+| Dashboard | Local URL |
 | --- | --- |
-| Forge (workspaces) | http://127.0.0.1:18091/ |
-| Kata (tasks) | http://127.0.0.1:17777/kata |
-| roborev (reviews) | http://127.0.0.1:17374/reviews |
-| AgentsView (history) | http://127.0.0.1:18080/ |
+| **Forge** (workspaces & PRs) | http://127.0.0.1:18091/ |
+| **Kata** (task board) | http://127.0.0.1:17777/kata |
+| **roborev** (code reviews) | http://127.0.0.1:17374/reviews |
+| **AgentsView** (session history) | http://127.0.0.1:18080/ |
 
-### Work on a repository
+## Work on a Git repository
 
-This needs the developer tools. Set up each Git repository you want the AI to
-work in once:
+Connect each repository you want agents to work on (requires developer tools):
 
 ```sh
 ./engineer add-repo ~/path/to/your-repo
 ```
 
-This connects the repository to Forge, Kata and roborev. It also adds a guard
-that stops anyone, human or AI, from pushing straight to `main`. The command
-creates `.kata.toml` and `.roborev.toml` in the repository: commit them through
-a pull request.
+This command registers the repository in Forge, binds a Kata project
+(`.kata.toml`), installs roborev commit hooks (`.roborev.toml`), and adds a
+local `pre-push` guard that blocks direct pushes to `main`. Commit `.kata.toml`
+and `.roborev.toml` on a feature branch through a pull request.
 
-Then, in Forge, open the repository, create a task, and click
-**Pi (Sonnet)** to start a workspace. The AI works on its own branch, its changes
-are reviewed by roborev, and it opens a pull request for you to review. **Only
-a person merges.**
+Next, open **Forge**, pick the repository, create or select a task, and launch
+**Pi (Sonnet)**. The agent works in an isolated branch, roborev reviews its
+commits, and the agent opens a pull request for you. **Only a human merges.**
 
-## Update your USAi API key
-
-```sh
-cd ~/engineer && ./engineer key
-```
-
-Paste the new key at the hidden prompt. Engineer checks it with USAi before
-saving it; if USAi rejects it, nothing is saved. Then close and reopen any Pi
-or Copilot windows that were already open.
-
-## Your USAi key and models
+## Keys and models
 
 ```sh
-./engineer key       # add or replace your key (for example when it expires)
-./engineer models    # pick the coding and review models from a numbered list
+./engineer key       # add or rotate your USAi API key (hidden prompt)
+./engineer models    # pick your coding model and review model
 ```
 
-- The key is stored only in `.local/environment/secrets/usai-api-key`, readable
-  only by you. Never paste it into a chat, a file in Git, or a command. Agents
-  run as you, so they could read that file if told to; treat prompts and
-  untrusted content accordingly.
-- The defaults are `claude-sonnet-5.5` for coding and
-  `gpt-6.1-sol-latest-guardrails-defaultv2` for review. Coding and review use
-  different model families on purpose, so one model checks the other's work.
-  Copilot works only with Claude models on USAi, so its menu lists only those.
+- **Key rotation:** Paste the new key at the hidden prompt. Engineer tests it
+  with USAi before overwriting `.local/environment/secrets/usai-api-key`.
+  Reopen any running Pi or Copilot terminals so they use the new key.
+- **Cross-family review:** Default models are `claude-sonnet-5.5` for coding
+  and `gpt-6.1-sol-latest-guardrails-defaultv2` for review. Coding and review
+  deliberately use different model families so one model checks another's blind
+  spots.
+- **Copilot models:** On USAi, Copilot CLI supports Claude models only, so its
+  selector lists Claude models.
+- **Prompt safety:** Agents run under your Linux user account. Never paste keys
+  into chat or Git, and treat untrusted files or prompts with care.
 
 ## Update and uninstall
 
 ```sh
-./engineer update                # get the latest Engineer and rebuild; your data is kept
-./engineer uninstall             # remove services, commands and shell settings; keeps your data
-./engineer uninstall --purge     # also delete tasks, reviews, sessions and settings
+./engineer install --dev-tools yes   # add Forge, Kata, and roborev (`no` removes their services)
+./engineer update                    # pull the latest Engineer and rebuild (keeps your data)
+./engineer uninstall                 # remove services and CLI links (keeps your data)
+./engineer uninstall --purge         # also delete local tasks, reviews, sessions, and settings
 ```
 
-Uninstall removes only what `./engineer install` added. Ubuntu packages,
-your own Pi or Copilot settings (`~/.pi`, `~/.copilot`), your repositories and
-their committed files are left alone. After uninstalling you can delete the
-`~/engineer` folder.
+Uninstalling removes only what `./engineer install` created. System Ubuntu
+packages, your personal `~/.pi` and `~/.copilot` configs, and your Git
+repositories remain untouched.
 
-## What the AI can and cannot do here
+## Working effectively with AI agents
 
-Engineer is a good place to learn what AI coding assistants are good at and
-where they need you.
+Treat every agent output like a draft from a fast, confident junior teammate:
 
-- **They are good at:** reading unfamiliar code, explaining it, writing first
-  drafts, writing and running tests, and following a plan step by step. Ask
-  Pi to "brainstorm" before building something. Superpowers makes it ask
-  questions, propose options and write a plan first.
-- **They need you for:** deciding what to build and why, judging whether a
-  change is right for users, approving anything risky, and merging. Treat every
-  answer as a draft from a fast, confident junior colleague: check it.
-- **Built-in guard rails:** a second model reviews each change (roborev),
-  agents cannot push to `main` or merge, every session is recorded in
-  AgentsView, and your key is read from its private file only when a model
-  request needs it (never from an environment variable).
-- **Limits:** models can be wrong while sounding sure, they forget earlier
-  details in very long sessions, and they only know what is in the repository,
-  the task and what you tell them. Keep tasks small and specific.
+- **Best for:** exploring unfamiliar code, drafting implementations, writing
+  and running tests, and executing clear step-by-step plans. Ask Pi to
+  "brainstorm" first — Superpowers prompts it to clarify requirements and write
+  a plan before editing code.
+- **Needs human judgment:** choosing what to build, validating business impact,
+  approving security-sensitive changes, and merging pull requests.
+- **Built-in guardrails:** roborev checks commits with a second model, local
+  hooks block pushes to `main` and `gh pr merge`, AgentsView records every
+  session, and your USAi key stays out of shell environments.
+- **Keep tasks small:** Models sound certain even when wrong, lose detail in
+  long sessions, and only know what is in the repo and prompt. Scope one change
+  per workspace.
 
-## Getting help
+## Troubleshooting
 
-Behind a TLS-inspecting corporate proxy, install its CA into the system store;
-see [advanced.md](docs/advanced.md#tls-inspecting-corporate-proxies).
+1. Run `./engineer doctor`. Every reported failure includes the command to fix
+   it.
+2. Re-run `./engineer install`. It is idempotent and repairs missing pieces.
+3. Behind a TLS-inspecting corporate proxy (such as Zscaler), install your
+   organization's root CA into Ubuntu's system trust store; see
+   [advanced.md](docs/advanced.md#tls-inspecting-corporate-proxies).
+4. Still stuck? Share the `./engineer doctor` output in your team channel (it
+   never prints your key).
 
-Run `./engineer doctor` first: it names each problem and the command that
-fixes it. Running `./engineer install` again is always safe. For anything
-else, ask in your team channel, and include the `doctor` output, which never
-contains your key.
+## Related projects and documentation
 
-## More detail
+Engineer is part of a four-product open-source suite at GSA:
 
-- [docs/advanced.md](docs/advanced.md): the lower-level commands
-  `./engineer` uses, optional Librarian business context (owner-only today),
-  Jira intake, demos and maintenance.
-- [dist/README.md](dist/README.md): installer internals, receipts and
-  fresh-host acceptance testing.
-- [docs/try-in-a-second-wsl-distro.md](docs/try-in-a-second-wsl-distro.md):
-  test Engineer in a separate WSL distro.
-- `context/`: reference notes for AI agents working on this repository.
+| Repository | Role |
+| --- | --- |
+| [Pocket Engineer](https://github.com/GSA/pocket-engineer) | One-click Windows installer for Copilot CLI, Pi, and AgentsView on USAi |
+| **Engineer** (`GSA/the_engineer`) | Full local AI engineering workstation (Pi, Copilot, Forge, Kata, roborev, AgentsView) |
+| [The Collector](https://github.com/GSA/the_collector) | Read-only source connectors (Jira, Confluence, Gmail, dropbox) with SHA-256 provenance |
+| [The Librarian](https://github.com/GSA/the_librarian) | Reviewed, source-cited business context corpus served to agents over MCP |
+
+Further reading in this repository:
+
+- [docs/advanced.md](docs/advanced.md) — lower-level `local_env.py` commands,
+  corporate proxies, Jira intake, optional Librarian bindings, and configuration
+- [dist/README.md](dist/README.md) — source-build installer internals and
+  container acceptance checks
+- [docs/try-in-a-second-wsl-distro.md](docs/try-in-a-second-wsl-distro.md) —
+  test Engineer safely in a second WSL2 instance
+- [CONTRIBUTING.md](CONTRIBUTING.md) — human and AI-assisted contribution guide
 
 ## License
 
@@ -197,4 +215,4 @@ and related rights in the work worldwide are waived through the
 [CC0 1.0 Universal public domain dedication](LICENSE.md). Submodules (`forge/`,
 `kata/`, `roborev/`, `agentsview/`, `superpowers/`) and downloaded toolchains
 retain their upstream open-source licenses. See [CONTRIBUTING.md](CONTRIBUTING.md)
-for human and AI-assisted contribution guidelines.
+for contribution guidelines.
