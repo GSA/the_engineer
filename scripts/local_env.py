@@ -1727,7 +1727,7 @@ def pi_launch(args):
         raise RuntimeError("USAi is not ready: run configure-provider and set-key; no provider fallback") from error
     if env.get(FORGE_TARGET_KEY_ENV) == JIRA_INTAKE_TARGET:
         env["KATA_AUTHOR"] = JIRA_INTAKE_TARGET
-        env["JIRA_COLLECTOR_BUCKET"] = str(STATE / "forge/jira-collector-bucket")
+        env["JIRA_COLLECTOR_BUCKET"] = str((STATE / "forge/jira-collector-bucket").resolve())
         cleaned_args = [*REVIEW_ISOLATION_FLAGS, "--append-system-prompt",
                         str(RUNTIME_ROOT / "context/jira-intake.md"), *cleaned_args]
     elif "--json-schema" in cleaned_args:
