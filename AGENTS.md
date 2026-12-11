@@ -10,6 +10,7 @@
 - Use native `kata` commands and repository `.kata.toml` bindings for tasks.
   Search before creating, claim before working, and close only with verified
   completion/evidence.
+- Before drafting Kata tasks from Jira tickets, read `context/jira-intake.md`.
 - Optional MCP uses native `kata mcp serve`; load the relevant `kata.load_*`
   section and rediscover tools.
 - Preserve upstream history, licenses, and local changes. Read a submodule's

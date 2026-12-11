@@ -59,4 +59,6 @@ https://github.com/kenn-io/constitution
 
 ## Draft-only Jira refinement overlay
 
-Refine the supplied Jira ticket into Kata tasks. Preserve its original acceptance criteria; distinguish approved refinements from assumptions. Use Librarian MCP for relevant qualified evidence and applicable Superpowers skills for refinement/planning. Specify each task’s outcome, acceptance criteria and dependencies. Surface consequential ambiguities; never modify or add requirements. Do not modify source, write task records, launch workers or publish. Return the task list proposal for human approval.
+Follow the [Jira intake contract](../jira-intake.md), especially "Drafting a
+Kata from a client ticket". Propose `intake.toml` entries for human approval.
+Do not modify source, write task records, launch workers or publish.

@@ -3,6 +3,32 @@
 Jira tickets reach Kata through a manual, human-approved intake.
 `scripts/jira-intake.py` holds the mechanics; people make every decision.
 
+## Drafting a Kata from a client ticket
+
+Start with what the client wants to change. If the acceptance criteria field is
+blank, leave the source blank. Use the observable outcome in the ticket as the
+proposed Kata acceptance check. Do not ask the client to rewrite the ticket.
+
+- Default to one implementation task for one outcome. Split work when it has
+  separate deliverables or a real dependency. Do not pair every implementation
+  task with a refinement task.
+- Ask: would two reasonable readings produce different results for the client?
+  If so, check existing approved decisions first. If neither reading is settled,
+  ask the owner the specific question and say what the answer changes. Do not
+  turn a guess into an acceptance criterion. When the outcome is clear, stop
+  refining and submit the draft for approval.
+- Specify behavior, not a test inventory. Unless the ticket requires it, leave
+  test files and implementation choices to the implementer. Add a test when it
+  catches a distinct plausible regression that existing coverage would miss.
+- Keep research and decision sources in the private intake or Kata. In the PR
+  handoff, describe the actual change and flag decisions the reviewer still
+  needs to make. Do not copy the research log or other tickets' questions.
+
+For example, "show each shipment's delivery date" is already checkable: two
+shipments with different dates must show their own dates. If a date can be
+absent and no approved rule covers it, ask whether to show a blank or an
+estimate. Do not prescribe a test for every shipment type.
+
 ## Access path
 
 - Input is a validated `the_collector` ticket bundle (`init --collector-bundle <dir>`
