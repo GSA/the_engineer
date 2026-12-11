@@ -12,6 +12,9 @@ with its own installer under `the_librarian#a4ra`; hosting is planned in `jmga`.
 
 ## Current priorities (`the_engineer`)
 
+Forge's `pi-jira-intake` profile records agent-attributed Katas. Audit them
+by Jira key at Ready for Test; see `context/jira-intake.md`.
+
 List live work with `kata list --agent` or
 `kata ready --no-label blocked --no-label deferred --agent`.
 

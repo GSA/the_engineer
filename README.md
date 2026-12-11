@@ -125,6 +125,12 @@ Next, open **Forge**, pick the repository, create or select a task, and launch
 **Pi (Sonnet)**. The agent works in an isolated branch, roborev reviews its
 commits, and the agent opens a pull request for you. **Only a human merges.**
 
+For Jira intake instead of coding, select **Pi (Jira intake)** and specify the
+work scope and target Kata project. It discovers tickets from Collector; no
+Jira key is needed. It records linked Katas without a human
+approval step. Audit them at the Ready for Test debrief. See the
+[intake guide](context/jira-intake.md) for Collector setup and the audit query.
+
 ## Keys and models
 
 ```sh
