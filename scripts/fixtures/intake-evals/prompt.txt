@@ -1,0 +1,4 @@
+Offline intake evaluation. Use only the invented ticket and evidence below.
+Return the Kata entries you would record for project demo as raw TOML.
+Do not execute actions. If a decision is needed, state the question and who
+can answer it in the task outcome.
