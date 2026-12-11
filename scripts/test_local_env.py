@@ -964,6 +964,18 @@ class LocalEnvironmentTests(unittest.TestCase):
         self.assertNotIn("USAI_API_KEY", local_env.base_environment())
         self.assertNotIn("test-only-token", (self.state / "pi/models.json").read_text())
 
+    def test_intake_profile_loads_intake_contract_not_coder_context(self):
+        self.provider()
+        self.key()
+        _, agents = self.forge_agents()
+        profile = agents[local_env.JIRA_INTAKE_TARGET]
+        with patch.dict(os.environ, profile["env"]):
+            cmd, env = local_env.pi_launch(profile["command"][1:])
+        self.assertIn("--no-context-files", cmd)
+        self.assertIn("--no-extensions", cmd)
+        self.assertEqual(Path(cmd[cmd.index("--append-system-prompt") + 1]).name, "jira-intake.md")
+        self.assertEqual(Path(env["JIRA_COLLECTOR_BUCKET"]), self.state / "forge/jira-collector-bucket")
+
     def test_provider_reads_the_key_through_the_helper_command_per_request(self):
         self.provider()
         helper = str(local_env.RUNTIME_ROOT / "scripts/usai-key.py")

@@ -151,11 +151,13 @@ FORGE_DEFAULT_MODEL = "claude-sonnet-5.5"
 # disabled `pi` entry. Nothing else should mention the legacy names.
 LEGACY_FORGE_PI_KEY = "pi"
 LEGACY_FORGE_PI_LABEL = "Pi (USAi)"
+JIRA_INTAKE_TARGET = "pi-jira-intake"
 # Managed Forge Pi launchers. `model` None launches the saved coder model
 # (usai.json) with no --model argument; otherwise the profile pins that model.
 FORGE_PI_PROFILES = (
     {"key": "pi-sonnet", "label": "Pi (Sonnet)", "model": None},
     {"key": "pi-argon", "label": "Pi (Gemini 4 Argon)", "model": "gemini-4-argon"},
+    {"key": JIRA_INTAKE_TARGET, "label": "Pi (Jira intake)", "model": "gemini-4-argon"},
 )
 FORGE_PI_PROFILE_KEYS = tuple(profile["key"] for profile in FORGE_PI_PROFILES)
 MANAGED_LAUNCHER_KEYS = (LEGACY_FORGE_PI_KEY, *FORGE_PI_PROFILE_KEYS)
@@ -1723,7 +1725,12 @@ def pi_launch(args):
             json_write(STATE / "pi/models.json", models, replace=True)
     except FileNotFoundError as error:
         raise RuntimeError("USAi is not ready: run configure-provider and set-key; no provider fallback") from error
-    if "--json-schema" in cleaned_args:
+    if env.get(FORGE_TARGET_KEY_ENV) == JIRA_INTAKE_TARGET:
+        env["KATA_AUTHOR"] = JIRA_INTAKE_TARGET
+        env["JIRA_COLLECTOR_BUCKET"] = str(STATE / "forge/jira-collector-bucket")
+        cleaned_args = [*REVIEW_ISOLATION_FLAGS, "--append-system-prompt",
+                        str(RUNTIME_ROOT / "context/jira-intake.md"), *cleaned_args]
+    elif "--json-schema" in cleaned_args:
         cleaned_args = structured_review_args(cleaned_args)
     return [executable, "--provider", "usai", "--model", model, *cleaned_args], env
 
