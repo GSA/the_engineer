@@ -180,6 +180,9 @@ assumptions live beside them.
 
 ## Agent drafting
 
+Use the [synthetic intake evaluations](../scripts/fixtures/intake-evals/README.md)
+to compare model judgment without giving the model access to live tickets.
+
 For explicitly draft-only requests, `prompt-drafts/jira-refinement.example.md`
 is a separate prompt: an agent
 may propose `intake.toml` content for human approval. People approve the
