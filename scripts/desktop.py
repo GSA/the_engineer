@@ -118,8 +118,12 @@ def sync(shortcuts, *, folder=None, run=subprocess.run):
 
 def open_url(url, *, run=subprocess.run):
     """Open ``url`` in the Windows default browser."""
-    run([find_powershell(), "-NoProfile", "-NonInteractive", "-Command", "Start-Process", url],
-        capture_output=True, text=True, check=False)
+    result = run([find_powershell(), "-NoProfile", "-NonInteractive", "-Command", "Start-Process", url],
+                 capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip().splitlines()
+        raise RuntimeError(f"Windows could not open {url} ({detail[0] if detail else 'no details'}); "
+                           "open it in your browser by hand")
 
 
 def port_open(url, timeout=1.0):

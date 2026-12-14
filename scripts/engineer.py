@@ -589,8 +589,15 @@ def launch(args, *, open_url=None, ensure=None):
         elif action == "stop":
             stop(args)
         elif action in ("pi", "copilot"):
-            ensure(service_ports())
-            return (pi if action == "pi" else copilot)(argparse.Namespace(rest=[]))
+            if not ensure(service_ports()):
+                raise RuntimeError("Engineer did not finish starting. Run ./engineer doctor in Ubuntu to see why")
+            # Run the assistant as a child (not exec) so a failure to start it can be shown before the window closes.
+            if action == "pi":
+                command, env = [sys.executable, str(ROOT / "scripts/pi-local.py")], child_env()
+            else:
+                command, env = copilot_env.copilot_launch([])
+            if run(command, env=env).returncode != 0:
+                raise RuntimeError(f"{action} stopped with an error; read the message above")
         else:
             links = {desktop.open_action(key): url for key, _, url in dashboard_links()}
             if action != "start" and action not in links:
@@ -837,6 +844,7 @@ def main(argv=None):
     if args.command is None:
         parser.print_help()
         return 0
+    result = None
     try:
         result = args.func(args)
     except host_setup.NeedsRestart as error:
@@ -849,8 +857,10 @@ def main(argv=None):
         print("\nStopped. Nothing else was changed; rerun the command to continue.", file=sys.stderr)
         return 130
     finally:
-        if args.command == "launch" and args.action not in ("pi", "copilot"):
-            pause()  # a shortcut's window closes when the command ends; keep its message readable
+        # A shortcut's window closes when the command ends. Keep its message readable, except after
+        # an assistant session that ended normally.
+        if args.command == "launch" and (args.action not in ("pi", "copilot") or result is not True):
+            pause()
     return 1 if result is False else 0
 
 

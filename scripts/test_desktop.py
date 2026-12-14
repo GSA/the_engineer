@@ -125,6 +125,19 @@ class VendoredScriptTests(unittest.TestCase):
         self.assertIn("GSA/pocket-engineer", pin)
 
 
+class OpenUrlTests(unittest.TestCase):
+    def test_a_browser_that_cannot_be_started_is_reported_with_the_address(self):
+        failing = lambda command, **kwargs: subprocess.CompletedProcess(command, 1, "", "No application is associated")
+        with patch.object(desktop, "find_powershell", return_value="powershell.exe"), \
+                self.assertRaisesRegex(RuntimeError, r"could not open http://127.0.0.1:1/ \(No application"):
+            desktop.open_url("http://127.0.0.1:1/", run=failing)
+
+    def test_a_started_browser_is_quiet(self):
+        ok = lambda command, **kwargs: subprocess.CompletedProcess(command, 0, "", "")
+        with patch.object(desktop, "find_powershell", return_value="powershell.exe"):
+            desktop.open_url("http://127.0.0.1:1/", run=ok)
+
+
 class WindowsPathTests(unittest.TestCase):
     def test_find_powershell_prefers_the_path_then_the_windows_folder(self):
         with patch.object(desktop.shutil, "which", return_value="/x/powershell.exe"):

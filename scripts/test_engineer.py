@@ -764,12 +764,37 @@ class LaunchTests(DesktopFixture):
         self.assertTrue(result)
         self.assertIn(["systemctl", "--user", "stop", "engineer-kata.service"], self.commands)
 
-    def test_pi_and_copilot_start_the_services_then_hand_over_to_the_assistant(self):
-        for action, name in (("pi", "pi"), ("copilot", "copilot")):
-            with self.subTest(action=action), patch.object(engineer, name) as assistant:
-                _, ensured, _ = self.launch(action)
-                assistant.assert_called_once()
-                self.assertEqual(ensured, [engineer.service_ports()])
+    def test_pi_and_copilot_start_the_services_then_run_the_assistant(self):
+        with patch.object(engineer.copilot_env, "copilot_launch", return_value=(["/x/copilot"], {})):
+            for action, program in (("pi", "pi-local.py"), ("copilot", "/x/copilot")):
+                with self.subTest(action=action):
+                    self.commands.clear()
+                    result, ensured, _ = self.launch(action)
+                    self.assertTrue(result)
+                    self.assertEqual(ensured, [engineer.service_ports()])
+                    self.assertTrue(program in " ".join(map(str, self.commands[-1])))
+
+    def test_an_assistant_is_not_started_when_the_services_do_not_come_up(self):
+        result, _, output = self.launch("pi", up=False)
+        self.assertFalse(result)
+        self.assertIn("did not finish starting", output)
+        self.assertFalse(any("pi-local.py" in " ".join(map(str, command)) for command in self.commands))
+
+    def test_an_assistant_that_fails_to_start_is_reported(self):
+        engineer.run.side_effect = lambda command, **kwargs: subprocess.CompletedProcess(command, 2, "", "")
+        result, _, output = self.launch("pi")
+        self.assertFalse(result)
+        self.assertIn("pi stopped with an error", output)
+
+    def test_a_failed_open_is_reported_and_start_does_not_claim_success(self):
+        def broken(url):
+            raise RuntimeError("Windows could not open the page")
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            result = engineer.launch(engineer.build_parser().parse_args(["launch", "start"]),
+                                     open_url=broken, ensure=lambda ports: True)
+        self.assertFalse(result)
+        self.assertIn("Windows could not open the page", output.getvalue())
+        self.assertNotIn("web pages are open", output.getvalue())
 
     def test_key_uses_the_hidden_prompt_command(self):
         with patch.object(engineer, "key_command") as key:
@@ -789,12 +814,13 @@ class LaunchTests(DesktopFixture):
         self.assertFalse(result)
         self.assertIn("not installed", output)
 
-    def test_main_waits_for_enter_after_a_one_shot_action_but_not_after_an_assistant(self):
-        with patch.object(engineer, "launch", return_value=True), \
-                patch.object(engineer, "pause") as pause:
-            engineer.main(["launch", "stop"])
-            engineer.main(["launch", "pi"])
-        pause.assert_called_once()
+    def test_main_waits_for_enter_unless_an_assistant_session_ended_normally(self):
+        for action, result, pauses in (("stop", True, 1), ("pi", True, 0), ("pi", False, 1), ("copilot", False, 1)):
+            with self.subTest(action=action, result=result), \
+                    patch.object(engineer, "launch", return_value=result), \
+                    patch.object(engineer, "pause") as pause:
+                engineer.main(["launch", action])
+            self.assertEqual(pause.call_count, pauses)
 
     def test_ensure_running_returns_at_once_when_ports_answer(self):
         self.assertTrue(engineer.ensure_running([1, 2], probe=lambda port: True))
