@@ -1133,7 +1133,7 @@ test("a PR Forge does not list tells the agent to register it and read it back, 
     expect(text).toContain("not " + SYNTHETIC_PR);
     expect(text).toContain("mcp__kenn_forge__kenn_forge_add_workspace_target");
     expect(text).toContain('url "' + SYNTHETIC_PR + '"');
-    expect(text).toContain('owner: "example", name: "project", number: 42');
+    expect(text).toContain('provider: "github", owner: "example", name: "project", number: 42');
     expect(text).toContain("mcp__kenn_forge__kenn_forge_list_workspace_targets");
     expect(text).toContain("Do not push or run `gh pr create` again");
 });

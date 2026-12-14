@@ -79,7 +79,7 @@ export function associationNote(pr: PrRef, workspaceId: string, result: Associat
 	lines.push(`NOT verified: ${why}`);
 	if (toolsAvailable) {
 		lines.push(
-			`Register it with \`${ADD_TARGET_TOOL}\` (workspace_id ${workspaceId}, url "${pr.url}", item {type: "pr", owner: "${pr.owner}", name: "${pr.repo}", number: ${pr.number}}), then read it back with \`${LIST_TARGETS_TOOL}\`.`,
+			`Register it with \`${ADD_TARGET_TOOL}\` (workspace_id ${workspaceId}, url "${pr.url}", item {type: "pr", provider: "github", owner: "${pr.owner}", name: "${pr.repo}", number: ${pr.number}}), then read it back with \`${LIST_TARGETS_TOOL}\`.`,
 		);
 	} else {
 		lines.push(
