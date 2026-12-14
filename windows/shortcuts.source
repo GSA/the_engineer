@@ -1,5 +1,5 @@
 # Pinned source of windows/shortcuts.ps1. A test checks the hash (line endings normalised to LF).
 # To update: change the file in GSA/pocket-engineer, merge it there, copy it here, then edit these lines.
 origin: GSA/pocket-engineer windows/shortcuts.ps1
-branch-commit: d0a41f94a083f7d0ffd64b80e7c6608283572800
+commit: 360256f7d25ba640b69c6fac4a969a678506255d
 sha256: c0cbb74c1be9787f59d95cbbf8f88d27dd9b83aa37a6051d528be87e8f4243c5
