@@ -464,6 +464,23 @@ class LocalEnvironmentTests(unittest.TestCase):
             local_env.setup(self.corpus, None)
         self.assertIn("forge_binary", json.loads(path.read_text()))
 
+    def test_explicit_removal_with_service_markers_is_not_drift_and_is_undone_by_a_forge_binary(self):
+        patch.object(local_env, "RUNTIME_ROOT", local_env.ROOT).start()
+        home = self.root / "accept-home"
+        for name in ("forge-service.json", "kata-service.json", "roborev-service.json"):
+            local_env.json_write(self.state / name, {"unit": name}, replace=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            local_env.setup(self.corpus, None, without_dev_tools=True)
+            local_env.setup(self.corpus, None)
+        self.assertNotIn("forge_binary", json.loads((self.state / "environment.json").read_text()))
+        self.assertEqual(set(json.loads((self.state / "pi/mcp.json").read_text())["mcpServers"]), {"the-librarian"})
+        self.assertEqual(local_env.dev_tool_markers(), [])
+        with contextlib.redirect_stdout(io.StringIO()):
+            local_env.setup(self.corpus, self.binary)
+        self.assertFalse((self.state / local_env.DEV_TOOLS_REMOVED_MARKER).exists())
+        self.assertEqual(set(json.loads((self.state / "pi/mcp.json").read_text())["mcpServers"]),
+                         {"the-librarian", "kata", "kenn-forge"})
+
     def test_setup_without_forge_binary_fails_when_the_saved_binary_is_gone(self):
         self.binary.unlink()
         with self.assertRaisesRegex(RuntimeError, "saved Forge binary"):
@@ -2941,6 +2958,14 @@ class AcceptanceTests(unittest.TestCase):
         self.assertIn("setup --forge-binary", output)
         (self.state / "forge-service.json").unlink()
         self.assertEqual(self.run_accept(home)[0], [])
+
+    def test_explicit_removal_with_service_markers_passes_dev_tools_config(self):
+        home = self.accepted_host()
+        local_env.json_write(self.state / "forge-service.json", {"unit": "engineer-forge.service"}, replace=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            local_env.setup(self.corpus, None, without_dev_tools=True)
+        failures, output = self.run_accept(home)
+        self.assertNotIn("dev-tools-config", failures, output)
 
     def test_host_without_dev_tools_needs_only_agentsview_and_github_is_optional(self):
         home = self.accepted_host()

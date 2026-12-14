@@ -31,6 +31,14 @@ export type Association =
 	| { state: "missing"; others: number }
 	| { state: "unreadable"; reason: string };
 
+// A listed target is this PR when its URL matches. A target with no URL (provider metadata
+// unavailable) matches only on the same repository and number: numbers repeat across repositories.
+function sameTarget(item: any, pr: PrRef): boolean {
+	if (item?.url) return item.url === pr.url;
+	const same = (a: unknown, b: string) => String(a ?? "").toLowerCase() === b.toLowerCase();
+	return item?.number === pr.number && same(item?.repo?.owner, pr.owner) && same(item?.repo?.name, pr.repo);
+}
+
 /** Reads the workspace targets Forge reports and looks for this PR. Never throws. */
 export async function readAssociation(workspaceId: string, pr: PrRef, tries = 3, delayMs = readBackDelayMs()): Promise<Association> {
 	let outcome: Association = { state: "unreadable", reason: "not attempted" };
@@ -47,7 +55,7 @@ export async function readAssociation(workspaceId: string, pr: PrRef, tries = 3,
 			const payload: any = await response.json();
 			const targets: any[] = Array.isArray(payload?.targets) ? payload.targets : [];
 			const prs = targets.filter((item) => item?.type === "pr");
-			const hit = prs.find((item) => item?.url === pr.url || (item?.number === pr.number && !item?.url));
+			const hit = prs.find((item) => sameTarget(item, pr));
 			if (hit) return { state: "linked", source: String(hit.source ?? "unknown"), url: String(hit.url || pr.url) };
 			outcome = { state: "missing", others: prs.length };
 		} catch (error: any) {
@@ -71,7 +79,7 @@ export function associationNote(pr: PrRef, workspaceId: string, result: Associat
 	lines.push(`NOT verified: ${why}`);
 	if (toolsAvailable) {
 		lines.push(
-			`Register it with \`${ADD_TARGET_TOOL}\` (workspace_id ${workspaceId}, item {type: "pr", owner: "${pr.owner}", name: "${pr.repo}", number: ${pr.number}}), then read it back with \`${LIST_TARGETS_TOOL}\`.`,
+			`Register it with \`${ADD_TARGET_TOOL}\` (workspace_id ${workspaceId}, url "${pr.url}", item {type: "pr", owner: "${pr.owner}", name: "${pr.repo}", number: ${pr.number}}), then read it back with \`${LIST_TARGETS_TOOL}\`.`,
 		);
 	} else {
 		lines.push(
@@ -97,6 +105,6 @@ export async function prAssociationNote(
 	const workspaceId = workspaceIdFrom(readOverrideFile(cwd)?.content ?? "");
 	if (!pr || !workspaceId) return null;
 	const result = await readAssociation(workspaceId, pr);
-	const toolsAvailable = toolNames === null || toolNames.includes(LIST_TARGETS_TOOL);
+	const toolsAvailable = toolNames === null || [LIST_TARGETS_TOOL, ADD_TARGET_TOOL].every((name) => toolNames.includes(name));
 	return associationNote(pr, workspaceId, result, toolsAvailable);
 }

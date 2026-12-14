@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Starts one fresh Pi SDK client on AGENT_DIR/mcp.json and lists the Kata and
-// Forge MCP tools it can actually call, so an HTTP answer from Forge is never
+// Forge MCP tools it can actually call (callable, not merely registered), so an HTTP answer from Forge is never
 // mistaken for tool discovery. Makes no model request and calls no tool.
 // usage: node verify-forge-tools.mjs PI_EXECUTABLE AGENT_DIR
 // Prints JSON: {"tools": [...], "missing": [...]}; exits 1 when a required tool is missing.
@@ -44,7 +44,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     // MCP servers connect in the background; poll until every required tool is callable.
     const deadline = Date.now() + 30_000;
     do {
-      names = session.getAllTools().map((tool) => tool.name).filter((name) => name.startsWith("mcp__"));
+      // getAllTools() also lists hidden and withdrawn definitions; only callable names count.
+      names = session.getCallableToolNames().filter((name) => name.startsWith("mcp__"));
       if (!missingTools(names).length) break;
       await new Promise((resolve) => setTimeout(resolve, 200));
     } while (Date.now() < deadline);

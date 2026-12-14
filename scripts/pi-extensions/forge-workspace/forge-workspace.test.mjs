@@ -1132,9 +1132,29 @@ test("a PR Forge does not list tells the agent to register it and read it back, 
     expect(text).toContain("NOT verified");
     expect(text).toContain("not " + SYNTHETIC_PR);
     expect(text).toContain("mcp__kenn_forge__kenn_forge_add_workspace_target");
+    expect(text).toContain('url "' + SYNTHETIC_PR + '"');
     expect(text).toContain('owner: "example", name: "project", number: 42');
     expect(text).toContain("mcp__kenn_forge__kenn_forge_list_workspace_targets");
     expect(text).toContain("Do not push or run `gh pr create` again");
+});
+
+test("a URL-less target of another repository with the same number is not this PR", async () => {
+    const bare = (owner) => ({ id: 0, type: "pr", number: 42, url: "", state: "open", source: "tracked", unavailable: true, repo: { owner, name: "project" } });
+    workspaceTargets.body = { targets: [bare("other")], kata_available: true };
+    expect(await associationText(load(FORGE_TOOLS))).toContain("NOT verified");
+    workspaceTargets.body = { targets: [bare("Example")], kata_available: true };
+    expect(await associationText(load(FORGE_TOOLS))).toContain("Verified");
+    workspaceTargets.body = { targets: [{ ...bare("example"), repo: undefined }], kata_available: true };
+    expect(await associationText(load(FORGE_TOOLS))).toContain("NOT verified");
+});
+
+test("hidden or partial Forge target tools count as unavailable", async () => {
+    workspaceTargets.body = { targets: [], kata_available: true };
+    const hidden = (name) => ({ name, exposure: name.endsWith("list_workspace_targets") ? "hidden" : "direct" });
+    const h = {};
+    forgeWorkspaceExtension({ on: (n, fn) => { h[n] = fn; }, getAllTools: () => FORGE_TOOLS.map(hidden) });
+    expect(hintText(await prCreatedRaw(h))).toContain("not available in this Pi session");
+    expect(hintText(await prCreatedRaw(load([FORGE_TOOLS[0]])))).toContain("not available in this Pi session");
 });
 
 test("without the Forge target tools the note reports the PR URL as unverified and names the recovery", async () => {

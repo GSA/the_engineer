@@ -316,8 +316,16 @@ def dev_tools_installed(config=None):
     return "forge_binary" in config
 
 
+DEV_TOOLS_REMOVED_MARKER = "dev-tools-removed.json"
+
+
 def dev_tool_markers():
-    """Service markers that only a developer-tools install writes (Forge, Kata, roborev units)."""
+    """Service markers that show a developer-tools install lost its Forge binary by accident.
+
+    Empty after an explicit ``setup --without-dev-tools``, which records that choice.
+    """
+    if (STATE / DEV_TOOLS_REMOVED_MARKER).exists():
+        return []
     return [name for name in ("forge-service.json", "kata-service.json", "roborev-service.json")
             if (STATE / name).exists()]
 
@@ -755,6 +763,10 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
     for name in ("home", "runtime", "tmp", "logs", "secrets", "pi", "forge",
                  "roborev", "kata", "agentsview", "rtk"):
         private_dir(STATE / name)
+    if without_dev_tools:
+        json_write(STATE / DEV_TOOLS_REMOVED_MARKER, {"removed_by": "setup --without-dev-tools"}, replace=True)
+    elif forge_binary is not None:
+        (STATE / DEV_TOOLS_REMOVED_MARKER).unlink(missing_ok=True)
     seed_isolated_gitconfig(STATE / "home")
     verify_pi(config)
     if saved is not None:

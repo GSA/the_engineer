@@ -43,11 +43,14 @@ const SKILL_OVERRIDES: Record<string, string> = {
 	"finishing-a-development-branch": FINISHING_BRANCH_OVERRIDE,
 };
 
-// Tool names Pi has registered, or null when the host cannot list them (then nothing is claimed missing).
+// Names of the tools this session can reach (hidden or withdrawn ones excluded), or null when the
+// host cannot list them (then nothing is claimed missing).
 function registeredToolNames(pi: any): string[] | null {
 	try {
 		const tools = typeof pi?.getAllTools === "function" ? pi.getAllTools() : null;
-		return Array.isArray(tools) ? tools.map((tool: any) => String(tool?.name ?? "")) : null;
+		return Array.isArray(tools)
+			? tools.filter((tool: any) => tool?.exposure !== "hidden").map((tool: any) => String(tool?.name ?? ""))
+			: null;
 	} catch {
 		return null;
 	}

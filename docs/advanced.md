@@ -315,7 +315,8 @@ that named no Forge binary on an older checkout). Recover in this order:
    (add your usual Librarian flags). It restores only the missing `kata` and
    `kenn-forge` entries at the saved port offset and keeps every other server.
    A rerun with no `--forge-binary` keeps the saved binary; `--without-dev-tools`
-   is the only way to remove them.
+   is the only way to remove them (it records the choice, so `accept` does not
+   flag it as drift).
 3. Restart Pi, then run `node scripts/verify-forge-tools.mjs
    <pi_executable from .local/environment/environment.json>
    .local/environment/pi`. It must print an empty `missing` list.
