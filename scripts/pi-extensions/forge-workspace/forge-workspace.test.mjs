@@ -1269,3 +1269,33 @@ test("git -C points the ruff check at that repository", async () => {
     expect((await bashCall(load(), "git -C other push")).outcome.block).toBe(true);
     expect(calls()[0].cwd).toContain("other");
 });
+
+test("every repository a command pushes is checked, not just the first", async () => {
+    const first = join(cwd, "repo-a");
+    const second = join(cwd, "repo-b");
+    for (const dir of [first, second]) {
+        mkdirSync(dir);
+        execFileSync("git", ["init", "-q", "-b", "feature-b", dir]);
+        writeFileSync(join(dir, "ruff.toml"), 'select = ["F"]\n');
+    }
+    // ruff fails only where a marker file exists
+    const bin = join(cwd, "ruffbin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "ruff"), `#!${process.execPath}
+import { existsSync } from "node:fs";
+if (existsSync("bad")) { console.log("F401 in " + process.cwd()); process.exit(1); }
+`, { mode: 0o700 });
+    process.env.PATH = `${bin}:${saved.PATH}`;
+    writeFileSync(join(second, "bad"), "");
+    const { outcome } = await bashCall(load(), "git -C repo-a push && git -C repo-b push");
+    expect(outcome.block).toBe(true);
+    expect(outcome.reason).toContain("repo-b");
+    expect((await bashCall(load(), "git -C repo-a push")).outcome).toBeUndefined();
+});
+
+test("ENGINEER_DISABLE_RUFF_GATE=1 lets a failing push run", async () => {
+    const calls = ruffFixture();
+    process.env.ENGINEER_DISABLE_RUFF_GATE = "1";
+    expect((await bashCall(load(), "git push")).outcome).toBeUndefined();
+    expect(calls()).toHaveLength(0);
+});

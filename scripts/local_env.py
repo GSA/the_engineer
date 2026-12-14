@@ -520,6 +520,8 @@ def base_environment(roborev_executable=None):
     }
     if os.environ.get("ENGINEER_DISABLE_RTK", "").strip() == "1":
         env["ENGINEER_DISABLE_RTK"] = "1"  # the caller's opt-out reaches Pi
+    if os.environ.get("ENGINEER_DISABLE_RUFF_GATE", "").strip() == "1":
+        env["ENGINEER_DISABLE_RUFF_GATE"] = "1"  # the caller's opt-out reaches Pi
     env.update(network_environment())
     if PYDEPS_DIR.is_dir():
         existing_py = os.environ.get("PYTHONPATH", "").strip()
