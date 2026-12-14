@@ -37,8 +37,9 @@ List live work with `kata list --agent` or
 
 - `430a` (P2): upstream Forge support for explicit, evidence-backed Kata closure
   after a confirmed PR merge. The owner-review proposal is
-  `docs/upstream/forge-kata-closure-proposal.md`; nothing is implemented or
-  filed upstream until the owner answers its open questions.
+  `docs/upstream/forge-kata-closure-proposal.md`. The owner set the gate: PR
+  merge and a closed workspace. Nothing is implemented or filed upstream until
+  the owner answers the remaining open questions.
 - `8s8d` (P3): extract `engineer_context/seams.py` to `the_explorer`. The
   Medallion boundary docs are shipped. Once `the_explorer#p0yt` lands, mark the
   `seams` CLI/MCP surface an archived shim for one release, then remove it. Any Explorer
@@ -83,7 +84,7 @@ failure facts preserved) are in `context/tools.md#rtk-bash-output-compression`.
 
 - Kata closure is manual: `kata close` only after acceptance is met, with PR,
   commit or test evidence. Forge's Kata integration is read-only; `430a` tracks
-  explicit closure after a merge.
+  explicit closure once a PR is merged and its workspace is closed.
 - GitHub branch protection is enabled on `main` for `GSA/the_engineer` and
   `GSA/the_librarian` (`required_pull_request_reviews`, `enforce_admins`, no
   force-pushes or deletions, per `kt2r`), backed locally by the `pre-push`
