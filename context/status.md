@@ -32,6 +32,9 @@ List live work with `kata list --agent` or
 - `6cpv` (P1, `1.0`): 1.0 release notes (`docs/release/v1.0.0-release-notes.md`)
   drafted with `gemini-4-argon` (`pi-argon`) and reviewed by the owner; package
   and MCP server versions bumped to `1.0.0` for the `v1.0.0` tag.
+- `46ms` (P3): Windows desktop shortcuts on WSL (`./engineer install` creates
+  them, `uninstall` removes them); the shortcut script is shared with Pocket
+  Engineer (`windows/shortcuts.ps1`, pinned in `windows/shortcuts.source`).
 
 ### Post-1.0 backlog (`post-1.0`)
 
