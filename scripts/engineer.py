@@ -484,12 +484,22 @@ def doctor(args=None):
     return False
 
 
+def dashboard_links(dev_tools=None):
+    """The web UIs this install runs, as (key, name, url); the one list that text and shortcuts share."""
+    dev_tools = dev_tools_chosen() if dev_tools is None else dev_tools
+    agentsview = ("agentsview", "AgentsView", f"http://127.0.0.1:{local_env.AGENTSVIEW_PORT}/")
+    if not dev_tools:
+        return [agentsview]
+    return [("forge", "Forge", f"http://127.0.0.1:{local_env.FORGE_PORT}/"),
+            ("kata", "Kata", f"{local_env.KATA_URL}/kata"),
+            ("roborev", "roborev", f"http://127.0.0.1:{local_env.ROBOREV_WEB_PORT}/reviews"),
+            agentsview]
+
+
 def dashboards():
     if not dev_tools_chosen():
-        return f"AgentsView (your AI usage) http://127.0.0.1:{local_env.AGENTSVIEW_PORT}/"
-    return (f"Forge http://127.0.0.1:{local_env.FORGE_PORT}/ | Kata {local_env.KATA_URL}/kata | "
-            f"roborev http://127.0.0.1:{local_env.ROBOREV_WEB_PORT}/reviews | "
-            f"AgentsView http://127.0.0.1:{local_env.AGENTSVIEW_PORT}/")
+        return f"AgentsView (your AI usage) {dashboard_links()[0][2]}"
+    return " | ".join(f"{name} {url}" for _, name, url in dashboard_links())
 
 
 def start(args):
