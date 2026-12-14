@@ -18,6 +18,7 @@ import { prEvidenceNote } from "./pr-evidence.ts";
 import { humanOnlyPublication, writesPrDescription } from "./publication-guard.ts";
 import { recoveryHint } from "./recovery.ts";
 import { rtkRewrite } from "./rtk.ts";
+import { ruffPushFailure } from "./ruff-gate.ts";
 import {
 	REVIEW_LOOP_PROMPT,
 	actionable,
@@ -422,6 +423,13 @@ export default function forgeWorkspaceExtension(pi: any): void {
 			const blocked = await guardReviewBudget(command, ctx);
 			if (blocked) {
 				return blocked;
+			}
+			const lint = ruffPushFailure(command, ctx.cwd);
+			if (lint) {
+				return {
+					block: true,
+					reason: `\`ruff check\` fails, and CI would fail the same way. Fix these findings (\`ruff check --fix\` handles the fixable ones), commit the fix, then push again:\n${lint}`,
+				};
 			}
 			const compact = rtkRewrite(command);
 			if (compact) {
