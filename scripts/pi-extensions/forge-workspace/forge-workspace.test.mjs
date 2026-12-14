@@ -19,6 +19,7 @@ let contextRequests;
 let summaryRequests;
 let summaryAuth;
 let summaryResponse;
+let workspaceTargets;
 const saved = { ...process.env };
 const savedArgv = [...process.argv];
 
@@ -32,6 +33,7 @@ beforeEach(() => {
     summaryRequests = [];
     summaryAuth = [];
     summaryResponse = { status: 200, text: "" };
+    workspaceTargets = { status: 200, body: { targets: [], kata_available: true } };
     cwd = mkdtempSync(join(tmpdir(), "forge-ext-"));
     writeFileSync(join(cwd, "AGENTS.override.md"), "- Workspace ID: `ws1`\n");
     execFileSync("git", ["init", "-q", "-b", "feature-a", cwd]);
@@ -46,6 +48,11 @@ beforeEach(() => {
                     { choices: [{ message: { content: summaryResponse.text } }], usage: { prompt_tokens: 120, completion_tokens: 30 } },
                     { status: summaryResponse.status },
                 );
+            }
+            if (path.endsWith("/workspaces/ws1/targets")) {
+                workspaceTargets.reads = (workspaceTargets.reads ?? 0) + 1;
+                const next = workspaceTargets.sequence?.length ? workspaceTargets.sequence.shift() : workspaceTargets.body;
+                return Response.json(next, { status: workspaceTargets.status });
             }
             if (path.endsWith("/workspaces/ws1/runtime")) {
                 return Response.json({ sessions: runtimeSessions });
@@ -68,6 +75,7 @@ beforeEach(() => {
         },
     });
 
+    process.env.ENGINEER_FORGE_READBACK_DELAY_MS = "0";
     delete process.env.KENN_FORGE_RUNTIME_SESSION_KEY;
     delete process.env.PI_SUBAGENT_EXTENSION_BINDINGS;
     delete process.env.PI_SUBAGENT_CHILD;
@@ -299,9 +307,12 @@ function makeCtx({ saved = true, mode = "tui", id = "sess-1", confirm } = {}) {
     };
 }
 
-function load() {
+function load(tools) {
     const handlers = {};
-    forgeWorkspaceExtension({ on: (name, fn) => { handlers[name] = fn; } });
+    forgeWorkspaceExtension({
+        on: (name, fn) => { handlers[name] = fn; },
+        ...(tools ? { getAllTools: () => tools.map((name) => ({ name })) } : {}),
+    });
     return handlers;
 }
 
@@ -932,10 +943,16 @@ function evidenceFixture({ meta = {}, labels = [], classify = { base: "origin/ma
     process.env.ENGINEER_RUNTIME_ROOT = root;
     process.env.KATA_REF = "example#abcd";
 }
-const prCreated = (h, command = "gh pr create --fill", isError = false) => h.tool_result({
+const prCreatedRaw = (h, command = "gh pr create --fill", isError = false) => h.tool_result({
     toolName: "bash", toolCallId: "p1", isError, input: { command },
     content: [{ type: "text", text: "https://github.com/example/project/pull/42\n" }],
 }, makeCtx({ mode: "print" }));
+// The evidence hook's note only; the association read-back has its own tests below.
+const prCreated = async (h, command, isError) => {
+    const out = await prCreatedRaw(h, command, isError);
+    const parts = (out?.content ?? []).filter((part) => !part.text.includes("## Forge PR association"));
+    return out && parts.length > 1 ? { ...out, content: parts } : undefined;
+};
 
 test("PR creation for a Jira-sourced task names the walkthrough to capture and publish", async () => {
     evidenceFixture({ meta: { "jira.key": "SYN-7" } });
@@ -1089,4 +1106,78 @@ test("a rewrite that would introduce a gated command is discarded", async () => 
 test("a failing or hanging rtk leaves the command untouched", async () => {
     rtkFixture({ rewrite: () => { throw new Error("boom"); } });
     expect((await bashCall(load(), "git status")).input.command).toBe("git status");
+});
+
+// After `gh pr create` in a Forge workspace the extension reads the workspace targets back and
+// says whether Forge links the PR; a missing link or missing tools never invites republishing.
+const SYNTHETIC_PR = "https://github.com/example/project/pull/42";
+const FORGE_TOOLS = [
+    "mcp__kenn_forge__kenn_forge_list_workspace_targets",
+    "mcp__kenn_forge__kenn_forge_add_workspace_target",
+];
+const associationText = async (h, command = "gh pr create --fill") =>
+    hintText(await prCreatedRaw(h, command));
+const linkedTarget = (source) => ({ id: 0, type: "pr", number: 42, url: SYNTHETIC_PR, state: "open", source, unavailable: false });
+
+test("a PR the workspace lists is reported as verified with its link source", async () => {
+    workspaceTargets.body = { targets: [linkedTarget("branch")], kata_available: true };
+    const text = await associationText(load(FORGE_TOOLS));
+    expect(text).toContain("Verified: Forge workspace ws1 lists " + SYNTHETIC_PR + " (source: branch)");
+    expect(text).not.toContain("NOT verified");
+});
+
+test("a PR Forge does not list tells the agent to register it and read it back, not to republish", async () => {
+    workspaceTargets.body = { targets: [{ ...linkedTarget("branch"), number: 7, url: "https://github.com/example/project/pull/7" }], kata_available: true };
+    const text = await associationText(load(FORGE_TOOLS));
+    expect(text).toContain("NOT verified");
+    expect(text).toContain("not " + SYNTHETIC_PR);
+    expect(text).toContain("mcp__kenn_forge__kenn_forge_add_workspace_target");
+    expect(text).toContain('owner: "example", name: "project", number: 42');
+    expect(text).toContain("mcp__kenn_forge__kenn_forge_list_workspace_targets");
+    expect(text).toContain("Do not push or run `gh pr create` again");
+});
+
+test("without the Forge target tools the note reports the PR URL as unverified and names the recovery", async () => {
+    workspaceTargets.body = { targets: [], kata_available: true };
+    const text = await associationText(load(["bash", "read"]));
+    expect(text).toContain("NOT verified");
+    expect(text).toContain("not available in this Pi session");
+    expect(text).toContain("Report the PR URL " + SYNTHETIC_PR);
+    expect(text).toContain("local_env.py setup");
+    expect(text).toContain("Do not republish");
+    expect(text).not.toContain("Register it with");
+});
+
+test("an unreadable Forge is reported as unverified and never throws", async () => {
+    workspaceTargets = { status: 500, body: {} };
+    const text = await associationText(load(FORGE_TOOLS));
+    expect(text).toContain("NOT verified");
+    expect(text).toContain("could not be read");
+    expect(text).toContain("HTTP 500");
+});
+
+test("the read-back retries until Forge links the branch PR", async () => {
+    workspaceTargets.sequence = [{ targets: [], kata_available: true }, { targets: [linkedTarget("branch")], kata_available: true }];
+    const text = await associationText(load(FORGE_TOOLS));
+    expect(workspaceTargets.reads).toBe(2);
+    expect(text).toContain("Verified");
+});
+
+test("the association note is skipped outside a workspace, for other commands and when no PR URL printed", async () => {
+    const h = load(FORGE_TOOLS);
+    expect(await prCreatedRaw(h, "gh pr edit 42 --body x")).toBeUndefined();
+    expect(await prCreatedRaw(h, "echo gh pr create")).toBeUndefined();
+    const noUrl = await h.tool_result({ toolName: "bash", toolCallId: "p2", input: { command: "gh pr create --fill" },
+        content: [{ type: "text", text: "created" }] }, makeCtx({ mode: "print" }));
+    expect(noUrl).toBeUndefined();
+    rmSync(join(cwd, "AGENTS.override.md"));
+    expect(await prCreatedRaw(load(FORGE_TOOLS))).toBeUndefined();
+});
+
+test("the finishing prompt verifies the PR link and reports an unverified one without republishing", () => {
+    for (const text of [FORGE_WORKSPACE_SECTION, FINISHING_BRANCH_OVERRIDE]) {
+        expect(text).toContain("kenn_forge_list_workspace_targets");
+        expect(text).toContain("unverified");
+    }
+    expect(FINISHING_BRANCH_OVERRIDE).toContain("do not republish");
 });
