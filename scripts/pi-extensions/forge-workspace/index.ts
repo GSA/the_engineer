@@ -13,6 +13,7 @@ import {
 } from "./forge-api.ts";
 import { extractResultText, summarizePrWithGemini } from "./pr-summary.ts";
 import { BRAINSTORMING_OVERRIDE, FINISHING_BRANCH_OVERRIDE, FORGE_WORKSPACE_SECTION, WRITING_PLANS_OVERRIDE } from "./prompts.ts";
+import { prAssociationNote } from "./pr-association.ts";
 import { prEvidenceNote } from "./pr-evidence.ts";
 import { humanOnlyPublication, writesPrDescription } from "./publication-guard.ts";
 import { recoveryHint } from "./recovery.ts";
@@ -41,6 +42,19 @@ const SKILL_OVERRIDES: Record<string, string> = {
 	"writing-plans": WRITING_PLANS_OVERRIDE,
 	"finishing-a-development-branch": FINISHING_BRANCH_OVERRIDE,
 };
+
+// Names of the tools this session can reach (hidden or withdrawn ones excluded), or null when the
+// host cannot list them (then nothing is claimed missing).
+function registeredToolNames(pi: any): string[] | null {
+	try {
+		const tools = typeof pi?.getAllTools === "function" ? pi.getAllTools() : null;
+		return Array.isArray(tools)
+			? tools.filter((tool: any) => tool?.exposure !== "hidden").map((tool: any) => String(tool?.name ?? ""))
+			: null;
+	} catch {
+		return null;
+	}
+}
 
 export default function forgeWorkspaceExtension(pi: any): void {
 	const budgets = createBudgetStore();
@@ -503,9 +517,20 @@ export default function forgeWorkspaceExtension(pi: any): void {
 			}
 		}
 		if (event?.toolName === "bash" && !event?.isError && typeof event?.input?.command === "string" && !isSubagentProcess()) {
-			const note = prEvidenceNote(event.input.command, extractResultText(event), ctx.cwd);
-			if (note) {
-				return { content: [...(Array.isArray(event.content) ? event.content : []), { type: "text", text: note }] };
+			const output = extractResultText(event);
+			const notes = [
+				prEvidenceNote(event.input.command, output, ctx.cwd),
+				isForgeWorkspace(ctx.cwd)
+					? await prAssociationNote(event.input.command, output, ctx.cwd, registeredToolNames(pi))
+					: null,
+			].filter((note): note is string => Boolean(note));
+			if (notes.length) {
+				return {
+					content: [
+						...(Array.isArray(event.content) ? event.content : []),
+						...notes.map((text) => ({ type: "text", text })),
+					],
+				};
 			}
 		}
 		if (event?.isError) {

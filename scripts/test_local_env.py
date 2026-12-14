@@ -398,11 +398,93 @@ class LocalEnvironmentTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             local_env.setup(self.corpus, self.binary)
             self.assertTrue((self.state / "pi/extensions/forge-workspace").is_dir())
-            local_env.setup(self.corpus, None)
+            local_env.setup(self.corpus, None, without_dev_tools=True)
         self.assertNotIn("forge_binary", json.loads((self.state / "environment.json").read_text()))
         self.assertEqual(set(json.loads((self.state / "pi/mcp.json").read_text())["mcpServers"]),
                          {"the-librarian"})
         self.assertFalse((self.state / "pi/extensions/forge-workspace").exists())
+
+    def test_setup_without_forge_binary_keeps_the_saved_developer_tools(self):
+        """A rerun that names no Forge binary (for example to rebind a Librarian) is not a removal."""
+        patch.object(local_env, "RUNTIME_ROOT", local_env.ROOT).start()
+        before = {name: (self.state / name).read_bytes()
+                  for name in ("environment.json", "pi/mcp.json")}
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            local_env.setup(self.corpus, None)
+        self.assertEqual({name: (self.state / name).read_bytes() for name in before}, before)
+        self.assertIn("forge_binary", json.loads((self.state / "environment.json").read_text()))
+        self.assertEqual(set(json.loads((self.state / "pi/mcp.json").read_text())["mcpServers"]),
+                         {"the-librarian", "kata", "kenn-forge"})
+        self.assertTrue((self.state / "pi/extensions/forge-workspace/index.ts").is_file())
+        self.assertNotIn("removed", output.getvalue())
+
+    def test_setup_rerun_restores_dropped_pi_bindings_and_keeps_operator_servers(self):
+        patch.object(local_env, "RUNTIME_ROOT", local_env.ROOT).start()
+        path = self.state / "pi/mcp.json"
+        mcp = json.loads(path.read_text())
+        operator = {"command": "/opt/tool", "args": ["--x"], "exposure": "direct"}
+        servers = {name: value for name, value in mcp["mcpServers"].items()
+                   if name not in local_env.DEV_TOOL_MCP_SERVERS}
+        local_env.json_write(path, {**mcp, "mcpServers": {**servers, "operator": operator}}, replace=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            local_env.setup(self.corpus, None)
+        restored = json.loads(path.read_text())["mcpServers"]
+        self.assertEqual(set(restored), {"the-librarian", "operator", "kata", "kenn-forge"})
+        self.assertEqual(restored["operator"], operator)
+
+    def test_setup_restores_pi_bindings_at_the_saved_port_offset(self):
+        patch.object(local_env, "RUNTIME_ROOT", local_env.ROOT).start()
+        patch.object(local_env, "FORGE_MCP_PORT", 19092).start()
+        path = self.state / "pi/mcp.json"
+        mcp = json.loads(path.read_text())
+        mcp["mcpServers"].pop("kenn-forge")
+        local_env.json_write(path, mcp, replace=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            local_env.setup(self.corpus, None)
+        self.assertEqual(json.loads(path.read_text())["mcpServers"]["kenn-forge"]["url"],
+                         "http://127.0.0.1:19092/mcp")
+
+    def test_setup_rejects_a_forge_binary_together_with_without_dev_tools(self):
+        with self.assertRaisesRegex(RuntimeError, "without-dev-tools"):
+            local_env.setup(self.corpus, self.binary, without_dev_tools=True)
+
+    def test_setup_without_forge_binary_refuses_a_drifted_environment_with_service_markers(self):
+        """The 2026-12 drift: no saved binary, Forge unit installed, Pi's Kata and Forge tools gone."""
+        patch.object(local_env, "RUNTIME_ROOT", local_env.ROOT).start()
+        path = self.state / "environment.json"
+        drifted = {key: value for key, value in json.loads(path.read_text()).items() if key != "forge_binary"}
+        local_env.json_write(path, drifted, replace=True)
+        local_env.json_write(self.state / "forge-service.json", {"unit": "engineer-forge.service"}, replace=True)
+        before = (self.state / "pi/mcp.json").read_bytes()
+        with self.assertRaisesRegex(RuntimeError, "--forge-binary PATH"):
+            local_env.setup(self.corpus, None)
+        self.assertEqual((self.state / "pi/mcp.json").read_bytes(), before)
+        with contextlib.redirect_stdout(io.StringIO()):
+            local_env.setup(self.corpus, self.binary)
+            local_env.setup(self.corpus, None)
+        self.assertIn("forge_binary", json.loads(path.read_text()))
+
+    def test_explicit_removal_with_service_markers_is_not_drift_and_is_undone_by_a_forge_binary(self):
+        patch.object(local_env, "RUNTIME_ROOT", local_env.ROOT).start()
+        home = self.root / "accept-home"
+        for name in ("forge-service.json", "kata-service.json", "roborev-service.json"):
+            local_env.json_write(self.state / name, {"unit": name}, replace=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            local_env.setup(self.corpus, None, without_dev_tools=True)
+            local_env.setup(self.corpus, None)
+        self.assertNotIn("forge_binary", json.loads((self.state / "environment.json").read_text()))
+        self.assertEqual(set(json.loads((self.state / "pi/mcp.json").read_text())["mcpServers"]), {"the-librarian"})
+        self.assertEqual(local_env.dev_tool_markers(), [])
+        with contextlib.redirect_stdout(io.StringIO()):
+            local_env.setup(self.corpus, self.binary)
+        self.assertFalse((self.state / local_env.DEV_TOOLS_REMOVED_MARKER).exists())
+        self.assertEqual(set(json.loads((self.state / "pi/mcp.json").read_text())["mcpServers"]),
+                         {"the-librarian", "kata", "kenn-forge"})
+
+    def test_setup_without_forge_binary_fails_when_the_saved_binary_is_gone(self):
+        self.binary.unlink()
+        with self.assertRaisesRegex(RuntimeError, "saved Forge binary"):
+            local_env.setup(self.corpus, None)
 
     def test_setup_refuses_an_environment_without_the_engineer_unit_prefix(self):
         path = self.state / "environment.json"
@@ -2865,10 +2947,30 @@ class AcceptanceTests(unittest.TestCase):
         self.assertIn("set-key", output)
         self.assertIn("gh-local.py auth login", output)
 
+    def test_drifted_environment_without_a_saved_forge_binary_fails_acceptance(self):
+        home = self.accepted_host()
+        path = self.state / "environment.json"
+        local_env.json_write(path, {key: value for key, value in json.loads(path.read_text()).items()
+                                    if key != "forge_binary"}, replace=True)
+        local_env.json_write(self.state / "forge-service.json", {"unit": "engineer-forge.service"}, replace=True)
+        failures, output = self.run_accept(home)
+        self.assertEqual(failures, ["dev-tools-config"], output)
+        self.assertIn("setup --forge-binary", output)
+        (self.state / "forge-service.json").unlink()
+        self.assertEqual(self.run_accept(home)[0], [])
+
+    def test_explicit_removal_with_service_markers_passes_dev_tools_config(self):
+        home = self.accepted_host()
+        local_env.json_write(self.state / "forge-service.json", {"unit": "engineer-forge.service"}, replace=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            local_env.setup(self.corpus, None, without_dev_tools=True)
+        failures, output = self.run_accept(home)
+        self.assertNotIn("dev-tools-config", failures, output)
+
     def test_host_without_dev_tools_needs_only_agentsview_and_github_is_optional(self):
         home = self.accepted_host()
         with contextlib.redirect_stdout(io.StringIO()):
-            local_env.setup(self.corpus, None)
+            local_env.setup(self.corpus, None, without_dev_tools=True)
         (self.state / "gh/hosts.yml").unlink()
         shutil.rmtree(home / ".local/bin")
         for name in ("managed_kata", "managed_roborev", "managed_forge"):

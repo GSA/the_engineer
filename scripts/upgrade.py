@@ -383,7 +383,8 @@ def local_env_command(*args):
 
 
 def setup_command(config):
-    command = local_env_command("setup", "--forge-binary", config["forge_binary"])
+    command = local_env_command("setup", *(("--forge-binary", config["forge_binary"])
+                                           if config.get("forge_binary") else ("--without-dev-tools",)))
     for key in ("corpus", "librarian_executable", "librarian_reader", "librarian_root",
                 "librarian_selection", "librarian_mcp_name"):
         if config.get(key):

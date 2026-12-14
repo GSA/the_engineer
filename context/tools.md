@@ -54,6 +54,16 @@ the private `pi/AGENTS.md`. Check which policy coder and roborev review Pi load 
 scripts/local_env.py verify-pi-policy [--cwd PATH]` (see
 `context/engineering-workflow.md#loaded-policy-by-surface`).
 
+`setup` without `--forge-binary` keeps the saved Forge binary (and so Pi's `kata` and
+`kenn-forge` MCP entries); `--without-dev-tools` removes them, and the installer and
+`scripts/upgrade.py` pass the matching flag. `accept` fails `dev-tools-config` when Forge
+service markers exist but `environment.json` records no binary. `node
+scripts/verify-forge-tools.mjs PI_EXECUTABLE AGENT_DIR` proves a fresh Pi client can call the
+Kata and Forge target tools. After `gh pr create` the Forge workspace extension
+(`pr-association.ts`) reads the workspace targets and appends a `Forge PR association` note
+(Verified or NOT verified, never a republish); recovery is in
+`docs/advanced.md#forge-pr-association`.
+
 Check a Forge Kata workspace's task, Pi, AgentsView and roborev linkage with
 `python3 scripts/local_env.py verify-handoff WORKSPACE_ID [--commit SHA]`.
 Linkage is joined by Kata issue UID, worktree path, branch, Pi session ID and
@@ -191,7 +201,7 @@ adversarial pairing via `--review-model`:
   `pre-push`) in each repo's `.git/hooks/`. Global `core.hooksPath` and Copilot
   CLI's `~/.copilot/hooks/agenthook.json` remain unset/removed to prevent
   recursive review loops.
-- Forge workspace execution (`scripts/pi-extensions/forge-workspace/`, modules: `index.ts` hooks, `prompts.ts`, `shell.ts` tokenizer, `publication-guard.ts` PR-merge gate, `roborev-budget.ts`, `pr-summary.ts`, `recovery.ts`, `subagents.ts`, `superpowers.ts` skill-name and bootstrap-marker matching, `forge-api.ts`; installed as a directory by `install_forge_extension()`):
+- Forge workspace execution (`scripts/pi-extensions/forge-workspace/`, modules: `index.ts` hooks, `prompts.ts`, `shell.ts` tokenizer, `publication-guard.ts` PR-merge gate, `roborev-budget.ts`, `pr-summary.ts`, `pr-association.ts` (post-publication Forge link read-back), `recovery.ts`, `subagents.ts`, `superpowers.ts` skill-name and bootstrap-marker matching, `forge-api.ts`; installed as a directory by `install_forge_extension()`):
   - Skill overrides key on the `name:` in a read `SKILL.md`'s frontmatter, not a path suffix; `scripts/test_drift.py` fails when the pinned Superpowers submodule's bootstrap marker or overridden skill names differ from this extension's copy. `local_env.py list-models` warns about discovered models whose family `usai_model_family` cannot classify; `llama` is classified but deliberately not adversarial-eligible (pinned by a test).
   - Preserves `KENN_FORGE_RUNTIME_SESSION_KEY` across `scripts/pi-local.py` (with API fallback by workspace ID) so Forge tracks live Pi session activity.
   - Reports lifecycle to Forge's native Pi hook profile (`/api/v1/agent-hooks/pi`), so Forge resumes a saved conversation with `pi --session <id>`; workspace context still comes from the Claude `SessionStart` renderer without a runtime key. Only interactive (`tui`) sessions with a saved session file report; earlier events are held until Pi saves the file. Reports post in order.

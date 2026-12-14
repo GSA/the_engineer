@@ -79,4 +79,4 @@ jobs:
         with:
           bun-version: "1.4.4"
       - name: bun test
-        run: bun test scripts/audit-compare.test.mjs scripts/pi-extensions
+        run: bun test scripts/audit-compare.test.mjs scripts/verify-forge-tools.test.mjs scripts/pi-extensions

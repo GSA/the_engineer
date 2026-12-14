@@ -710,6 +710,7 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(commands[2], ["bash", "scripts/build.sh", "agentsview"])
         setup = next(command for command in commands if "setup" in command)
         self.assertNotIn("--forge-binary", setup)
+        self.assertIn("--without-dev-tools", setup)
         self.assertEqual([command[-1] for command in commands if command[-1].endswith("-service")],
                          ["install-agentsview-service"])
         self.assertFalse(any(command[0] == str(self.root / "kata/kata") for command in commands))

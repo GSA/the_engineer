@@ -18,6 +18,7 @@ maintainer operations. Pinned versions: Pi `1.8.0`
 - [Optional: connect a Librarian instance](#optional-connect-a-librarian-instance)
 - [Optional: task-bound business evidence and seams](#optional-task-bound-business-evidence-and-seams)
 - [Host checks and diagnostics](#host-checks-and-diagnostics)
+- [Forge PR association](#forge-pr-association)
 - [Bash output compression (RTK)](#bash-output-compression-rtk)
 - [Configuration reference](#configuration-reference)
 - [Maintenance](#maintenance)
@@ -285,10 +286,44 @@ uses the configured `limits.timeout_seconds` as its time budget.
 - `python3 scripts/local_env.py verify-handoff WORKSPACE_ID [--commit SHA]` —
   verifies a Forge Kata workspace end to end across Forge, AgentsView, and
   roborev.
+- `node scripts/verify-forge-tools.mjs PI_EXECUTABLE AGENT_DIR` — starts one
+  fresh Pi client on `AGENT_DIR/mcp.json` and lists the Kata and Forge MCP tools
+  it can call (no model request). Exit 1 names each missing tool.
 - `python3 scripts/tool-health.py` — checks Kata reachability, `.kata.toml`
   binding, and Librarian index freshness.
 - `python3 scripts/tool-failures.py --pi DIR --copilot DIR` — summarizes the
   most common failed tool calls across session logs (`context/tool-failures.md`).
+
+## Forge PR association
+
+Forge links the PR of a workspace branch to the workspace by itself. Pi needs
+the `kata` and `kenn-forge` MCP tools to register or read back anything else.
+After `gh pr create` in a Forge workspace, Pi reads the workspace targets from
+Forge and adds a `Forge PR association` note to the result: `Verified` with the
+link source, or `NOT verified`. An unverified link does not trigger a second
+push or `gh pr create`. The agent reports the PR URL and that the workspace link
+is unverified.
+
+If the note says the Forge target tools are not available, Pi's `mcp.json` has
+lost the `kata` and `kenn-forge` entries (for example after a `setup` rerun
+that named no Forge binary on an older checkout). Recover in this order:
+
+1. `python3 scripts/local_env.py accept`. A `FAIL dev-tools-config` line means
+   `environment.json` records no Forge binary although the Forge service is
+   installed. A `FAIL mcp` line means an entry is missing or not connected.
+2. `python3 scripts/local_env.py setup --forge-binary <checkout>/forge/kenn-forge`
+   (add your usual Librarian flags). It restores only the missing `kata` and
+   `kenn-forge` entries at the saved port offset and keeps every other server.
+   A rerun with no `--forge-binary` keeps the saved binary; `--without-dev-tools`
+   is the only way to remove them (it records the choice, so `accept` does not
+   flag it as drift).
+3. Restart Pi, then run `node scripts/verify-forge-tools.mjs
+   <pi_executable from .local/environment/environment.json>
+   .local/environment/pi`. It must print an empty `missing` list.
+
+An existing PR the workspace does not list is registered with
+`kenn_forge_add_workspace_target` and read back with
+`kenn_forge_list_workspace_targets`. Do not recreate closed PRs or workspaces.
 
 ## Bash output compression (RTK)
 

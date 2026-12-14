@@ -710,7 +710,7 @@ def install(checkout, corpus, choice, librarian_executable=None,
         provision_native_kata_client(checkout, url=environment.KATA_URL)
     command = [sys.executable, str(checkout / "scripts/local_env.py")]
     print("\nCreating missing private configuration; existing settings are preserved...")
-    setup_command = [*command, "setup", *(["--forge-binary", str(forge)] if dev_tools else [])]
+    setup_command = [*command, "setup", *(["--forge-binary", str(forge)] if dev_tools else ["--without-dev-tools"])]
     if corpus is not None:
         setup_command.extend(["--corpus", str(corpus)])
     if librarian_executable is not None:
