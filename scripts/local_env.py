@@ -316,6 +316,12 @@ def dev_tools_installed(config=None):
     return "forge_binary" in config
 
 
+def dev_tool_markers():
+    """Service markers that only a developer-tools install writes (Forge, Kata, roborev units)."""
+    return [name for name in ("forge-service.json", "kata-service.json", "roborev-service.json")
+            if (STATE / name).exists()]
+
+
 def installed_services(config=None):
     return ACCEPT_SERVICES if dev_tools_installed(config) else ("agentsview",)
 
@@ -674,12 +680,33 @@ def check_librarian_binding(corpus, executable=None, reader=None, root=None, sel
 
 
 def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None,
-          librarian_root=None, librarian_selection=None, librarian_mcp_name=None):
+          librarian_root=None, librarian_selection=None, librarian_mcp_name=None,
+          without_dev_tools=False):
     """Create missing private settings; ``corpus=None`` installs without a Librarian binding.
 
-    ``forge_binary=None`` installs without the developer tools (Forge, Kata and roborev).
+    ``forge_binary=None`` keeps the developer tools (Forge, Kata and roborev) an earlier setup
+    recorded, so a rerun that only rebinds a Librarian never drops them. A fresh install without
+    them passes ``forge_binary=None``; removing them from an existing install needs
+    ``without_dev_tools=True``.
     """
     explicit_mcp_name = validate_librarian_mcp_name(librarian_mcp_name)
+    if forge_binary is not None and without_dev_tools:
+        raise RuntimeError("--forge-binary and --without-dev-tools contradict each other; pass one")
+    if forge_binary is None and not without_dev_tools:
+        try:
+            saved_binary = json.loads(private_read(STATE / "environment.json")).get("forge_binary")
+        except FileNotFoundError:
+            saved_binary = None
+        if saved_binary is None and dev_tool_markers():
+            raise RuntimeError(
+                "developer-tool services are installed here but no Forge binary is saved; pass "
+                "--forge-binary PATH (<checkout>/forge/kenn-forge) to restore Kata and Forge in Pi, "
+                "or --without-dev-tools to remove them")
+        if saved_binary is not None:
+            forge_binary = Path(saved_binary)
+            if not forge_binary.is_file() or not os.access(forge_binary, os.R_OK):
+                raise RuntimeError(f"saved Forge binary is missing: {forge_binary}; rerun setup with "
+                                   "--forge-binary PATH, or --without-dev-tools to remove the developer tools")
     if forge_binary is not None:
         forge_binary = forge_binary.resolve()
         if not forge_binary.is_file() or not os.access(forge_binary, os.R_OK):
@@ -2777,11 +2804,21 @@ def accept(home=None, repos=()):
     def service(name):
         return lambda: globals()[f"managed_{name}"](required=True)
 
+    def dev_tools_config():
+        if dev_tools_installed(settings(create=False)):
+            return
+        markers = dev_tool_markers()
+        if markers:
+            raise RuntimeError(
+                f"{', '.join(markers)} exist but environment.json records no Forge binary, so Pi "
+                f"has no kata or kenn-forge tools; run {command} setup --forge-binary "
+                f"{RUNTIME_ROOT / 'forge/kenn-forge'}")
+
     try:
         dev_tools = dev_tools_installed(settings(create=False))
     except (OSError, ValueError, RuntimeError):
         dev_tools = True
-    checks = [("pi", pi), ("pi-extensions", extensions), ("binaries", binaries),
+    checks = [("pi", pi), ("dev-tools-config", dev_tools_config), ("pi-extensions", extensions), ("binaries", binaries),
               ("submodules", submodules), *((("native-links", links),) if dev_tools else ()), ("mcp", mcp),
               *((f"service:{name}", service(name)) for name in (ACCEPT_SERVICES if dev_tools
                                                                    else ("agentsview",))),
@@ -3171,7 +3208,10 @@ def main():
     init.add_argument("--librarian-corpus", "--corpus", dest="corpus", type=Path,
                       help="optional legacy Librarian corpus checkout; omit to install without Librarian")
     init.add_argument("--forge-binary", type=Path,
-                      help="Forge executable; omit to install without Forge, Kata and roborev")
+                      help="Forge executable; omitted, a rerun keeps the saved one and a fresh install "
+                           "has no Forge, Kata or roborev")
+    init.add_argument("--without-dev-tools", action="store_true",
+                      help="remove Forge, Kata and roborev from Pi's settings and the saved environment")
     init.add_argument("--librarian-executable", type=Path)
     init.add_argument("--librarian-reader", type=Path)
     init.add_argument("--librarian-root", type=Path)
@@ -3251,7 +3291,8 @@ def main():
         if args.command == "setup":
             setup(args.corpus, args.forge_binary, args.librarian_executable,
                   args.librarian_reader, args.librarian_root, args.librarian_selection,
-                  librarian_mcp_name=args.librarian_mcp_name)
+                  librarian_mcp_name=args.librarian_mcp_name,
+                  without_dev_tools=args.without_dev_tools)
         elif args.command == "configure-librarian":
             configure_librarian(args.librarian_root, args.librarian_executable,
                                 args.librarian_reader, args.librarian_selection,
