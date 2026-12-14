@@ -1,7 +1,8 @@
 # Proposal: explicit, evidence-backed Kata closure after a confirmed Forge PR merge
 
 Status: draft for owner review (`the_engineer#430a`, post-1.0). Nothing here is
-implemented. Written against Forge `v0.11.0` (`0af191d6`) and the pinned Kata
+implemented. The owner decided the completion gate (see Gate); the other open
+questions remain. Written against Forge `v0.11.0` (`0af191d6`) and the pinned Kata
 daemon (`v0.26.0-2-gaea21117`). Manual `kata close` stays the interim path.
 
 ## Problem
@@ -15,7 +16,17 @@ later by sync. Kata links (`kata_issue_links`) say "related", not "done".
 ## Goal
 
 A human can pick specific Kata tasks to close when one named PR is confirmed
-merged. Forge then closes only those tasks, through Kata's own close API.
+merged and its workspace is closed. Forge then closes only those tasks,
+through Kata's own close API.
+
+## Gate
+
+Owner decision (comment `c:xp7vga` on `430a`, 2026-12-07): the gate to close a
+Kata task is both a provider-confirmed PR merge and a closed workspace.
+Post-work items can keep a task from being done after the merge. Forge closes
+an intent only when both conditions hold. Either order is valid: merge first,
+then close the workspace, or the reverse. The intent survives workspace
+deletion, so a deleted workspace counts as closed and never loses the intent.
 
 ## Non-goals
 
@@ -39,13 +50,15 @@ it (same pattern as `forge_merge_workspace_cleanups`). Columns:
 | `issue_revision` | Kata issue `revision` the human saw. |
 | `reason` (`done`), `message`, `evidence_json` | Human-written acceptance text and typed evidence. |
 | `actor` | Human who authorized it. Sent to Kata as the close actor. |
-| `workspace_id` | Plain text, informational, for the workspace gate (see Open questions). |
+| `workspace_id` | Plain text (no foreign key). Names the workspace whose closure is the second half of the gate. |
 | `state`, `attention_code`, `attempts`, `last_error` | Lifecycle (below). |
 | `merge_commit_sha`, `pr_url` | Filled from the provider-confirmed merge only. |
 | `idempotency_key` | Stable per intent. Reused on every retry. |
 | `kata_event_id`, `closed_at` | Kata's result. |
 
-States: `authorized` -> `ready` -> `closing` -> `closed`. Side states:
+States: `authorized` -> `awaiting_gate` -> `ready` -> `closing` -> `closed`.
+`awaiting_gate` holds while the PR is unmerged or the workspace is still open;
+`ready` means both conditions hold. Side states:
 `needs_attention` (with `attention_code`: `revision_conflict`, `reopened`,
 `head_changed`, `evidence_invalid`, `auth_denied`, `daemon_unavailable`,
 `issue_missing`), `withdrawn`, `abandoned` (PR closed unmerged).
@@ -66,7 +79,9 @@ carry intents on several PRs, and each PR closes only its own intents.
 ### 3. Trigger (provider-confirmed merge only)
 
 A close runs only after the canonical sync records the PR `merged`
-(`SetOnMRSynced`, the same hook that wakes workspace cleanup). These do **not**
+(`SetOnMRSynced`, the same hook that wakes workspace cleanup) **and** the
+intent's workspace is closed or deleted (see Gate). A closing workspace
+re-runs the same scan. These do **not**
 trigger it: queue admission, `merged=false`, a closed-unmerged PR, agent
 completion, workspace deletion.
 
@@ -107,7 +122,8 @@ again: `closed` is terminal and sync never re-evaluates it.
 
 ### 5. Visibility
 
-The PR view shows merge success and each task result separately. A merge that
+The PR view shows merge success and each task result separately. An intent in
+`awaiting_gate` shows which half is missing (PR merge or workspace closure). A merge that
 succeeded with an intent in `needs_attention` shows the merge as done and the
 task as actionable, never "all done". A PR with any non-`closed` intent shows
 an open-items count. Intents also appear in workspace context so an agent can
@@ -125,6 +141,8 @@ report them, but cannot create them.
 - Revision conflict, reopened task, changed PR head: `needs_attention`.
 - Forge restart between merge and close: reconcile closes.
 - Workspace deletion before and after merge: intent survives.
+- Merge before workspace close, and close before merge: one close, only after
+  both. Merged PR with an open workspace: task stays open, `awaiting_gate`.
 - Evidence includes the PR URL and the actual merge commit SHA.
 
 ## Approaches considered
@@ -139,12 +157,10 @@ report them, but cannot create them.
 
 ## Open questions for the owner
 
-1. **Workspace gate.** Comment `c:xp7vga` says closure should need both a PR
-   merge and a closed workspace, because post-work can block completion. The
-   task also says workspace deletion must not lose intent. Proposed reading:
-   the intent survives deletion, and an intent may set `require_workspace_closed`.
-   The close then waits until the PR is merged and the workspace is closed or
-   deleted. Is that the intended gate, and should it default on?
+1. **Workspace gate details.** The gate itself is decided (see Gate). Which
+   Forge workspace states count as "closed" (archived, stopped, deleted)? If a
+   PR has several workspaces, must all be closed or only the intent's own?
+   Proposed: deleted or archived counts; only the intent's own workspace.
 2. **Revision binding.** `If-Match` on Kata's `revision` is strict: any
    comment or label change forces reconfirmation. Kata also offers
    `content_revision` on other actions. Is strict the right default?
