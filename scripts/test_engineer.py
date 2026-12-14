@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 import urllib.error
 
+import desktop
 import engineer
 import host_setup
 import local_env
@@ -445,7 +446,7 @@ class PocketEngineerTests(EngineerTestCase):
         self.assertIn("Pocket Engineer", output.getvalue())
 
 
-class UninstallTests(EngineerTestCase):
+class UninstallFixture(EngineerTestCase):
     def setUp(self):
         super().setUp()
         self.fragments = {"engineer-kata.service": str(self.state / "systemd/engineer-kata.service")}
@@ -465,6 +466,8 @@ class UninstallTests(EngineerTestCase):
         engineer.save_manifest(record)
         return record
 
+
+class UninstallTests(UninstallFixture):
     def test_units_owned_by_another_checkout_are_not_disabled(self):
         self.manifest(units=["engineer-kata.service", "engineer-forge.service"])
         self.fragments["engineer-forge.service"] = "/other/checkout/.local/environment/systemd/engineer-forge.service"
@@ -631,6 +634,185 @@ class DoctorTests(EngineerTestCase):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertFalse(engineer.doctor())
         self.assertIn("./engineer install", output.getvalue())
+
+
+class DesktopFixture(UninstallFixture):
+    def setUp(self):
+        super().setUp()
+        self.synced = []
+        patch.object(desktop, "is_wsl", return_value=True).start()
+        patch.object(desktop, "sync", side_effect=lambda plan, **kwargs: self.synced.append(plan)).start()
+        patch.dict(os.environ, {"WSL_DISTRO_NAME": "Ubuntu-26.04"}).start()
+
+    def names(self, plan):
+        return [item["name"] for item in plan["add"]]
+
+
+class DesktopShortcutTests(DesktopFixture):
+    """Windows desktop shortcuts (WSL only): created by install, used through `engineer launch`, removed by uninstall."""
+
+    def test_install_creates_the_shortcuts_and_records_their_names(self):
+        record = {"units": [], "repos": []}
+        choices = {"dev_tools": True, "copilot": True}
+        with contextlib.redirect_stdout(io.StringIO()):
+            engineer.install_shortcuts(record, choices)
+        self.assertEqual(len(self.synced), 1)
+        self.assertEqual(record["shortcuts"], sorted(self.names(self.synced[0])))
+        self.assertIn("Engineer - Open Forge", record["shortcuts"])
+        self.assertEqual(engineer.load_manifest()["shortcuts"], record["shortcuts"])
+        self.assertIn(f"--exec {engineer.ROOT / 'engineer'} launch start", self.synced[0]["add"][1]["arguments"])
+
+    def test_rerunning_install_gives_the_same_plan(self):
+        record = {"units": [], "repos": []}
+        with contextlib.redirect_stdout(io.StringIO()):
+            engineer.install_shortcuts(record, {"dev_tools": True, "copilot": False})
+            engineer.install_shortcuts(record, {"dev_tools": True, "copilot": False})
+        self.assertEqual(self.synced[0], self.synced[1])
+
+    def test_dropping_developer_tools_removes_their_shortcuts_on_the_next_install(self):
+        record = {"units": [], "repos": []}
+        with contextlib.redirect_stdout(io.StringIO()):
+            engineer.install_shortcuts(record, {"dev_tools": True, "copilot": True})
+            engineer.install_shortcuts(record, {"dev_tools": False, "copilot": False})
+        self.assertNotIn("Engineer - Open Forge", self.names(self.synced[1]))
+        self.assertIn("Engineer - Open Forge", self.synced[1]["remove"])
+        self.assertIn("Engineer - Copilot on USAi", self.synced[1]["remove"])
+
+    def test_outside_wsl_install_makes_no_shortcuts(self):
+        with patch.object(desktop, "is_wsl", return_value=False), contextlib.redirect_stdout(io.StringIO()):
+            engineer.install_shortcuts({}, {"dev_tools": True})
+        self.assertEqual(self.synced, [])
+
+    def test_a_shortcut_failure_does_not_stop_the_install(self):
+        with patch.object(desktop, "sync", side_effect=RuntimeError("no PowerShell")), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            engineer.install_shortcuts({}, {"dev_tools": True})
+        self.assertIn("Skipped the desktop shortcuts (no PowerShell)", output.getvalue())
+
+    def test_uninstall_removes_exactly_engineers_shortcuts(self):
+        names = ["Engineer - Start", "Engineer - Open Forge"]
+        self.manifest(shortcuts=names, choices={"dev_tools": True, "copilot": False})
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            engineer.uninstall(answers(True), purge=False)
+        removal = self.synced[-1]
+        self.assertEqual(removal["add"], [])
+        self.assertTrue(set(names) <= set(removal["remove"]))
+        self.assertTrue(all(name.startswith("Engineer - ") for name in removal["remove"]))
+        self.assertIn("desktop shortcuts", output.getvalue())
+
+    def test_uninstall_without_shortcuts_leaves_the_desktop_alone(self):
+        self.manifest()
+        with contextlib.redirect_stdout(io.StringIO()):
+            engineer.uninstall(answers(True), purge=False)
+        self.assertEqual(self.synced, [])
+
+
+class LaunchTests(DesktopFixture):
+    def setUp(self):
+        super().setUp()
+        self.manifest(choices={"dev_tools": True, "copilot": True})
+        self.installed_state()
+        self.opened = []
+        patch.object(engineer, "owned_units", return_value=["engineer-kata.service"]).start()
+
+    def launch(self, action, up=True):
+        ensured = []
+
+        def ensure(ports):
+            ensured.append(list(ports))
+            return up
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            result = engineer.launch(engineer.build_parser().parse_args(["launch", action]),
+                                     open_url=self.opened.append, ensure=ensure)
+        return result, ensured, output.getvalue()
+
+    def test_open_forge_starts_the_service_first_and_opens_only_its_page(self):
+        result, ensured, _ = self.launch("open-forge")
+        self.assertTrue(result)
+        self.assertEqual(ensured, [[local_env.FORGE_PORT]])
+        self.assertEqual(self.opened, [f"http://127.0.0.1:{local_env.FORGE_PORT}/"])
+
+    def test_every_open_action_uses_the_port_of_its_own_page(self):
+        for key, _, url in engineer.dashboard_links():
+            with self.subTest(key=key):
+                self.opened.clear()
+                _, ensured, _ = self.launch(f"open-{key}")
+                self.assertEqual(self.opened, [url])
+                self.assertEqual(ensured[-1], [int(url.split(":")[2].split("/")[0])])
+
+    def test_start_waits_for_every_service_then_opens_every_page(self):
+        _, ensured, output = self.launch("start")
+        self.assertEqual(ensured, [engineer.service_ports()])
+        self.assertEqual(self.opened, [url for _, _, url in engineer.dashboard_links()])
+        self.assertIn("web pages are open", output)
+
+    def test_a_service_that_does_not_come_up_gives_a_clear_message_and_opens_nothing(self):
+        result, _, output = self.launch("open-kata", up=False)
+        self.assertFalse(result)
+        self.assertEqual(self.opened, [])
+        self.assertIn("did not finish starting", output)
+
+    def test_an_open_action_for_a_tool_that_is_not_installed_says_how_to_add_it(self):
+        self.manifest(choices={"dev_tools": False, "copilot": False})
+        result, ensured, output = self.launch("open-forge")
+        self.assertFalse(result)
+        self.assertEqual(ensured, [])
+        self.assertIn("--dev-tools yes", output)
+
+    def test_stop_stops_the_services(self):
+        result, _, _ = self.launch("stop")
+        self.assertTrue(result)
+        self.assertIn(["systemctl", "--user", "stop", "engineer-kata.service"], self.commands)
+
+    def test_pi_and_copilot_start_the_services_then_hand_over_to_the_assistant(self):
+        for action, name in (("pi", "pi"), ("copilot", "copilot")):
+            with self.subTest(action=action), patch.object(engineer, name) as assistant:
+                _, ensured, _ = self.launch(action)
+                assistant.assert_called_once()
+                self.assertEqual(ensured, [engineer.service_ports()])
+
+    def test_key_uses_the_hidden_prompt_command(self):
+        with patch.object(engineer, "key_command") as key:
+            self.launch("key")
+        key.assert_called_once()
+
+    def test_install_action_runs_install_without_flags_and_pauses_only_in_main(self):
+        with patch.object(engineer, "install", return_value=True) as install:
+            result, _, _ = self.launch("install")
+        self.assertTrue(result)
+        args = install.call_args.args[0]
+        self.assertEqual((args.yes, args.copilot, args.dev_tools), (False, None, None))
+
+    def test_a_missing_install_is_reported_not_raised(self):
+        engineer.local_env.STATE.joinpath("environment.json").unlink()
+        result, _, output = self.launch("start")
+        self.assertFalse(result)
+        self.assertIn("not installed", output)
+
+    def test_main_waits_for_enter_after_a_one_shot_action_but_not_after_an_assistant(self):
+        with patch.object(engineer, "launch", return_value=True), \
+                patch.object(engineer, "pause") as pause:
+            engineer.main(["launch", "stop"])
+            engineer.main(["launch", "pi"])
+        pause.assert_called_once()
+
+    def test_ensure_running_returns_at_once_when_ports_answer(self):
+        self.assertTrue(engineer.ensure_running([1, 2], probe=lambda port: True))
+        self.assertEqual(self.commands, [])
+
+    def test_ensure_running_starts_units_then_waits_and_gives_up_at_the_deadline(self):
+        state = {"up": False}
+        sleeps = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(engineer.ensure_running(
+                [5], probe=lambda port: state["up"], sleep=lambda seconds: (sleeps.append(seconds), state.update(up=True))))
+            self.assertFalse(engineer.ensure_running([5], wait=0, probe=lambda port: False, sleep=lambda seconds: None))
+        self.assertIn(["systemctl", "--user", "start", "engineer-kata.service"], self.commands)
+        self.assertEqual(sleeps, [1])
+
+    def test_launch_takes_no_secret(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            engineer.build_parser().parse_args(["launch", "key", "--key", "x"])
 
 
 if __name__ == "__main__":

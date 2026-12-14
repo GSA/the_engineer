@@ -48,7 +48,8 @@ focused on the coding platform.
   `environment.json`).
 - Teammates use the `./engineer` front door (`scripts/engineer.py`): install,
   doctor, start/stop/status, key, models, login, add-repo, pi, copilot,
-  update, uninstall. Pi and the optional Copilot CLI both use USAi.
+  update, uninstall (plus `launch`, used by the WSL desktop shortcuts). Pi and the
+  optional Copilot CLI both use USAi.
 
 ## Repository structure
 
@@ -57,6 +58,8 @@ focused on the coding platform.
 - `engineer` / `scripts/engineer.py`: teammate front door; `scripts/host_setup.py`
   (Ubuntu packages with consent, Node, Pi, Copilot CLI, `~/.bashrc` block) and
   `scripts/copilot_env.py` (private `COPILOT_HOME` on USAi BYOK).
+- `scripts/desktop.py` + `windows/shortcuts.ps1`: Windows desktop shortcuts on WSL
+  (the PowerShell file is vendored from `GSA/pocket-engineer`; see `context/tools.md`).
 - `scripts/pi-local.py`, `scripts/gh-local.py`, `scripts/terminal-local.py`,
   `scripts/usai-key.py`: targeted wrappers that isolate Pi, GitHub CLI, and
   tmux terminal sessions under `.local/environment/`.

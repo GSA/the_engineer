@@ -12,9 +12,12 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
+from urllib.parse import urlsplit
 
 import copilot_env
+import desktop
 import host_setup
 import local_env
 
@@ -37,6 +40,7 @@ POCKET_KEY_FILE = "usai-api-key"
 MIN_PYTHON = (3, 14)
 WSL_GUIDE = "docs/try-in-a-second-wsl-distro.md"
 run = subprocess.run
+START_WAIT_SECONDS = 90
 
 DOCTOR_ADVICE = (
     ("usai-key", "Add your USAi key: ./engineer key"),
@@ -321,6 +325,7 @@ def install(args):
             login()
         else:
             print("Skipped: run ./engineer login to sign in to GitHub.")
+    install_shortcuts(record, choices)
     print("\nStep 4 of 4: checking everything...")
     healthy = doctor()
     print("\nOpen a new terminal (or run: source ~/.bashrc) so the `engineer` command works everywhere.")
@@ -502,6 +507,112 @@ def dashboards():
     return " | ".join(f"{name} {url}" for _, name, url in dashboard_links())
 
 
+def shortcut_plan(record, choices=None):
+    choices = (record or {}).get("choices", {}) if choices is None else choices
+    return desktop.plan(distro=os.environ.get("WSL_DISTRO_NAME", ""), launcher=ROOT / "engineer",
+                        links=dashboard_links(choices.get("dev_tools", True)),
+                        copilot=choices.get("copilot", False), previous=(record or {}).get("shortcuts", []))
+
+
+def install_shortcuts(record, choices):
+    """Create or refresh the Windows desktop shortcuts (WSL only); a failure never stops the install."""
+    if not desktop.is_wsl():
+        return
+    print("\nDesktop shortcuts: creating Windows desktop shortcuts for Engineer...")
+    try:
+        shortcuts = shortcut_plan(record, choices)
+        desktop.sync(shortcuts)
+    except (RuntimeError, OSError) as error:
+        print(f"Skipped the desktop shortcuts ({error}). Run ./engineer install again to retry.")
+        return
+    record["shortcuts"] = sorted(item["name"] for item in shortcuts["add"])
+    save_manifest(record)
+    print(f"Added {len(shortcuts['add'])} shortcuts named \"{desktop.SHORTCUT_PREFIX} - ...\" to your Windows desktop.")
+
+
+def remove_shortcuts(record):
+    """Remove only the shortcuts Engineer made; returns the text for the summary, or None."""
+    if not desktop.is_wsl():
+        return None
+    try:
+        shortcuts = shortcut_plan(record)
+        desktop.sync({"add": [], "remove": sorted({*shortcuts["remove"], *(item["name"] for item in shortcuts["add"])})})
+    except (RuntimeError, OSError) as error:
+        print(f"The desktop shortcuts were not removed ({error}); delete the \"{desktop.SHORTCUT_PREFIX} - ...\" "
+              "files from your desktop by hand.")
+        return None
+    return "desktop shortcuts"
+
+
+def service_ports(services=None):
+    """The loopback ports of the services this install runs."""
+    services = chosen_services((load_active_manifest() or {}).get("choices", {})) if services is None else services
+    return [port for name in services for port in local_env.SERVICE_PORTS[name]]
+
+
+def ensure_running(ports, *, wait=START_WAIT_SECONDS, probe=None, sleep=time.sleep):
+    """Start the services if they are not up and wait for ``ports``; True when every port answers."""
+    probe = probe or (lambda port: desktop.port_open(f"http://127.0.0.1:{port}/"))
+    if all(probe(port) for port in ports):
+        return True
+    print("Starting Engineer...")
+    for unit in owned_units():
+        run(["systemctl", "--user", "start", unit])
+    deadline = time.monotonic() + wait
+    while not all(probe(port) for port in ports):
+        if time.monotonic() > deadline:
+            return False
+        sleep(1)
+    return True
+
+
+def pause(message="Press Enter to close this window"):
+    """Keep a shortcut's window open until Enter, so its message can be read."""
+    if sys.stdin.isatty():
+        try:
+            input(f"\n{message}...")
+        except EOFError:
+            pass
+
+
+def launch(args, *, open_url=None, ensure=None):
+    """Run one desktop-shortcut action. Windows closes the shortcut's window at the end, so say what happened."""
+    open_url = open_url or desktop.open_url
+    ensure = ensure or ensure_running
+    action = args.action
+    try:
+        if action == "install":
+            return install(argparse.Namespace(yes=False, copilot=None, dev_tools=None))
+        require_installed()
+        if action == "key":
+            key_command(args)
+        elif action == "stop":
+            stop(args)
+        elif action in ("pi", "copilot"):
+            ensure(service_ports())
+            return (pi if action == "pi" else copilot)(argparse.Namespace(rest=[]))
+        else:
+            links = {desktop.open_action(key): url for key, _, url in dashboard_links()}
+            if action != "start" and action not in links:
+                raise RuntimeError("that web page is not part of this install (the developer tools are off); "
+                                   f"add them with {ADD_DEV_TOOLS}")
+            pages = list(links.values()) if action == "start" else [links[action]]
+            ports = service_ports() if action == "start" else [urlsplit(url).port for url in pages]
+            if not ensure(ports):
+                raise RuntimeError("Engineer did not finish starting. Run ./engineer doctor in Ubuntu to see why")
+            for url in pages:
+                open_url(url)
+            if action == "start":
+                print("\nEngineer is running and its web pages are open in your browser.")
+                print("Minimize this window and keep it open while you work: Windows may stop Ubuntu "
+                      "when nothing is using it.")
+            return True
+    except RuntimeError as error:
+        print(f"\nProblem: {error}")
+        return False
+    return True
+
+
 def start(args):
     require_installed()
     for unit in owned_units():
@@ -653,6 +764,8 @@ def uninstall(ask, *, purge):
         if not any((HOME / ".kata").iterdir()):
             (HOME / ".kata").rmdir()
     removed = host_setup.undo(record, HOME)
+    if record.get("shortcuts") and remove_shortcuts(record):
+        removed.append("desktop shortcuts")
     if purge:
         shutil.rmtree(LOCAL)
     else:
@@ -693,6 +806,9 @@ def build_parser():
         launcher = commands.add_parser(name, help=text, add_help=False)
         launcher.add_argument("rest", nargs=argparse.REMAINDER)
         launcher.set_defaults(func=func)
+    shortcut = commands.add_parser("launch", help="run one Windows desktop shortcut action (WSL; used by the shortcuts)")
+    shortcut.add_argument("action", choices=desktop.actions())
+    shortcut.set_defaults(func=launch)
     check = commands.add_parser("preflight", help="check this repository is ready to push and open a PR "
                                 "(read-only; no model calls)")
     check.add_argument("--repo", type=Path, help="repository to check (default: current directory)")
@@ -732,6 +848,9 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("\nStopped. Nothing else was changed; rerun the command to continue.", file=sys.stderr)
         return 130
+    finally:
+        if args.command == "launch" and args.action not in ("pi", "copilot"):
+            pause()  # a shortcut's window closes when the command ends; keep its message readable
     return 1 if result is False else 0
 
 

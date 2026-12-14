@@ -156,6 +156,29 @@ approval step. Audit them at the Ready for Test debrief. See the
 - **Prompt safety:** Agents run under your Linux user account. Never paste keys
   into chat or Git, and treat untrusted files or prompts with care.
 
+## Windows desktop shortcuts (WSL)
+
+On Ubuntu in WSL, `./engineer install` also puts shortcuts on your Windows
+desktop, so you can use Engineer without a terminal. Rerunning install
+refreshes them. All names start with `Engineer - `, so they never clash with
+[Pocket Engineer](https://github.com/GSA/pocket-engineer) shortcuts.
+
+| Shortcut | What it does |
+| --- | --- |
+| **Engineer - Install or repair** | Runs `./engineer install` |
+| **Engineer - Start** | Starts the services, then opens every web page |
+| **Engineer - Stop** | Stops the services (your data is kept) |
+| **Engineer - Open Forge / Kata / roborev / AgentsView** | Starts the services if needed, then opens that web page (developer tools only, except AgentsView) |
+| **Engineer - Pi on USAi** / **Copilot on USAi** | Starts the services if needed, then opens the assistant |
+| **Engineer - Update USAi key** | The hidden key prompt (`./engineer key`) |
+
+Keep the **Start** window open (minimize it) while you work: Windows can stop
+Ubuntu when nothing uses it. A shortcut never holds your key. If a shortcut
+cannot finish, its window shows the reason and waits for Enter.
+`./engineer uninstall` removes only these shortcuts. Each shortcut runs
+`./engineer launch ACTION` inside your Ubuntu; the ports and links come from the
+same settings as `./engineer status`.
+
 ## Update and uninstall
 
 ```sh

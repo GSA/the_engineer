@@ -60,6 +60,21 @@ Linkage is joined by Kata issue UID, worktree path, branch, Pi session ID and
 commit SHA; Kata workspaces show reviews only through the roborev hook and
 review page (no Forge Reviews tab), reported as `GAP native-review-ui`.
 
+## Windows desktop shortcuts
+
+`./engineer install` (WSL only) calls `desktop.sync` (`scripts/desktop.py`),
+which runs the vendored `windows/shortcuts.ps1` through `powershell.exe` with a
+JSON plan; each shortcut starts `wsl.exe -d <distro> --exec <checkout>/engineer
+launch <action>` (`./engineer launch` in `scripts/engineer.py`). Names, actions
+and icons live in `scripts/desktop.py`; web page links come from
+`engineer.dashboard_links()` (the ports in `local_env.py`, offset included).
+All names start with `SHORTCUT_PREFIX` (`Engineer - `), apart from Pocket
+Engineer's. The manifest records the names (`shortcuts`); uninstall removes only
+those and the known names. `windows/shortcuts.ps1` is owned by
+`GSA/pocket-engineer`; `windows/shortcuts.source` pins its commit and SHA-256 and
+`scripts/test_desktop.py` checks the copy. To change it, change and merge it
+there, copy it here, update the pin.
+
 ## CLI binaries and wrappers
 
 - `kata` (`~/.local/bin/kata` -> `<checkout>/kata/kata`):
