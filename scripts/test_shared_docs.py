@@ -82,6 +82,14 @@ class SharedDocsPreflightTests(unittest.TestCase):
         outside, _ = self.check("shared-docs")
         self.assertEqual(outside["status"], "pass")
 
+    def test_status_edit_fails_with_a_backticked_override_id_and_no_runtime_key(self):
+        (self.repo / "AGENTS.override.md").write_text("- Workspace ID: `ws1`\n", encoding="utf-8")
+        (self.repo / "context" / "status.md").write_text("# Status\nDone.\n", encoding="utf-8")
+        run_git(self.repo, "add", "-f", "AGENTS.override.md")
+        self.commit()
+        item, _ = self.check("shared-docs")
+        self.assertEqual(item["status"], "fail")
+
     def test_repo_config_extends_paths_and_limits(self):
         (self.repo / "CHANGELOG.md").write_text(LONG, encoding="utf-8")
         run_git(self.repo, "add", "-A")

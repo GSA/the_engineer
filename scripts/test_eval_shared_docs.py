@@ -21,16 +21,23 @@ class ReplayTests(unittest.TestCase):
             pr("2026-01-03T00:00:00Z", "2026-01-07T00:00:00Z", status),
             pr("2026-01-10T00:00:00Z", "2026-01-11T00:00:00Z", [("src/a.py", 9, 9, False)]),
         ]
-        result = eval_shared_docs.replay(prs)
+        result = eval_shared_docs.replay(prs, since="2026-01-01T00:00:00Z")
         self.assertEqual(result["prs"], 4)
         self.assertEqual((result["warn"], result["fail"]), (1, 1))
         self.assertEqual((result["updated_from_base"], result["updated_from_base_flagged"]), (1, 1))
         self.assertEqual(result["overlapped"], 1)  # the second PR was open while the first merged, both on README.md
         self.assertEqual(result["updated_from_base_flagged_or_overlapped"], 1)
 
+    def test_overlap_history_before_the_cutoff_counts_but_is_not_reported(self):
+        shared = [("README.md", 1, 1, False)]
+        prs = [pr("2026-01-01T00:00:00Z", "2026-01-03T00:00:00Z", shared),  # before the window
+               pr("2026-01-02T00:00:00Z", "2026-01-12T00:00:00Z", shared)]  # opened before, merged inside
+        result = eval_shared_docs.replay(prs, since="2026-01-10T00:00:00Z")
+        self.assertEqual((result["prs"], result["overlapped"]), (1, 1))
+
     def test_output_names_no_paths_or_numbers(self):
         result = eval_shared_docs.replay([pr("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z",
-                                             [("README.md", 1, 1, False)])])
+                                             [("README.md", 1, 1, False)])], since="2026-01-01T00:00:00Z")
         self.assertTrue(all(isinstance(value, int) for value in result.values()))
 
     def test_merge_totals_sums_every_key(self):

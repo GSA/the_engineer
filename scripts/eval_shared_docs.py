@@ -36,7 +36,7 @@ def gh_json(*args):
 
 
 def fetch_prs(repo, since):
-    """Merged PRs since `since` as dicts with created, merged, files and merge_commits."""
+    """Merged PRs since `since` as dicts with created, merged, entries and merge_commits."""
     listing = gh_json("pr", "list", "--repo", repo, "--state", "merged", "--limit", "500",
                       "--search", f"merged:>={since:%Y-%m-%d}", "--json", "number,createdAt,mergedAt")
     prs = []
@@ -54,8 +54,13 @@ def fetch_prs(repo, since):
     return prs
 
 
-def replay(prs, config=None):
-    """Aggregate counts for a list of PR dicts (see `fetch_prs`)."""
+def replay(prs, config=None, since=""):
+    """Aggregate counts for PR dicts (see `fetch_prs`).
+
+    Only PRs merged at or after the ISO timestamp `since` are counted; earlier
+    PRs are history for the overlap test, so a PR open across the cutoff still
+    sees the merges that happened before it.
+    """
     config = config or shared_docs.load_config(Path("/nonexistent"))[0]
     levels = []
     touched = []
@@ -70,14 +75,15 @@ def replay(prs, config=None):
         overlapped.append(bool(touched[i] and any(touched[i] & paths for paths in others)))
     updated = [pr["merge_commits"] > 0 for pr in prs]
     flagged = [level != "pass" for level in levels]
+    cohort = [pr["merged"] >= since for pr in prs]
 
     def count(mask, condition=None):
-        return sum(1 for i, on in enumerate(mask) if on and (condition is None or condition[i]))
+        return sum(1 for i, on in enumerate(mask) if on and cohort[i] and (condition is None or condition[i]))
 
     return {
-        "prs": len(prs),
-        "warn": levels.count("warn"),
-        "fail": levels.count("fail"),
+        "prs": sum(cohort),
+        "warn": sum(1 for i, level in enumerate(levels) if cohort[i] and level == "warn"),
+        "fail": sum(1 for i, level in enumerate(levels) if cohort[i] and level == "fail"),
         "updated_from_base": count(updated),
         "updated_from_base_flagged": count(updated, flagged),
         "overlapped": count(overlapped),
@@ -99,7 +105,13 @@ def main(argv=None):
     results = []
     for repo in args.repos:
         try:
-            results.append(replay(fetch_prs(repo, since)))
+            cohort = fetch_prs(repo, since)
+            if not cohort:
+                results.append(replay([]))
+                continue
+            # History back to the earliest PR creation, so overlaps that merged before the cutoff count.
+            earliest = datetime.fromisoformat(min(pr["created"] for pr in cohort).replace("Z", "+00:00"))
+            results.append(replay(fetch_prs(repo, min(earliest, since)), since=f"{since:%Y-%m-%dT%H:%M:%SZ}"))
         except (RuntimeError, ValueError) as error:
             print(f"eval error: {error}", file=sys.stderr)
             return 1

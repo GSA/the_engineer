@@ -305,6 +305,11 @@ def fetch_task(ref, repo, probes):
 WORKSPACE_ID_RE = re.compile(r"Workspace ID:\s*([0-9a-f]+)")
 
 
+def in_forge_workspace(repo, environ):
+    """True inside a Forge workspace, whether or not its ID can be read from the override file."""
+    return (Path(repo) / "AGENTS.override.md").is_file() or bool(environ.get("KENN_FORGE_RUNTIME_SESSION_KEY"))
+
+
 def detect_workspace(repo, environ):
     override = Path(repo) / "AGENTS.override.md"
     try:
@@ -369,7 +374,7 @@ def run_preflight(repo=".", base="origin/main", workspace="", kata_ref="", *, pl
         check_upstream(top, branch),
         check_pre_push_hook(top),
         check_plans(top, base_ref, plans_check),
-        check_shared_docs(top, base_ref, bool(workspace)),
+        check_shared_docs(top, base_ref, explicit or in_forge_workspace(top, environ)),
         check_rebase_needed(top, base_ref),
         check_evidence(top, base_ref, task, ref),
         check_review(top, branch, head, probes),
