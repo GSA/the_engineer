@@ -3,8 +3,9 @@
 The [README](../README.md) covers everyday installation and use through
 `./engineer`. This guide covers lower-level `scripts/local_env.py` commands,
 corporate proxy setup, manual Jira intake, optional Librarian bindings, and
-maintainer operations. Pinned versions: Pi `1.8.0`
-(`@earendil-works/pi-coding-agent@1.8.0`).
+maintainer operations. Pinned versions: Pi is `PI_VERSION` in
+`scripts/local_env.py`; Go, Bun, `gh`, `jq`, RTK and ruff are in
+`scripts/toolchain.env`.
 
 ## Contents
 
@@ -328,8 +329,9 @@ An existing PR the workspace does not list is registered with
 
 ## Bash output compression (RTK)
 
-Engineer installs Apache-2.0 **`rtk-oss`** (`v1.3.0`, SHA-256 verified, no BUSL
-components) at `.local/tools/rtk-1.3.0/bin/rtk` with `RTK_TELEMETRY_DISABLED=1`
+Engineer installs Apache-2.0 **`rtk-oss`** (`RTK_VERSION` in
+`scripts/toolchain.env`, SHA-256 verified, no BUSL components) at
+`.local/tools/rtk-<version>/bin/rtk` with `RTK_TELEMETRY_DISABLED=1`
 and private state in `.local/environment/rtk/history.db`.
 
 In Forge workspaces, `scripts/pi-extensions/forge-workspace/rtk.ts` rewrites

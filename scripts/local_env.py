@@ -184,14 +184,26 @@ PI_SUBAGENT_DESCRIPTIONS = {
         'to use the active usai/* session model; omit model on action:"resume").'
     ),
 }
-GH_VERSION = "2.102.0"
+
+
+def toolchain_pins(path=None):
+    """Parse scripts/toolchain.env (KEY=value lines), the one home of every toolchain pin."""
+    path = Path(__file__).resolve().with_name("toolchain.env") if path is None else Path(path)
+    lines = (line.strip() for line in path.read_text().splitlines())
+    return dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
+
+
+TOOLCHAIN_PINS = toolchain_pins()
+GH_VERSION = TOOLCHAIN_PINS["GH_VERSION"]
 GH_BINARY = RUNTIME_ROOT / f".local/tools/gh-{GH_VERSION}/bin/gh"
-JQ_VERSION = "1.7.1"
+JQ_VERSION = TOOLCHAIN_PINS["JQ_VERSION"]
 JQ_BINARY = RUNTIME_ROOT / f".local/tools/jq-{JQ_VERSION}/bin/jq"
-RTK_VERSION = "1.3.0"  # Apache-2.0 "rtk-oss" edition; pinned by scripts/bootstrap-toolchains.sh
+RTK_VERSION = TOOLCHAIN_PINS["RTK_VERSION"]
 RTK_BINARY = RUNTIME_ROOT / f".local/tools/rtk-{RTK_VERSION}/bin/rtk"
-RUFF_VERSION = "0.17.5"  # pinned by scripts/bootstrap-toolchains.sh; matches repositories' required-version
+RUFF_VERSION = TOOLCHAIN_PINS["RUFF_VERSION"]
 RUFF_BINARY = RUNTIME_ROOT / f".local/tools/ruff-{RUFF_VERSION}/bin/ruff"
+BUN_VERSION = TOOLCHAIN_PINS["BUN_VERSION"]
+BUN_BINARY = RUNTIME_ROOT / f".local/tools/bun-{BUN_VERSION}/node_modules/@oven/bun-linux-x64/bin/bun"
 PYDEPS_DIR = RUNTIME_ROOT / ".local/tools/pydeps"
 DEFAULT_PORTS = {"roborev": 17373, "roborev_web": 17374, "kata": 17777,
                  "agentsview": 18080, "forge": 18091, "forge_mcp": 18092}

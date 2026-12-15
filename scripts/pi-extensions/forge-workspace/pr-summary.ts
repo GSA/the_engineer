@@ -1,9 +1,10 @@
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { tryExec } from "./exec.ts";
+import { prFromOutput } from "./forge-api.ts";
 import { PR_DESCRIPTION_GUIDANCE } from "./prompts.ts";
 
 const GEMINI_SUMMARY_MODEL = process.env.KENN_FORGE_PR_SUMMARY_MODEL?.trim() || "gemini-4-argon";
@@ -72,20 +73,6 @@ export function extractResultText(result: any): string {
 		.join("\n");
 }
 
-function runGitOrGh(cmd: string, args: string[], cwd: string, input?: string): string | null {
-	try {
-		return execFileSync(cmd, args, {
-			cwd,
-			input,
-			encoding: "utf8",
-			stdio: ["pipe", "pipe", "pipe"],
-			timeout: 15000,
-		}).trim();
-	} catch {
-		return null;
-	}
-}
-
 // The key comes from Pi's model registry (the provider's `!command` apiKey), never from the
 // environment that agent shell commands inherit.
 async function resolveUsaiKey(modelRegistry: any): Promise<string | undefined> {
@@ -102,12 +89,12 @@ export async function summarizePrWithGemini(cwd: string, commandOutput: string, 
 	if (!apiKey) {
 		return;
 	}
-	const urlMatch = commandOutput.match(/https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull\/\d+/);
+	const prUrl = prFromOutput(commandOutput)?.url;
 	const viewArgs = ["pr", "view", "--json", "url,title,body,baseRefName"];
-	if (urlMatch) {
-		viewArgs.splice(2, 0, urlMatch[0]);
+	if (prUrl) {
+		viewArgs.splice(2, 0, prUrl);
 	}
-	const prJson = runGitOrGh("gh", viewArgs, cwd);
+	const prJson = tryExec("gh", viewArgs, { cwd });
 	if (!prJson) {
 		return;
 	}
@@ -121,9 +108,9 @@ export async function summarizePrWithGemini(cwd: string, commandOutput: string, 
 		return;
 	}
 	const baseRef = pr.baseRefName || "main";
-	const shortStat = runGitOrGh("git", ["diff", "--shortstat", `origin/${baseRef}...HEAD`], cwd) || "";
-	const diffStat = runGitOrGh("git", ["diff", "--stat", `origin/${baseRef}...HEAD`], cwd) || "";
-	const commitLog = runGitOrGh("git", ["log", "--oneline", `origin/${baseRef}...HEAD`], cwd) || "";
+	const shortStat = tryExec("git", ["diff", "--shortstat", `origin/${baseRef}...HEAD`], { cwd }) || "";
+	const diffStat = tryExec("git", ["diff", "--stat", `origin/${baseRef}...HEAD`], { cwd }) || "";
+	const commitLog = tryExec("git", ["log", "--oneline", `origin/${baseRef}...HEAD`], { cwd }) || "";
 	const prompt = [
 		"Edit this GitHub pull request description for reviewers. Return only the finished Markdown body.",
 		"Rules:",
@@ -163,7 +150,7 @@ export async function summarizePrWithGemini(cwd: string, commandOutput: string, 
 		recordDirectApiUsage("forge PR description", "usai", GEMINI_SUMMARY_MODEL, payload?.usage, cwd);
 		const summary = payload?.choices?.[0]?.message?.content;
 		if (typeof summary === "string" && summary.trim()) {
-			runGitOrGh("gh", ["pr", "edit", pr.url, "--body-file", "-"], cwd, `${summary.trim()}\n`);
+			tryExec("gh", ["pr", "edit", pr.url, "--body-file", "-"], { cwd, input: `${summary.trim()}\n` });
 		}
 	} catch {
 		// Fail open and keep the existing PR description if USAi is unreachable
