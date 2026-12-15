@@ -24,8 +24,7 @@ All ports derive from `DEFAULT_PORTS` in `scripts/local_env.py` plus
 AgentsView prices guarded and underscore USAi deployments through
 `custom_model_pricing.<model>.price_as` in `agentsview/config.toml`.
 `local_env.py configure-agentsview-pricing` (run by `dist/install.py`)
-appends the `USAI_PRICE_AS` mappings (`GUARDED_SOL_PRICE_AS` alias retained)
-and refuses conflicting entries.
+appends the `USAI_PRICE_AS` mappings and refuses conflicting entries.
 
 AgentsView tracks Direct API sessions (`[agents.direct-api]` in
 `agentsview/config.toml`) from `~/.agentsview/direct-api` in the real home and
