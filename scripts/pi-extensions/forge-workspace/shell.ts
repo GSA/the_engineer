@@ -247,6 +247,39 @@ export function programWords(words: string[]): string[] {
 	return words.slice(i);
 }
 
+export type ShellCommand = {
+	program: string;
+	args: string[];
+	// Where the command runs: "" for the top level, "0", "1" for the first and
+	// second `-c` script it contains, "0.1" for a script nested in one. A
+	// caller that tracks per-scope state (a `cd`) keys it by scope.
+	scope: string;
+};
+
+// The one walker every guard uses: each simple command a bash tool call runs,
+// in order. Heredoc bodies that are data are dropped (see stripHeredocs), and
+// wrappers and variable assignments are skipped to the real program. A shell
+// run with `-c` is not yielded: its script is walked as a nested scope.
+export function* walkCommands(command: string, scope = "", depth = 0): Generator<ShellCommand> {
+	let nested = 0;
+	for (const { words } of shellCommands(stripHeredocs(command))) {
+		const [program = "", ...args] = programWords(words);
+		if (SHELLS.test(program)) {
+			const script = args.includes("-c") ? args[args.indexOf("-c") + 1] : undefined;
+			if (script && depth < 3) yield* walkCommands(script, scope ? `${scope}.${nested++}` : `${nested++}`, depth + 1);
+			continue;
+		}
+		yield { program, args, scope };
+	}
+}
+
+/** The arguments after `gh` (or the `gh-local.py` wrapper), or null for another program. */
+export function ghArguments(program: string, args: string[]): string[] | null {
+	if (/(^|\/)gh(-local\.py)?$/.test(program)) return args;
+	if (/(^|\/)python3?$/.test(program) && /gh-local\.py$/.test(args[0] ?? "")) return args.slice(1);
+	return null;
+}
+
 // gh accepts its own flags before and between subcommand words, so the
 // subcommand path is the positional words with flag values removed.
 export function ghSubcommandPath(args: string[]): string[] {

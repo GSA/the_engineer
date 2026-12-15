@@ -1,26 +1,18 @@
-import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
-import { ghSubcommandPath, programWords, shellCommands, stripHeredocs } from "./shell.ts";
-
-const isGh = (program: string, rest: string[]): string[] | null => {
-	if (/(^|\/)gh(-local\.py)?$/.test(program)) return rest;
-	if (/(^|\/)python3?$/.test(program) && /gh-local\.py$/.test(rest[0] ?? "")) return rest.slice(1);
-	return null;
-};
+import { tryExec } from "./exec.ts";
+import { prFromOutput } from "./forge-api.ts";
+import { ghArguments, ghSubcommandPath, walkCommands } from "./shell.ts";
 
 /** The `gh pr create` arguments in a shell command, or null when it creates no PR. */
 export function prCreateArgs(command: string): string[] | null {
-	for (const { words } of shellCommands(stripHeredocs(command))) {
-		const [program = "", ...rest] = programWords(words);
-		const args = isGh(program, rest);
+	for (const { program, args: rest } of walkCommands(command)) {
+		const args = ghArguments(program, rest);
 		const sub = args ? ghSubcommandPath(args) : [];
 		if (args && sub[0] === "pr" && sub[1] === "create") return args;
 	}
 	return null;
 }
-
-export const createsPr = (command: string): boolean => prCreateArgs(command) !== null;
 
 function prBase(args: string[]): string | null {
 	for (let i = 0; i < args.length; i++) {
@@ -32,8 +24,11 @@ function prBase(args: string[]): string | null {
 
 const quote = (value: string) => (/^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`);
 
+// Throws when the program fails, so the caller's one catch fails open.
 function run(program: string, args: string[], cwd: string): string {
-	return execFileSync(program, args, { cwd, encoding: "utf8", timeout: 15000, stdio: ["ignore", "pipe", "ignore"] });
+	const out = tryExec(program, args, { cwd });
+	if (out === null) throw new Error(`${program} failed`);
+	return out;
 }
 
 /**
@@ -58,7 +53,7 @@ export function prEvidenceNote(command: string, output: string, cwd: string): st
 		const tool = `python3 ${quote(script)}`;
 		const needed: string[] = report?.evidence ?? [];
 		if (!needed.length) return null;
-		const pr = output.match(/\/pull\/(\d+)/)?.[1] ?? "<PR>";
+		const pr = prFromOutput(output)?.number ?? "<PR>";
 		const tag = ticket ? ` --ticket ${ticket}` : "";
 		const lines = [`PR evidence (${ticket || "evidence label"}): this PR needs ${needed.join(" and ")} before it is handed off.`];
 		if (needed.includes("walkthrough")) {

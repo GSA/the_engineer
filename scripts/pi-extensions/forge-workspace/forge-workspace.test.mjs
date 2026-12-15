@@ -626,6 +626,24 @@ test("the first branch review is allowed and the second is blocked in non-intera
     expect(blocked.reason).toContain("human");
 });
 
+test("roborev text inside a heredoc is data and spends no review budget", async () => {
+    const h = load();
+    const note = "Run `roborev review --branch` once.";
+    for (let i = 0; i < 2; i++) {
+        expect(await call(h, `gh pr comment 1 --body-file - <<'EOF'\n${note}\nEOF`)).toBeUndefined();
+    }
+    expect(await call(h, `git commit -F - <<'EOF'\nDrop the old roborev refine loop\n\nroborev refine\nEOF`)).toBeUndefined();
+    // The real review is still the first one, and the second is still blocked.
+    expect(await call(h, "roborev review --branch --wait")).toBeUndefined();
+    expect((await call(h, "roborev review --branch --wait")).block).toBe(true);
+});
+
+test("a heredoc roborev mention does not turn off the rtk rewrite", async () => {
+    rtkFixture();
+    const command = "git commit -F - <<'EOF'\nroborev refine\nEOF";
+    expect((await bashCall(load(), command)).input.command).toBe(`rtk ${command}`);
+});
+
 test("a second branch review needs the human and runs only when confirmed", async () => {
     const h = load();
     await call(h, "roborev review --branch");

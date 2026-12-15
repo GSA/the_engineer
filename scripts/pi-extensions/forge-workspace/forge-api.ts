@@ -56,3 +56,23 @@ export function readOverrideFile(cwd: string): { path: string; content: string }
 		return null;
 	}
 }
+
+const PR_URL = /https:\/\/github\.com\/([^\s/]+)\/([^\s/]+)\/pull\/(\d+)/;
+
+export interface PrRef {
+	url: string;
+	owner: string;
+	repo: string;
+	number: number;
+}
+
+/** The first pull request URL in `gh pr create` output, or null. */
+export function prFromOutput(output: string): PrRef | null {
+	const match = output.match(PR_URL);
+	return match ? { url: match[0], owner: match[1], repo: match[2], number: Number(match[3]) } : null;
+}
+
+/** The workspace ID in AGENTS.override.md ("- Workspace ID: abc", optionally backticked). */
+export function workspaceIdFrom(text: string): string {
+	return text.match(/Workspace ID:\s*`?([0-9A-Za-z_-]+)`?/)?.[1] ?? "";
+}
