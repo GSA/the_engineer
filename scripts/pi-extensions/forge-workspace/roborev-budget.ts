@@ -1,8 +1,8 @@
-import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { programWords, SHELLS, shellCommands } from "./shell.ts";
+import { tryExec } from "./exec.ts";
+import { walkCommands } from "./shell.ts";
 
 // ---- Bounded roborev review loops ------------------------------------------
 // One full-branch review per workspace branch; fix passes cover only the
@@ -12,16 +12,7 @@ const ROBOREV_VALUE_FLAGS = new Set([
 	"--agent", "--base", "--model", "--panel", "--provider", "--reasoning", "--repo", "--sha",
 	"--since", "--spec", "--plan", "--type", "--min-severity", "--server",
 ]);
-function currentBranch(cwd: string): string {
-	try {
-		return execFileSync("git", ["-C", cwd, "symbolic-ref", "--short", "HEAD"], {
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"],
-		}).trim();
-	} catch {
-		return "";
-	}
-}
+const currentBranch = (cwd: string): string => tryExec("git", ["-C", cwd, "symbolic-ref", "--short", "HEAD"]) ?? "";
 
 const BUDGET_FILE = "forge-roborev-budget.json";
 export const REVIEW_LOOP_PROMPT =
@@ -32,15 +23,9 @@ type RoborevKind = "branch" | "loop" | "narrow" | "other";
 // Classify each roborev invocation in a shell command. A full-branch review
 // (--branch, --since or a commit range), `refine` and an unscoped `fix` widen
 // the review; `review <sha>`, `--dirty` and `fix <job>` stay narrow.
-export function roborevInvocations(command: string, depth = 0): RoborevKind[] {
+export function roborevInvocations(command: string): RoborevKind[] {
 	const kinds: RoborevKind[] = [];
-	for (const { words } of shellCommands(command)) {
-		const [program = "", ...rest] = programWords(words);
-		if (SHELLS.test(program) && depth < 3) {
-			const script = rest[rest.indexOf("-c") + 1];
-			if (rest.includes("-c") && script) kinds.push(...roborevInvocations(script, depth + 1));
-			continue;
-		}
+	for (const { program, args: rest } of walkCommands(command)) {
 		if (!/(^|\/)roborev$/.test(program)) continue;
 		let i = 0;
 		while (i < rest.length && rest[i].startsWith("-")) i += ROBOREV_VALUE_FLAGS.has(rest[i]) ? 2 : 1;
@@ -74,8 +59,7 @@ export function roborevInvocations(command: string, depth = 0): RoborevKind[] {
 export type ReviewFinding = { severity: string; path: string; problem: string };
 // Job ID shown by `roborev show [--job] <id>`, or 0.
 export function showJobId(command: string): number {
-	for (const { words } of shellCommands(command)) {
-		const [program = "", sub = "", ...rest] = programWords(words);
+	for (const { program, args: [sub = "", ...rest] } of walkCommands(command)) {
 		if (/(^|\/)roborev$/.test(program) && sub === "show") {
 			const id = rest.find((arg) => /^\d+$/.test(arg));
 			return id ? Number(id) : 0;
@@ -131,15 +115,8 @@ function emptyBudget(): ReviewBudget {
 export function createBudgetStore() {
 	const memory = new Map<string, ReviewBudget>();
 	const location = (cwd: string): { file: string; branch: string } => {
-		let gitDir = "";
-		try {
-			gitDir = execFileSync("git", ["-C", cwd, "rev-parse", "--absolute-git-dir"], {
-				encoding: "utf8",
-				stdio: ["ignore", "pipe", "ignore"],
-			}).trim();
-		} catch {
-			// Not a git checkout: keep the count in memory.
-		}
+		// Not a git checkout: keep the count in memory.
+		const gitDir = tryExec("git", ["-C", cwd, "rev-parse", "--absolute-git-dir"]) ?? "";
 		return { file: gitDir ? join(gitDir, BUDGET_FILE) : "", branch: currentBranch(cwd) || "(detached)" };
 	};
 	const readAll = (file: string): Record<string, ReviewBudget> => {
