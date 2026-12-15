@@ -10,6 +10,41 @@ REVALIDATION_SCHEMA = 'engineer.context-revalidation/v1'
 REREAD_PLAN_SCHEMA = 'engineer.context-reread-plan/v1'
 
 
+def index_by_scope(items):
+    """Map integer `scope` to its record, ignoring malformed entries."""
+    return {item['scope']: item for item in items or [] if isinstance(item, dict) and type(item.get('scope')) is int}
+
+
+def new_hint():
+    return {'superseded_by_receipt': None, 'reread_locators': []}
+
+
+def merge_hint(hint, receipt, locators):
+    """Accumulate the first receipt and every distinct locator into `hint`."""
+    if receipt and not hint['superseded_by_receipt']:
+        hint['superseded_by_receipt'] = receipt
+    for loc in locators:
+        if loc not in hint['reread_locators']:
+            hint['reread_locators'].append(loc)
+    return hint
+
+
+def build_collect_request(packet, replacements=None, *, max_locators=None):
+    """Collect request for `packet`; `replacements` maps scope index to substitute locators."""
+    required = {}
+    for index, entry in enumerate(packet['business']):
+        flag = bool(entry['required'])
+        for loc in (replacements or {}).get(index) or [entry['request']['locator']]:
+            required[loc] = required.get(loc, False) or flag
+    if max_locators is not None and len(required) > max_locators:
+        raise ValueError('reread plan exceeded max_business_locators')
+    request = {'task': copy.deepcopy(packet['task']),
+               'business': [{'locator': loc, 'required': flag} for loc, flag in required.items()]}
+    if packet.get('run_ref') is not None:
+        request['run_ref'] = packet['run_ref']
+    return request
+
+
 def _issue_supersession_error(issue):
     if not isinstance(issue, dict) or issue.get('status') != 'superseded':
         return None
@@ -48,11 +83,7 @@ async def revalidate_with_clients(config, packet, task, librarian):
         result['checks'].append(value)
         if required and error is not None: result['readiness']='blocked'
 
-    issues_by_scope = {
-        iss['scope']: iss
-        for iss in packet.get('issues', [])
-        if isinstance(iss, dict) and type(iss.get('scope')) is int
-    }
+    issues_by_scope = index_by_scope(packet.get('issues'))
 
     binding_error=None
     try:
@@ -108,27 +139,12 @@ def reread_plan(packet, validation, *, max_locators=None):
             raise ValueError('invalid revalidation check scope')
         checks_by_scope[scope] = chk
 
-    issues_by_scope = {
-        iss['scope']: iss
-        for iss in packet.get('issues', [])
-        if isinstance(iss, dict) and type(iss.get('scope')) is int
-    }
+    issues_by_scope = index_by_scope(packet.get('issues'))
 
     superseded_items = []
-    ordered_locators = []
-    required_by_locator = {}
-
-    def add_locator(locator, required):
-        loc = identity(locator)
-        if loc not in required_by_locator:
-            ordered_locators.append(loc)
-            required_by_locator[loc] = bool(required)
-        elif required:
-            required_by_locator[loc] = True
-
+    replacements = {}
     for index, entry in enumerate(packet['business']):
         original_locator = identity(entry['request']['locator'])
-        required = bool(entry['required'])
         chk = checks_by_scope.get(index)
         source_meta = None
         if chk and chk.get('status') == 'superseded':
@@ -145,7 +161,7 @@ def reread_plan(packet, validation, *, max_locators=None):
             normalized_locs = [identity(loc) for loc in reread_locs]
             sup_entry = {
                 'scope': index,
-                'required': required,
+                'required': bool(entry['required']),
                 'original_locator': original_locator,
                 'superseded_by_receipt': receipt,
                 'reread_locators': normalized_locs,
@@ -153,18 +169,11 @@ def reread_plan(packet, validation, *, max_locators=None):
             if source_meta.get('published_at') is not None:
                 sup_entry['published_at'] = identity(source_meta['published_at'])
             superseded_items.append(sup_entry)
-            for loc in normalized_locs:
-                add_locator(loc, required)
-        else:
-            add_locator(original_locator, required)
+            replacements[index] = normalized_locs
 
-    business_request = [{'locator': loc, 'required': required_by_locator[loc]} for loc in ordered_locators]
-    if max_locators is not None and len(business_request) > max_locators:
-        raise ValueError('reread plan exceeded max_business_locators')
-
-    collect_request = {'task': copy.deepcopy(packet['task']), 'business': business_request}
+    collect_request = build_collect_request(packet, replacements, max_locators=max_locators)
     if packet.get('run_ref') is not None:
-        collect_request['run_ref'] = identity(packet['run_ref'])
+        identity(packet['run_ref'])
 
     result = {
         'schema': REREAD_PLAN_SCHEMA,

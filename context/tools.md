@@ -235,6 +235,7 @@ adversarial pairing via `--review-model`:
 MCP `engineer-context-mcp`) is optional and needs a bound Librarian. It composes `engineer.task-context/v2` packets from the
 Librarian MCP server, routed explicitly per `engineer.context-config/v2`. The
 consumer never discovers providers, writes provider state, or mutates a task.
+Shared helpers: `storage.read_bounded` (every budgeted read), `revalidate.build_collect_request` / `merge_hint` / `index_by_scope` (collect requests and reread hints for `reread_plan` and `check_upstream_changes`), and `superseded_validation` in `tests/test_context_packet.py` (superseded-receipt test fixture).
 The same package ships the stdlib-only cross-repository seam scanner
 (`src/engineer_context/seams.py`, CLI `engineer-seams` / `engineer-context
 seams`, MCP tool `seams`) for UI, API Gateway, CDK, Lambda, async and

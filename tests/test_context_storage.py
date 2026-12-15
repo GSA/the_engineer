@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from engineer_context.storage import write_private_json, read_private_json
+from engineer_context.storage import read_bounded, write_private_json, read_private_json
 
 class StorageTests(unittest.TestCase):
     def setUp(self):
@@ -31,3 +31,10 @@ class StorageTests(unittest.TestCase):
         path=self.root/'packet'
         with self.assertRaises(ValueError): write_private_json(path,{'text':'x'*100},10)
         self.assertEqual(list(self.root.iterdir()),[])
+
+    def test_read_bounded_enforces_budget_and_refuses_symlinks(self):
+        path=self.root/'data'; path.write_bytes(b'12345')
+        self.assertEqual(read_bounded(path,5),b'12345')
+        with self.assertRaisesRegex(ValueError,'tasks exceeded budget'): read_bounded(path,4,'tasks')
+        link=self.root/'link'; link.symlink_to(path)
+        with self.assertRaises(ValueError): read_bounded(link,10)

@@ -3,7 +3,7 @@ import unittest
 from engineer_context.config import parse_task
 from engineer_context.collect import collect_with_clients
 from engineer_context.librarian import ProviderError
-from engineer_context.revalidate import reread_plan, revalidate_with_clients
+from engineer_context.revalidate import build_collect_request, index_by_scope, merge_hint, new_hint, reread_plan, revalidate_with_clients
 from test_context_collect import CONFIG, BUSINESS, BusinessClient, collection_request
 from test_context_config import TASK
 
@@ -133,3 +133,23 @@ class RevalidateTests(unittest.IsolatedAsyncioTestCase):
             plan['collect_request']['business'],
             [{'locator': 'data/extractions/.local/D3/def/extraction.json#overview', 'required': True}],
         )
+
+
+class SharedHelperTests(unittest.TestCase):
+    def test_merge_hint_keeps_first_receipt_and_distinct_locators(self):
+        hint=new_hint()
+        merge_hint(hint,'D3',['a','b']); merge_hint(hint,'D4',['b','c']); merge_hint(hint,None,[])
+        self.assertEqual(hint,{'superseded_by_receipt':'D3','reread_locators':['a','b','c']})
+
+    def test_index_by_scope_ignores_malformed_entries(self):
+        self.assertEqual(index_by_scope([{'scope':1,'x':1},{'scope':True},{'scope':'2'},'bad',{}]),{1:{'scope':1,'x':1}})
+        self.assertEqual(index_by_scope(None),{})
+
+    def test_build_collect_request_dedupes_and_keeps_required(self):
+        packet={'task':{'issue_uid':'u'},'run_ref':'run-1','business':[
+            {'request':{'locator':'a'},'required':False},{'request':{'locator':'b'},'required':True}]}
+        request=build_collect_request(packet,{0:['b','c']})
+        self.assertEqual(request['business'],[{'locator':'b','required':True},{'locator':'c','required':False}])
+        self.assertEqual(request['run_ref'],'run-1')
+        with self.assertRaisesRegex(ValueError,'max_business_locators'):
+            build_collect_request(packet,{0:['b','c']},max_locators=1)

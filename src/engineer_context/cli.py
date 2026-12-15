@@ -10,17 +10,12 @@ from .packet import validate_packet
 from .report import render_report
 from .revalidate import reread_plan, revalidate
 from . import seams as seam_scan
-from .storage import _path, read_private_json, write_private_json
+from .storage import read_bounded, read_private_json, write_private_json
 from .upstream import ack_upstream_changes, apply_kata_notifications, check_upstream_changes, load_kata_tasks
 
 
 def _read_tasks_file(path, max_bytes):
-    safe = _path(path)
-    with safe.open('rb') as stream:
-        raw = stream.read(max_bytes + 1)
-    if len(raw) > max_bytes:
-        raise ValueError('tasks input exceeded budget')
-    data = json.loads(raw.decode('utf-8'))
+    data = json.loads(read_bounded(path, max_bytes, 'tasks input').decode('utf-8'))
     if isinstance(data, list):
         return data
     if isinstance(data, dict):
