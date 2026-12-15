@@ -612,8 +612,7 @@ class PreflightTests(unittest.TestCase):
             queries.append((service, path))
             return pages[len(queries) - 1]
 
-        local_env = unittest.mock.Mock(handoff_get=fake_get)
-        with unittest.mock.patch.object(preflight, "local_env", local_env), \
+        with unittest.mock.patch.object(preflight.local_env, "handoff_get", fake_get), \
                 unittest.mock.patch.object(preflight.subprocess, "run") as run:
             jobs = preflight.Probes().roborev_jobs(self.repo, "feature/x")
         self.assertEqual([job["id"] for job in jobs], [1, 3])

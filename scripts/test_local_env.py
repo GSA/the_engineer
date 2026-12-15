@@ -7,6 +7,7 @@ import re
 import runpy
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,7 @@ import tomllib
 import unittest
 from unittest.mock import MagicMock, patch
 import urllib.error
+import urllib.parse
 
 import local_env
 import local_state
@@ -2326,7 +2328,8 @@ class LocalEnvironmentTests(unittest.TestCase):
                 service = local_env.managed_forge(required=True)
         self.assertEqual(service, {"unit": local_env.FORGE_UNIT, "pid": 123,
                                    "version": "test", "revision": "commit"})
-        self.assertEqual([call.args[0] for call in opener.open.call_args_list], [
+        urls = [call.args[0] for call in opener.open.call_args_list]
+        self.assertEqual([getattr(url, "full_url", url) for url in urls], [
             "http://127.0.0.1:18091/healthz", "http://127.0.0.1:18091/",
         ])
 
@@ -2983,6 +2986,169 @@ class LocalEnvironmentTests(unittest.TestCase):
         local_env.sync_roborev_review_model("gpt-5.6-sol-latest-guardrails-defaultv2")
         with self.assertRaisesRegex(RuntimeError, "does not match"):
             local_env.validate_roborev_config()
+
+
+class SharedHelperTests(unittest.TestCase):
+    """Helpers that replaced copies of the service, probe and CLI code (the_engineer#dnmd)."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def test_loopback_builds_every_local_url_and_address(self):
+        self.assertEqual(local_env.loopback(1234), "http://127.0.0.1:1234")
+        self.assertEqual(local_env.loopback(1234, "/api/ping"), "http://127.0.0.1:1234/api/ping")
+        self.assertEqual(local_env.loopback_address(1234), "127.0.0.1:1234")
+
+    def test_require_executable_accepts_only_executable_regular_files(self):
+        tool = self.root / "tool"
+        tool.write_text("#!/bin/sh\n")
+        self.assertFalse(local_env.is_executable_file(tool))
+        with self.assertRaisesRegex(RuntimeError, "needs a tool"):
+            local_env.require_executable(tool, "needs a tool")
+        tool.chmod(0o755)
+        self.assertTrue(local_env.is_executable_file(tool))
+        self.assertEqual(local_env.require_executable(tool, "needs a tool"), tool)
+        self.assertFalse(local_env.is_executable_file(self.root))
+        with self.assertRaises(RuntimeError):
+            local_env.require_executable(self.root / "absent", "needs a tool")
+
+    def test_get_json_reads_one_loopback_document(self):
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value.read.return_value = b'{"ok": true}'
+        with patch.object(local_env, "HTTP", opener):
+            self.assertEqual(local_env.get_json("http://127.0.0.1:1/x", timeout=5), {"ok": True})
+        opener.open.assert_called_once_with("http://127.0.0.1:1/x", timeout=5)
+
+    def test_require_html_checks_status_and_content_type(self):
+        opener = MagicMock()
+        response = opener.open.return_value.__enter__.return_value
+        response.status, response.headers = 200, {"Content-Type": "text/html; charset=utf-8"}
+        with patch.object(local_env, "HTTP", opener):
+            local_env.require_html("http://127.0.0.1:1/", "dashboard is not healthy")
+            response.headers = {"Content-Type": "application/json"}
+            with self.assertRaisesRegex(RuntimeError, "dashboard is not healthy"):
+                local_env.require_html("http://127.0.0.1:1/", "dashboard is not healthy")
+            response.status, response.headers = 500, {"Content-Type": "text/html"}
+            with self.assertRaisesRegex(RuntimeError, "dashboard is not healthy"):
+                local_env.require_html("http://127.0.0.1:1/", "dashboard is not healthy")
+
+    def test_resolve_node_prefers_the_explicit_path_and_otherwise_uses_path(self):
+        explicit = self.root / "node"
+        explicit.touch()
+        self.assertEqual(local_env.resolve_node("no node", explicit), explicit.resolve())
+        with patch.object(local_env.shutil, "which", return_value=str(explicit)):
+            self.assertEqual(local_env.resolve_node("no node"), explicit.resolve())
+        with patch.object(local_env.shutil, "which", return_value=None), \
+                self.assertRaisesRegex(RuntimeError, "no node here"):
+            local_env.resolve_node("no node here")
+
+    def test_managed_service_dispatches_by_name_to_the_current_function(self):
+        for name in ("agentsview", "roborev", "kata", "forge"):
+            with patch.object(local_env, f"managed_{name}", return_value={"name": name}) as managed:
+                self.assertEqual(local_env.managed_service(name, required=True), {"name": name})
+            managed.assert_called_once_with(required=True)
+        with self.assertRaises(KeyError):
+            local_env.managed_service("unknown")
+
+    def test_stop_process_terminates_and_reports_whether_it_had_to_kill(self):
+        polite = subprocess.Popen(["sleep", "30"])
+        stubborn = subprocess.Popen(
+            ["sh", "-c", "trap '' TERM; echo ready; while :; do sleep 1; done"], stdout=subprocess.PIPE)
+        stubborn.stdout.readline()
+        self.addCleanup(stubborn.stdout.close)
+        self.assertFalse(local_env.stop_process(polite, timeout=5))
+        self.assertTrue(local_env.stop_process(stubborn, timeout=0.5))
+        self.assertIsNotNone(polite.poll())
+        self.assertIsNotNone(stubborn.poll())
+        self.assertFalse(local_env.stop_process(polite))
+
+    def test_check_ports_reports_an_occupied_port(self):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            with self.assertRaises(OSError):
+                local_env.check_ports((listener.getsockname()[1],))
+
+    def test_roborev_jobs_follow_pages_lazily_with_the_query(self):
+        pages = {None: {"jobs": [{"id": 1}], "has_more": True, "next_cursor": "c1"},
+                 "c1": {"jobs": [{"id": 2}], "has_more": False}}
+        paths = []
+
+        def get(service, path, headers=None):
+            paths.append((service, path))
+            cursor = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query).get("cursor")
+            return pages[cursor[0] if cursor else None]
+
+        with patch.object(local_env, "handoff_get", get):
+            jobs = local_env.roborev_jobs(branch="feature/x")
+            self.assertEqual(next(jobs)["id"], 1)
+            self.assertEqual(len(paths), 1)
+            self.assertEqual([job["id"] for job in jobs], [2])
+        self.assertTrue(all(service == "roborev" for service, _ in paths))
+        self.assertIn("branch=feature%2Fx", paths[0][1])
+        self.assertIn("limit=200", paths[0][1])
+        self.assertIn("cursor=c1", paths[1][1])
+
+    def test_override_facts_come_from_one_parser(self):
+        override = self.root / "AGENTS.override.md"
+        override.write_text("# Forge\n- Workspace ID: 0ab12f\n\n## Source Item\n- Source kind: Kata task\n"
+                            "- Qualified ID: demo#ab12\n\n## Next\n- Qualified ID: other#zz99\n")
+        self.assertEqual(local_env.forge_override(self.root),
+                         {"workspace": "0ab12f", "kata_ref": "demo#ab12"})
+        self.assertEqual(local_env.forge_kata_ref(self.root), "demo#ab12")
+        override.write_text("## Source Item\n- Source kind: Pull request\n- Qualified ID: demo#ab12\n")
+        self.assertEqual(local_env.forge_override(self.root), {"workspace": "", "kata_ref": ""})
+        override.unlink()
+        self.assertEqual(local_env.forge_override(self.root), {"workspace": "", "kata_ref": ""})
+
+
+class CommandTableTests(unittest.TestCase):
+    """The CLI is one table: every command keeps its name, order, help and exit status."""
+
+    COMMANDS = ("setup", "run", "stop", "status", "accept", "verify-pi-policy", "verify-handoff",
+                "set-key", "configure-agentsview-pricing", "configure-private-pi-tracking",
+                "configure-tracking", "install-agentsview-service", "agentsview-run",
+                "install-roborev-service", "install-pi-extensions", "roborev-run",
+                "install-forge-service", "forge-run", "install-kata-service", "list-models",
+                "configure-provider", "register", "init-repo", "configure-librarian")
+
+    def test_commands_keep_their_names_and_order(self):
+        self.assertEqual(tuple(command[0] for command in local_env.COMMANDS), self.COMMANDS)
+
+    def test_every_command_has_help_and_exits_cleanly_on_dash_h(self):
+        for name in self.COMMANDS:
+            with self.subTest(name), patch.object(sys, "argv", ["local_env.py", name, "--help"]), \
+                    contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as exit:
+                local_env.main()
+            self.assertEqual(exit.exception.code, 0)
+            self.assertRegex(out.getvalue(), rf"^usage: .* {name} \[-h\]")
+
+    def test_failing_checks_exit_one_and_clean_runs_exit_zero(self):
+        for name, target, argv in (("accept", "accept", ["accept"]),
+                                   ("verify-pi-policy", "verify_pi_policy", ["verify-pi-policy"]),
+                                   ("verify-handoff", "verify_handoff", ["verify-handoff", "ws1"])):
+            for failures, status in (([], 0), (["check"], 1)):
+                with self.subTest(name, failures=failures), \
+                        patch.object(local_env, target, return_value=failures), \
+                        patch.object(sys, "argv", ["local_env.py", *argv]):
+                    self.assertEqual(local_env.main(), status)
+
+    def test_errors_print_and_exit_one(self):
+        with patch.object(local_env, "stop", side_effect=RuntimeError("boom")), \
+                patch.object(sys, "argv", ["local_env.py", "stop"]), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(local_env.main(), 1)
+        self.assertEqual(err.getvalue(), "ERROR: boom\n")
+
+    def test_dispatch_passes_parsed_options_to_the_handler(self):
+        with patch.object(local_env, "configure_tracking") as tracking, \
+                patch.object(sys, "argv", ["local_env.py", "configure-tracking", "--copilot-dir", "/c",
+                                           "--pi-dir", "/p1", "--pi-dir", "/p2",
+                                           "--archive-content", "usage"]):
+            self.assertEqual(local_env.main(), 0)
+        tracking.assert_called_once_with(Path("/c"), [Path("/p1"), Path("/p2")], "usage")
 
 
 class AcceptanceTests(unittest.TestCase):
