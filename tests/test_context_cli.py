@@ -8,7 +8,7 @@ from unittest.mock import patch
 from engineer_context.cli import main
 from engineer_context.packet import seal_packet
 from test_context_config import TASK, config_value
-from test_context_packet import packet_value
+from test_context_packet import packet_value, superseded_validation
 
 class CliTests(unittest.TestCase):
     def setUp(self):
@@ -51,22 +51,7 @@ class CliTests(unittest.TestCase):
         out_path = root / 'reread-plan.json'
         sealed = seal_packet(packet_value())
         pkt_path.write_text(json.dumps(sealed))
-        val_path.write_text(json.dumps({
-            'schema': 'engineer.context-revalidation/v1',
-            'packet_digest': sealed['digest'],
-            'task': sealed['task'],
-            'observed_at': '2026-12-09T00:00:00Z',
-            'checks': [{
-                'provider': 'librarian',
-                'scope': 0,
-                'required': True,
-                'status': 'superseded',
-                'reason': 'superseded by D3',
-                'superseded_by_receipt': 'D3',
-                'reread_locators': ['data/extractions/.local/D3/def/extraction.json#s1'],
-            }],
-            'readiness': 'blocked',
-        }))
+        val_path.write_text(json.dumps(superseded_validation(sealed)))
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             code = main(['reread-plan', '--packet', str(pkt_path), '--validation', str(val_path), '--output', str(out_path)])
         self.assertEqual(code, 0)
