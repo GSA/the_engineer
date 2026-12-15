@@ -2,24 +2,19 @@ import contextlib
 import io
 import json
 import os
-from pathlib import Path
-import tempfile
 import unittest
 from unittest.mock import patch
 
 import copilot_env
 import local_env
-import local_state
+import test_support
 
 
 class CopilotEnvironmentTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="copilot-env-test-", dir=local_state.state_parent())
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
-        self.state = self.root / "environment"
+        private = test_support.private_environment(self, prefix="copilot-env-test-")
+        self.root, self.state = private.root, private.state
         self.addCleanup(patch.stopall)
-        patch.object(local_env, "STATE", self.state).start()
         local_env.private_dir(self.state)
         local_env.private_dir(self.state / "pi")
         local_env.private_dir(self.state / "secrets")

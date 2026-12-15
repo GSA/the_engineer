@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
 
-import { createsPr } from "./pr-evidence.ts";
 import { humanOnlyPublication, writesPrDescription } from "./publication-guard.ts";
 import { roborevInvocations } from "./roborev-budget.ts";
 
@@ -23,7 +22,7 @@ export function rtkRewrite(command: string, env: NodeJS.ProcessEnv = process.env
 	if (env.RTK_TELEMETRY_DISABLED !== "1" || !env.RTK_DB_PATH) return null;
 	// Commands that publish keep their text: the PR-summary, PR-evidence and
 	// roborev result hooks match on the command the agent wrote.
-	if (writesPrDescription(command) || createsPr(command) || roborevInvocations(command).length) return null;
+	if (writesPrDescription(command) || roborevInvocations(command).length) return null;
 	let result;
 	try {
 		result = spawnSync("rtk", ["rewrite", "--", command], {

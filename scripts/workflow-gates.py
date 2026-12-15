@@ -3,9 +3,7 @@
 
 import argparse
 from dataclasses import dataclass
-import importlib.util
 import json
-import os
 from pathlib import Path
 import stat
 import subprocess
@@ -13,11 +11,15 @@ import sys
 import tempfile
 import textwrap
 
+import host_setup
+import local_env
+import preflight
+import private_io
+
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 FORGE_EXTENSION_PATH = HERE / "pi-extensions" / "forge-workspace" / "index.ts"
-LOCAL_ENV_PATH = HERE / "local_env.py"
 
 TEMPORARY_PLAN_PREFIXES = (
     ".local/plans/",
@@ -58,23 +60,9 @@ class GateError(ValueError):
     pass
 
 
-def _load_local_env():
-    spec = importlib.util.spec_from_file_location("local_env", LOCAL_ENV_PATH)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def _node_executable() -> str:
-    local_env = _load_local_env()
-    try:
-        node_bin = local_env.node_bin_dir()
-        candidate = node_bin / "node"
-        if candidate.is_file():
-            return str(candidate)
-    except Exception:
-        pass
-    return "node"
+    candidate = host_setup.prefix() / "node/bin/node"
+    return str(candidate) if candidate.is_file() else "node"
 
 
 def _probe_forge_extension(surface: str) -> dict:
@@ -240,9 +228,10 @@ def evaluate_prompt_surface(
     surface: str,
     *,
     cwd: Path | None = None,
-    coding_model: str = "claude-opus-5.5",
-    review_model: str = "gemini-4-argon",
+    coding_model: str | None = None,
+    review_model: str | None = None,
 ) -> dict:
+    """Evaluate one prompt surface; unnamed models default to local_env's gate coder and Argon reviewer."""
     if surface == "private_pi":
         probe = _probe_forge_extension("private_pi")
         return {
@@ -279,7 +268,8 @@ def evaluate_prompt_surface(
             "requires_human_merge": True,
         }
     if surface == "roborev_review":
-        local_env = _load_local_env()
+        coding_model = local_env.GATE_CODER_MODEL if coding_model is None else coding_model
+        review_model = local_env.ARGON_MODEL if review_model is None else review_model
         try:
             coding_norm, review_norm = local_env.validate_paired_models(coding_model, review_model)
             coding_family = local_env.usai_model_family(coding_norm)
@@ -506,18 +496,7 @@ def _write_private_receipt(receipt_path: Path, payload: dict) -> None:
         raise GateError("Receipt parent directory must be private (mode 0700)")
     if receipt_path.is_symlink():
         raise GateError("Receipt destination must not be a symlink")
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{receipt_path.name}.", dir=str(parent))
-    tmp_path = Path(tmp_name)
-    try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=2)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_path, receipt_path)
-    finally:
-        tmp_path.unlink(missing_ok=True)
+    private_io.atomic_write(receipt_path, json.dumps(payload, indent=2) + "\n")
 
 
 def _run_cmd(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -530,6 +509,17 @@ def _run_cmd(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedP
     )
 
 
+def _run_unittest(repo: Path) -> subprocess.CompletedProcess:
+    return _run_cmd(repo, sys.executable, "-m", "unittest", "test_synthetic_counter.py", "-v", check=False)
+
+
+def _commit(repo: Path, message: str, *paths: str) -> str:
+    """Stage paths, commit, and return the short SHA of the new commit."""
+    _run_cmd(repo, "git", "add", *paths)
+    _run_cmd(repo, "git", "commit", "-m", message)
+    return _run_cmd(repo, "git", "rev-parse", "--short", "HEAD").stdout.strip()
+
+
 def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
     """Execute the synthetic local task through prompt, TDD, refactor, review, plan, and publication gates."""
     prompt_private = evaluate_prompt_surface("private_pi")
@@ -537,8 +527,8 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
     prompt_roborev = evaluate_prompt_surface("roborev_review")
     prompt_same_family = evaluate_prompt_surface(
         "roborev_review",
-        coding_model="claude-opus-5.5",
-        review_model="claude-sonnet-5.5",
+        coding_model=local_env.GATE_CODER_MODEL,
+        review_model=local_env.DEFAULT_CODER_MODEL,
     )
     prompt_passed = (
         prompt_private["allowed"]
@@ -591,10 +581,9 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
             ),
             encoding="utf-8",
         )
-        _run_cmd(
+        _commit(
             repo,
-            "git",
-            "add",
+            "Seed synthetic task baseline",
             ".gitignore",
             "README.md",
             "context/status.md",
@@ -602,7 +591,6 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
             "synthetic_counter.py",
             "test_synthetic_counter.py",
         )
-        _run_cmd(repo, "git", "commit", "-m", "Seed synthetic task baseline")
         _run_cmd(repo, "git", "checkout", "-b", "kenn-forge/kata/mpew-synthetic")
 
         # Create a working plan in .local/plans/ during task execution
@@ -611,15 +599,7 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
         working_plan.write_text("# Working Plan: Synthetic Counter\n", encoding="utf-8")
 
         # Stage 2: RED — observe failing behavioral test
-        red_proc = _run_cmd(
-            repo,
-            sys.executable,
-            "-m",
-            "unittest",
-            "test_synthetic_counter.py",
-            "-v",
-            check=False,
-        )
+        red_proc = _run_unittest(repo)
 
         # Stage 3: GREEN — minimal passing implementation
         (repo / "synthetic_counter.py").write_text(
@@ -631,18 +611,8 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
             ),
             encoding="utf-8",
         )
-        green_proc = _run_cmd(
-            repo,
-            sys.executable,
-            "-m",
-            "unittest",
-            "test_synthetic_counter.py",
-            "-v",
-            check=False,
-        )
-        _run_cmd(repo, "git", "add", "synthetic_counter.py")
-        _run_cmd(repo, "git", "commit", "-m", "Implement bounded counter advancement (green)")
-        green_commit = _run_cmd(repo, "git", "rev-parse", "--short", "HEAD").stdout.strip()
+        green_proc = _run_unittest(repo)
+        green_commit = _commit(repo, "Implement bounded counter advancement (green)", "synthetic_counter.py")
 
         # Stage 4: REFACTOR — structural extraction without changing behavior
         (repo / "synthetic_counter.py").write_text(
@@ -658,18 +628,8 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
             ),
             encoding="utf-8",
         )
-        refactor_proc = _run_cmd(
-            repo,
-            sys.executable,
-            "-m",
-            "unittest",
-            "test_synthetic_counter.py",
-            "-v",
-            check=False,
-        )
-        _run_cmd(repo, "git", "add", "synthetic_counter.py")
-        _run_cmd(repo, "git", "commit", "-m", "Extract _clamp_to_ceiling helper (refactor)")
-        refactor_commit = _run_cmd(repo, "git", "rev-parse", "--short", "HEAD").stdout.strip()
+        refactor_proc = _run_unittest(repo)
+        refactor_commit = _commit(repo, "Extract _clamp_to_ceiling helper (refactor)", "synthetic_counter.py")
 
         # Stage 5: Review findings & additive fix discipline
         reviewed_commits = [green_commit, refactor_commit]
@@ -741,18 +701,13 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
             ),
             encoding="utf-8",
         )
-        fix_test_proc = _run_cmd(
+        fix_test_proc = _run_unittest(repo)
+        fix_commit = _commit(
             repo,
-            sys.executable,
-            "-m",
-            "unittest",
+            "Reject negative step in advance_counter (review fix)",
+            "synthetic_counter.py",
             "test_synthetic_counter.py",
-            "-v",
-            check=False,
         )
-        _run_cmd(repo, "git", "add", "synthetic_counter.py", "test_synthetic_counter.py")
-        _run_cmd(repo, "git", "commit", "-m", "Reject negative step in advance_counter (review fix)")
-        fix_commit = _run_cmd(repo, "git", "rev-parse", "--short", "HEAD").stdout.strip()
 
         resolved_findings = [
             {
@@ -775,8 +730,7 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
         tracked_plan = repo / "docs" / "superpowers" / "plans" / "2026-10-30-accidental.md"
         tracked_plan.parent.mkdir(parents=True, exist_ok=True)
         tracked_plan.write_text("# Accidental tracked plan\n", encoding="utf-8")
-        _run_cmd(repo, "git", "add", "docs/superpowers/plans/2026-10-30-accidental.md")
-        _run_cmd(repo, "git", "commit", "-m", "Accidental tracked plan commit")
+        _commit(repo, "Accidental tracked plan commit", "docs/superpowers/plans/2026-10-30-accidental.md")
 
         plan_before_cleanup = check_temporary_plans(repo, base_ref="main")
 
@@ -791,8 +745,7 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
             "# Status\n\n- Synthetic counter task verified through red/green/refactor/review/plan gates.\n",
             encoding="utf-8",
         )
-        _run_cmd(repo, "git", "add", "README.md", "context/status.md")
-        _run_cmd(repo, "git", "commit", "-m", "Distill durable docs and remove temporary plan")
+        _commit(repo, "Distill durable docs and remove temporary plan", "README.md", "context/status.md")
 
         plan_after_cleanup = check_temporary_plans(repo, base_ref="main")
         durable_preserved = (
@@ -924,16 +877,9 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
     return report
 
 
-def _load_preflight():
-    spec = importlib.util.spec_from_file_location("preflight", HERE / "preflight.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def run_preflight(repo, *, base="origin/main", workspace="", kata_ref="", probes=None, environ=None) -> dict:
     """Read-only delivery readiness report (see scripts/preflight.py)."""
-    return _load_preflight().run_preflight(
+    return preflight.run_preflight(
         str(repo), base, workspace, kata_ref, plans_check=check_temporary_plans, probes=probes, environ=environ
     )
 
@@ -948,8 +894,8 @@ def main(argv: list[str] | None = None) -> int:
         choices=["private_pi", "forge_workspace", "roborev_review"],
         default="forge_workspace",
     )
-    prompts_cmd.add_argument("--coding-model", default="claude-opus-5.5")
-    prompts_cmd.add_argument("--review-model", default="gemini-4-argon")
+    prompts_cmd.add_argument("--coding-model", default=None)
+    prompts_cmd.add_argument("--review-model", default=None)
 
     plans_cmd = subparsers.add_parser("check-plans", help="Check repository for temporary working plans/specs")
     plans_cmd.add_argument("--repo", type=Path, default=REPO_ROOT)
@@ -1021,7 +967,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if result["allowed"] else 2
         if args.command == "preflight":
             report = run_preflight(args.repo, base=args.base, workspace=args.workspace, kata_ref=args.kata)
-            return _load_preflight().main_report(report, args.json)
+            return preflight.main_report(report, args.json)
         if args.command == "demo":
             result = run_synthetic_demo(receipt_path=args.receipt)
             print(json.dumps(result, indent=2))

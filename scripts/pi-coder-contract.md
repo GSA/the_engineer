@@ -33,23 +33,21 @@ https://github.com/kenn-io/constitution).
   completion for unresolved task-scoped medium/high/critical defects. Low
   findings do not require a fix or block delivery. Reloads, resumes, and skill
   transitions reuse the same review/fix allowance and recorded evidence.
-  In a Forge workspace Pi enforces this: a second full-branch review,
-  `roborev refine` or unscoped `roborev fix` is blocked unless the human
-  confirms. A fix pass addresses only the original findings; verify it with
-  `roborev respond` and targeted tests or `roborev review <sha>` of the fix
-  commit, and record new findings on fix commits for the owner. When Pi flags a
-  possible review loop, stop reviewing, summarize open findings and hand off,
-  but still push the feature branch and open a draft PR; never strand work locally.
+  In a Forge workspace Pi enforces this budget, and a fix pass
+  addresses only the original findings. When Pi flags a possible review loop,
+  stop reviewing and hand off, but still push the feature branch and open a
+  draft PR; never strand work locally.
 - Before pushing or opening a PR, run
   `python3 scripts/workflow-gates.py preflight` (or `./engineer preflight`)
   where that script exists: one read-only, model-free report of branch, tree,
   plans, PR evidence, review and Kata/Forge readiness with `next_steps`; exit 1
   means blocked (an open review never blocks a feature-branch push or draft PR).
 - Keep temporary specs and plans in ignored `.local/plans/` or Kata. Before
-  delivery, put shipped usage in `README.md` and reusable agent usage in
-  `context/`, then remove task-generated plans and confirm with
-  `python3 scripts/workflow-gates.py check-plans --repo . --base origin/main`
+  delivery, document shipped usage, then remove task-generated plans and confirm
+  with `python3 scripts/workflow-gates.py check-plans --repo . --base origin/main`
   where that script exists.
+- Document a new capability in a new file; edit shared docs only on lines the
+  change makes wrong, keeping other text byte-identical; keep status in Kata/PR.
 - Never commit to or push `main` in any checkout, and never ask to; deliver
   through a feature branch and PR, and leave every merge to a human. In a Forge
   workspace, edit only in the workspace worktree (or a feature branch of another

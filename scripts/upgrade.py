@@ -41,11 +41,8 @@ UPGRADE_DIR = ROOT / ".local/upgrade"
 KEEP_SNAPSHOTS = 3
 SMOKE_PORT_OFFSET = "3000"
 SUBMODULES = ("agentsview", "forge", "kata", "roborev", "superpowers")
-# Start order; stop runs in reverse so Forge never outlives Kata/roborev.
-SERVICES = ("kata", "roborev", "agentsview", "forge")
-UNITS = {"kata": local_env.KATA_UNIT, "roborev": local_env.ROBOREV_UNIT,
-         "agentsview": local_env.AGENTSVIEW_UNIT, "forge": local_env.FORGE_UNIT}
-SERVICE_SOURCES = {"kata": "kata", "roborev": "roborev", "agentsview": "agentsview", "forge": "forge"}
+SERVICES = local_env.SERVICES
+UNITS = local_env.UNITS
 DATABASES = ("kata/kata.db", "roborev/reviews.db", "roborev/reviews.search.db",
              "agentsview/sessions.db", "forge/forge.db")
 CONFIGS = ("environment.json", "usai.json", "pi/settings.json", "pi/models.json",
@@ -53,15 +50,11 @@ CONFIGS = ("environment.json", "usai.json", "pi/settings.json", "pi/models.json"
 PI_PACKAGE = "@earendil-works/pi-coding-agent"
 PI_SUBAGENTS_PACKAGE = "pi-subagents"
 SEMVER = r"([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?)"
-# Every tracked mention of a pin; read_pins() requires all of them to agree.
+# Every tracked code mention of a pin (docs point at the code, not the version); read_pins() requires all of them to agree.
 PIN_SOURCES = {
     "pi": (
         ("scripts/local_env.py", rf'^PI_VERSION = "{SEMVER}"$'),
         ("dist/install.py", rf'^PI_VERSION = "{SEMVER}"$'),
-        ("context/tools.md", rf'PI_VERSION = "{SEMVER}"'),
-        ("docs/advanced.md", rf"Pi `{SEMVER}`"),
-        ("docs/advanced.md", rf"pi-coding-agent@{SEMVER}"),
-        ("dist/README.md", rf"Pi `{SEMVER}`"),
     ),
     "pi-subagents": (
         ("scripts/local_env.py", rf'"npm:pi-subagents@{SEMVER}"'),
@@ -238,6 +231,10 @@ def prepare_tree():
 
 def tree_heads():
     return {name: git(tree() / name, "rev-parse", "HEAD") for name in SUBMODULES}
+
+
+# Order of ``shipped`` paths; each name is also its source submodule.
+SHIPPED_ORDER = ("kata", "roborev", "agentsview", "forge")
 
 
 def shipped(config):
@@ -449,8 +446,8 @@ def gate(timeout=180, interval=5):
             problems.append(f"accept: {'; '.join(failed) or error}")
         else:
             versions = running_versions()
-            for name, source in SERVICE_SOURCES.items():
-                repo = ROOT / source
+            for name in SERVICES:
+                repo = ROOT / name
                 entry = versions[name]
                 reported = entry.get("version", "")
                 if not matches_source(repo, reported, entry.get("revision", "")):
@@ -620,9 +617,9 @@ def verify(*, build=True, smoke=True):
 
 def check_candidate(config, smoke):
     path = tree()
-    for name, binary in zip(SERVICE_SOURCES, shipped(config)):
+    for name, binary in zip(SHIPPED_ORDER, shipped(config)):
         candidate = in_tree(binary)
-        repo = path / SERVICE_SOURCES[name]
+        repo = path / name
         reported = sh([candidate, "version"], capture=True, timeout=30)
         if not matches_source(repo, reported):
             head = git(repo, "rev-parse", "HEAD")
@@ -633,7 +630,7 @@ def check_candidate(config, smoke):
     python = [sys.executable, "-m", "unittest", "discover", "-p", "test_*.py"]
     sh([*python, "-s", "scripts"], cwd=path, env=env, timeout=1800)
     sh([*python, "-s", "dist"], cwd=path, env=env, timeout=1800)
-    bun = path / ".local/tools/bun-1.4.4/node_modules/@oven/bun-linux-x64/bin/bun"
+    bun = path / local_env.BUN_BINARY.relative_to(local_env.RUNTIME_ROOT)
     tests = sorted(path.glob("scripts/*.test.mjs")) + sorted(path.glob("scripts/pi-extensions/**/*.test.mjs"))
     sh([bun, "test", *tests], cwd=path, env=env, timeout=900)
     if smoke:

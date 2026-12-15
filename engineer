@@ -3,6 +3,8 @@
 # Run ./engineer with no arguments for the list of commands.
 set -euo pipefail
 
+# The floor stays at 3.11, below scripts/engineer.py MIN_PYTHON (3.14): an older Pocket Engineer
+# host must reach check_pocket_host(), which explains the upgrade, rather than stop here.
 if ! command -v python3 >/dev/null || ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
     echo "Engineer needs Python 3.11 or newer. On Ubuntu run:  sudo apt-get install -y python3" >&2
     exit 1

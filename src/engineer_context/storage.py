@@ -14,12 +14,16 @@ def _path(path):
     return path
 
 
-def read_private_json(path,max_bytes):
-    path=_path(path)
-    with path.open('rb') as stream:
+def read_bounded(path,max_bytes,label='input'):
+    """Read at most max_bytes from a symlink-free path; larger input is refused."""
+    with _path(path).open('rb') as stream:
         data=stream.read(max_bytes+1)
-    if len(data)>max_bytes: raise ValueError('input exceeded budget')
-    result=json.loads(data)
+    if len(data)>max_bytes: raise ValueError(label+' exceeded budget')
+    return data
+
+
+def read_private_json(path,max_bytes):
+    result=json.loads(read_bounded(path,max_bytes))
     if not isinstance(result,dict): raise ValueError('JSON object required')
     canonical_bytes(result)
     return result

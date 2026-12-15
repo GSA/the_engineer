@@ -10,6 +10,7 @@ import {
 	forgeApiBaseUrl,
 	ownForgeTargetKeys,
 	readOverrideFile,
+	workspaceIdFrom,
 } from "./forge-api.ts";
 import { extractResultText, summarizePrWithGemini } from "./pr-summary.ts";
 import { BRAINSTORMING_OVERRIDE, FINISHING_BRANCH_OVERRIDE, FORGE_WORKSPACE_SECTION, WRITING_PLANS_OVERRIDE } from "./prompts.ts";
@@ -77,12 +78,16 @@ export default function forgeWorkspaceExtension(pi: any): void {
 			return "";
 		}
 		const sourceText = readOverrideFile(cwd)?.content || sessionStartContext || "";
-		const match = sourceText.match(/-\s*Workspace ID:\s*`([^`]+)`/);
-		if (!match?.[1]) {
+		const workspaceId = workspaceIdFrom(sourceText);
+		if (!workspaceId) {
+			return "";
+		}
+		const baseUrl = forgeApiBaseUrl();
+		if (!baseUrl) {
 			return "";
 		}
 		lastRuntimeKeyLookupMs = Date.now();
-		const workspaceUrl = `${forgeApiBaseUrl()}/api/v1/workspaces/${encodeURIComponent(match[1])}`;
+		const workspaceUrl = `${baseUrl}/api/v1/workspaces/${encodeURIComponent(workspaceId)}`;
 		const fetchJson = async (suffix: string): Promise<any> => {
 			try {
 				const response = await fetch(`${workspaceUrl}${suffix}`, {
@@ -140,8 +145,12 @@ export default function forgeWorkspaceExtension(pi: any): void {
 	}
 
 	async function postJson(path: string, runtimeKey: string, body: Record<string, unknown>): Promise<any> {
+		const baseUrl = forgeApiBaseUrl();
+		if (!baseUrl) {
+			return null;
+		}
 		try {
-			const response = await fetch(`${forgeApiBaseUrl()}${path}`, {
+			const response = await fetch(`${baseUrl}${path}`, {
 				method: "POST",
 				headers: hookHeaders(runtimeKey),
 				body: JSON.stringify(body),

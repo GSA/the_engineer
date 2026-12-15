@@ -1,30 +1,11 @@
-import { forgeApiBaseUrl, readOverrideFile } from "./forge-api.ts";
-import { createsPr } from "./pr-evidence.ts";
+import { type PrRef, forgeApiBaseUrl, prFromOutput, readOverrideFile, workspaceIdFrom } from "./forge-api.ts";
+import { prCreateArgs } from "./pr-evidence.ts";
 
 export const LIST_TARGETS_TOOL = "mcp__kenn_forge__kenn_forge_list_workspace_targets";
 export const ADD_TARGET_TOOL = "mcp__kenn_forge__kenn_forge_add_workspace_target";
-const PR_URL = /https:\/\/github\.com\/([^\s/]+)\/([^\s/]+)\/pull\/(\d+)/;
 const READ_TIMEOUT_MS = 3000;
 // Forge links the branch PR a moment after `gh pr create`, so the read-back retries briefly.
 const readBackDelayMs = (): number => Number(process.env.ENGINEER_FORGE_READBACK_DELAY_MS ?? 1000);
-
-export interface PrRef {
-	url: string;
-	owner: string;
-	repo: string;
-	number: number;
-}
-
-/** The first pull request URL in `gh pr create` output, or null. */
-export function prFromOutput(output: string): PrRef | null {
-	const match = output.match(PR_URL);
-	return match ? { url: match[0], owner: match[1], repo: match[2], number: Number(match[3]) } : null;
-}
-
-/** The workspace ID in AGENTS.override.md ("- Workspace ID: abc", optionally backticked). */
-export function workspaceIdFrom(text: string): string {
-	return text.match(/Workspace ID:\s*`?([0-9A-Za-z_-]+)`?/)?.[1] ?? "";
-}
 
 export type Association =
 	| { state: "linked"; source: string; url: string }
@@ -41,11 +22,13 @@ function sameTarget(item: any, pr: PrRef): boolean {
 
 /** Reads the workspace targets Forge reports and looks for this PR. Never throws. */
 export async function readAssociation(workspaceId: string, pr: PrRef, tries = 3, delayMs = readBackDelayMs()): Promise<Association> {
+	const baseUrl = forgeApiBaseUrl();
+	if (!baseUrl) return { state: "unreadable", reason: "KENN_FORGE_API_URL is not configured" };
 	let outcome: Association = { state: "unreadable", reason: "not attempted" };
 	for (let attempt = 0; attempt < tries; attempt++) {
 		if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
 		try {
-			const response = await fetch(`${forgeApiBaseUrl()}/api/v1/workspaces/${encodeURIComponent(workspaceId)}/targets`, {
+			const response = await fetch(`${baseUrl}/api/v1/workspaces/${encodeURIComponent(workspaceId)}/targets`, {
 				signal: AbortSignal.timeout(READ_TIMEOUT_MS),
 			});
 			if (!response.ok) {
@@ -100,7 +83,7 @@ export async function prAssociationNote(
 	cwd: string,
 	toolNames: string[] | null,
 ): Promise<string | null> {
-	if (!createsPr(command)) return null;
+	if (!prCreateArgs(command)) return null;
 	const pr = prFromOutput(output);
 	const workspaceId = workspaceIdFrom(readOverrideFile(cwd)?.content ?? "");
 	if (!pr || !workspaceId) return null;

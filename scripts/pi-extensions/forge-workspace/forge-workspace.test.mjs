@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import forgeWorkspaceExtension, { humanOnlyPublication } from "./index.ts";
-import { ownForgeTargetKey, ownForgeTargetKeys } from "./forge-api.ts";
+import { forgeApiBaseUrl, ownForgeTargetKey, ownForgeTargetKeys } from "./forge-api.ts";
 import { REVIEW_LOOP_PROMPT } from "./roborev-budget.ts";
 import { FINISHING_BRANCH_OVERRIDE, FORGE_WORKSPACE_SECTION } from "./prompts.ts";
 
@@ -323,10 +323,7 @@ test("loaded workspace policy keeps the review allowance across resume and skill
     const event = { systemPromptOptions: { sections: {} } };
     await h.before_agent_start(event, ctx);
     const policy = event.systemPromptOptions.sections.forge_workspace;
-    expect(policy).toContain("at most once per delivery");
-    expect(policy).toContain("at most one focused, verified fix pass");
-    expect(policy).toContain("leave valid out-of-scope findings open");
-    expect(policy).toContain("pause publication and completion");
+    expect(policy).toContain("coder contract's bounded roborev delivery policy and dispositions");
     expect(policy).toContain("open or update a draft PR");
     expect(policy).toContain("Reloads, resumes, and skill transitions reuse");
     for (const skill of ["writing-plans", "finishing-a-development-branch"]) {
@@ -624,6 +621,24 @@ test("the first branch review is allowed and the second is blocked in non-intera
     expect(blocked.reason).toContain("review budget");
     expect(blocked.reason).toContain("loop");
     expect(blocked.reason).toContain("human");
+});
+
+test("roborev text inside a heredoc is data and spends no review budget", async () => {
+    const h = load();
+    const note = "Run `roborev review --branch` once.";
+    for (let i = 0; i < 2; i++) {
+        expect(await call(h, `gh pr comment 1 --body-file - <<'EOF'\n${note}\nEOF`)).toBeUndefined();
+    }
+    expect(await call(h, `git commit -F - <<'EOF'\nDrop the old roborev refine loop\n\nroborev refine\nEOF`)).toBeUndefined();
+    // The real review is still the first one, and the second is still blocked.
+    expect(await call(h, "roborev review --branch --wait")).toBeUndefined();
+    expect((await call(h, "roborev review --branch --wait")).block).toBe(true);
+});
+
+test("a heredoc roborev mention does not turn off the rtk rewrite", async () => {
+    rtkFixture();
+    const command = "git commit -F - <<'EOF'\nroborev refine\nEOF";
+    expect((await bashCall(load(), command)).input.command).toBe(`rtk ${command}`);
 });
 
 test("a second branch review needs the human and runs only when confirmed", async () => {
@@ -1176,6 +1191,15 @@ test("an unreadable Forge is reported as unverified and never throws", async () 
     expect(text).toContain("HTTP 500");
 });
 
+test("an unset Forge API URL is reported as not configured instead of guessing a port", async () => {
+    delete process.env.KENN_FORGE_API_URL;
+    expect(forgeApiBaseUrl()).toBeNull();
+    const text = await associationText(load(FORGE_TOOLS));
+    expect(text).toContain("NOT verified");
+    expect(text).toContain("KENN_FORGE_API_URL is not configured");
+    expect(workspaceTargets.reads ?? 0).toBe(0);
+});
+
 test("the read-back retries until Forge links the branch PR", async () => {
     workspaceTargets.sequence = [{ targets: [], kata_available: true }, { targets: [linkedTarget("branch")], kata_available: true }];
     const text = await associationText(load(FORGE_TOOLS));
@@ -1267,6 +1291,16 @@ test("git -C points the ruff check at that repository", async () => {
     const calls = ruffFixture({ config: null });
     writeFileSync(join(other, "ruff.toml"), 'select = ["F"]\n');
     expect((await bashCall(load(), "git -C other push")).outcome.block).toBe(true);
+    expect(calls()[0].cwd).toContain("other");
+});
+
+test("a cd before nested bash -c shells still points the ruff check at that repository", async () => {
+    const other = join(cwd, "other");
+    mkdirSync(other);
+    execFileSync("git", ["init", "-q", "-b", "feature-b", other]);
+    const calls = ruffFixture({ config: null });
+    writeFileSync(join(other, "ruff.toml"), 'select = ["F"]\n');
+    expect((await bashCall(load(), `cd other && bash -c 'bash -c "git push"'`)).outcome.block).toBe(true);
     expect(calls()[0].cwd).toContain("other");
 });
 

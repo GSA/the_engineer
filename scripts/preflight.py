@@ -1,13 +1,12 @@
 """Read-only delivery preflight: one report on whether a workspace is ready to push and open a PR.
 
 Combines the checks agents otherwise run by hand (git state, temporary plans,
-change classification and PR evidence, roborev coverage, Kata and Forge
+change classification and PR evidence, shared-doc conflict guard, roborev coverage, Kata and Forge
 linkage). Nothing is enqueued, claimed, registered or written, and no model is
 called. Reached through `scripts/workflow-gates.py preflight` and
 `./engineer preflight`.
 """
 
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -16,6 +15,10 @@ import subprocess
 import sys
 import urllib.parse
 
+import local_env
+import shared_docs
+from script_loader import load_script
+
 HERE = Path(__file__).resolve().parent
 SCHEMA = "engineer.preflight/v1"
 PROTECTED_BRANCHES = ("main", "master")
@@ -23,13 +26,6 @@ BASE_FALLBACKS = ("origin/main", "main")
 BUDGET_FILE = "forge-roborev-budget.json"
 COMMAND_TIMEOUT = 30
 STATUS_ORDER = {"fail": 0, "warn": 1, "pass": 2, "skip": 3}
-
-
-def _load(name, filename):
-    spec = importlib.util.spec_from_file_location(name, HERE / filename)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def _run(argv, cwd, timeout=COMMAND_TIMEOUT):
@@ -62,7 +58,6 @@ class Probes:
         Reads the running daemon's jobs API directly: the roborev CLI starts or
         restarts a daemon when none answers, which a read-only check must not do.
         """
-        local_env = _load("local_env", "local_env.py")
         query = {"branch": branch, "limit": 200}
         jobs = []
         while True:
@@ -82,7 +77,7 @@ class Probes:
 
     def kata_health(self, repo):
         """(daemon result, project result) from tool-health.py, without the Librarian index."""
-        health = _load("tool_health", "tool-health.py")
+        health = load_script("tool-health.py")
         server, _ = health.environment_defaults()
         server = server.rstrip("/")
         daemon = health.check_daemon(server)
@@ -91,7 +86,7 @@ class Probes:
         return daemon, health.check_project(server, Path(repo), None)
 
     def forge_get(self, path):
-        return _load("local_env", "local_env.py").handoff_get("forge", path)
+        return local_env.handoff_get("forge", path)
 
 
 def resolve_base(repo, requested):
@@ -163,6 +158,16 @@ def check_pre_push_hook(repo):
                  "Install the guards: python3 scripts/local_env.py init-repo PATH (or ./engineer add-repo PATH).")
 
 
+def check_shared_docs(repo, base, in_workspace):
+    status, detail, step = shared_docs.check_shared_docs(_git, repo, base, in_workspace)
+    return check("shared-docs", status, detail, step)
+
+
+def check_rebase_needed(repo, base):
+    status, detail, step = shared_docs.check_rebase_needed(_git, repo, base)
+    return check("rebase-needed", status, detail, step)
+
+
 def check_plans(repo, base, plans_check):
     try:
         result = plans_check(repo, base_ref=base or "HEAD")
@@ -171,7 +176,7 @@ def check_plans(repo, base, plans_check):
     if result["allowed"]:
         return check("temporary-plans", "pass", "no temporary plans or specs")
     return check("temporary-plans", "fail", "temporary plans present: " + ", ".join(result["violations"]),
-                 "Move shipped usage into README.md or context/, then remove the plan files and commit the removal.")
+                 "Move shipped usage into a new doc file named for the capability (or the few lines of README.md or context/ it makes wrong), then remove the plan files and commit the removal.")
 
 
 def kata_wants_evidence(task):
@@ -186,7 +191,7 @@ def check_evidence(repo, base, task, ref):
     if base is None:
         return check("change-evidence", "skip", "no base to classify against")
     try:
-        report = _load("demo_capture", "demo-capture.py").classify(repo, base)
+        report = load_script("demo-capture.py").classify(repo, base)
     except Exception as error:  # CaptureError and git failures
         return check("change-evidence", "warn", f"cannot classify the diff: {error}")
     groups = ", ".join(f"{name} {len(paths)}" for name, paths in report["changes"].items() if paths) or "no changes"
@@ -300,6 +305,11 @@ def fetch_task(ref, repo, probes):
 WORKSPACE_ID_RE = re.compile(r"Workspace ID:\s*([0-9a-f]+)")
 
 
+def in_forge_workspace(repo, environ):
+    """True inside a Forge workspace, whether or not its ID can be read from the override file."""
+    return (Path(repo) / "AGENTS.override.md").is_file() or bool(environ.get("KENN_FORGE_RUNTIME_SESSION_KEY"))
+
+
 def detect_workspace(repo, environ):
     override = Path(repo) / "AGENTS.override.md"
     try:
@@ -364,6 +374,8 @@ def run_preflight(repo=".", base="origin/main", workspace="", kata_ref="", *, pl
         check_upstream(top, branch),
         check_pre_push_hook(top),
         check_plans(top, base_ref, plans_check),
+        check_shared_docs(top, base_ref, explicit or in_forge_workspace(top, environ)),
+        check_rebase_needed(top, base_ref),
         check_evidence(top, base_ref, task, ref),
         check_review(top, branch, head, probes),
         check_kata_health(top, probes),

@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import desktop
+import host_setup
 
 LINKS = [("forge", "Forge", "http://127.0.0.1:18091/"), ("kata", "Kata", "http://127.0.0.1:17777/kata"),
          ("roborev", "roborev", "http://127.0.0.1:17374/reviews"),
@@ -68,6 +69,11 @@ class PlanTests(unittest.TestCase):
         text = json.dumps(make_plan())
         for word in ("key=", "token", "secret", "password"):
             self.assertNotIn(word, text.lower())
+
+
+class WslDetectionTests(unittest.TestCase):
+    def test_desktop_uses_the_one_wsl_check_that_reads_the_kernel_not_the_environment(self):
+        self.assertIs(desktop.is_wsl, host_setup.is_wsl)
 
 
 class SyncTests(unittest.TestCase):
@@ -143,7 +149,7 @@ class WindowsPathTests(unittest.TestCase):
         with patch.object(desktop.shutil, "which", return_value="/x/powershell.exe"):
             self.assertEqual(desktop.find_powershell(), "/x/powershell.exe")
         with patch.object(desktop.shutil, "which", return_value=None), \
-                patch.object(desktop, "is_file", return_value=False), \
+                patch.object(desktop, "POWERSHELL_FALLBACK", Path("/nonexistent/powershell.exe")), \
                 self.assertRaisesRegex(RuntimeError, "PowerShell"):
             desktop.find_powershell()
 

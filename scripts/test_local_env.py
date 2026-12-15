@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from types import SimpleNamespace
 import tomllib
 import unittest
 from unittest.mock import MagicMock, patch
@@ -18,6 +17,7 @@ import urllib.error
 
 import local_env
 import local_state
+import test_support
 
 
 class RuntimeRootTests(unittest.TestCase):
@@ -129,8 +129,6 @@ class NetworkEnvironmentTests(unittest.TestCase):
         self.assertIn(str(local_env.RUFF_BINARY.parent), env["PATH"].split(os.pathsep))
         self.assertEqual(local_env.RUFF_BINARY.name, "ruff")
         self.assertIn(f"ruff-{local_env.RUFF_VERSION}", str(local_env.RUFF_BINARY))
-        script = (Path(local_env.__file__).resolve().parent / "bootstrap-toolchains.sh").read_text()
-        self.assertIn(f"ruff_version={local_env.RUFF_VERSION}\n", script)
 
     def test_ruff_gate_opt_out_reaches_pi(self):
         with patch.dict(os.environ, {"ENGINEER_DISABLE_RUFF_GATE": "1"}):
@@ -150,10 +148,10 @@ class NetworkEnvironmentTests(unittest.TestCase):
         state = self.root / "state"
         with patch.object(local_env, "STATE", state):
             env = local_env.base_environment(roborev_executable=self.root / "bin/roborev")
-        self.assertEqual(local_env.RTK_VERSION, "1.3.0")
+        self.assertEqual(local_env.RTK_VERSION, local_env.toolchain_pins()["RTK_VERSION"])
         self.assertIn(str(local_env.RTK_BINARY.parent), env["PATH"].split(os.pathsep))
         self.assertEqual(local_env.RTK_BINARY.name, "rtk")
-        self.assertIn("rtk-1.3.0", str(local_env.RTK_BINARY))
+        self.assertIn(f"rtk-{local_env.RTK_VERSION}", str(local_env.RTK_BINARY))
         self.assertEqual(env["RTK_TELEMETRY_DISABLED"], "1")
         self.assertEqual(env["RTK_DB_PATH"], str(state / "rtk/history.db"))
         self.assertEqual(Path(env["RTK_DB_PATH"]).parent.parent, state)
@@ -208,6 +206,51 @@ class PortOffsetTests(unittest.TestCase):
             self.assertEqual(local_env.resolve_port_offset({"ENGINEER_PORT_OFFSET": ""}, path), 2000)
 
 
+class SingleHomeTests(unittest.TestCase):
+    """Each service, port, model, MCP and key name has one home in local_env (the_engineer#bf8d)."""
+
+    def test_service_table_orders_units_ports_and_pages_in_one_place(self):
+        self.assertEqual(tuple(local_env.SERVICES), ("kata", "agentsview", "roborev", "forge"))
+        self.assertEqual(local_env.UNITS, {name: f"engineer-{name}.service" for name in local_env.SERVICES})
+        self.assertEqual(local_env.SERVICE_PORTS["roborev"], (local_env.ROBOREV_PORT, local_env.ROBOREV_WEB_PORT))
+        self.assertEqual(
+            [(key, name) for key, name, _ in local_env.dashboard_links()],
+            [("forge", "Forge"), ("kata", "Kata"), ("roborev", "roborev"), ("agentsview", "AgentsView")])
+        self.assertEqual(local_env.dashboard_links(local_env.BASIC_SERVICES),
+                         [("agentsview", "AgentsView", f"http://127.0.0.1:{local_env.AGENTSVIEW_PORT}/")])
+
+    def test_pi_and_copilot_share_each_dev_tool_mcp_server(self):
+        servers = local_env.dev_tool_mcp_servers({"kata": {"exposure": "direct"}, "kenn-forge": {"tools": ["*"]}})
+        self.assertEqual(tuple(servers), local_env.DEV_TOOL_MCP_SERVERS)
+        self.assertEqual(servers["kata"]["env"], {"KATA_SERVER": local_env.KATA_URL})
+        self.assertEqual(servers["kenn-forge"]["url"], f"http://127.0.0.1:{local_env.FORGE_MCP_PORT}/mcp")
+        self.assertEqual(servers["kata"]["exposure"], "direct")
+        self.assertEqual(servers["kenn-forge"]["tools"], ["*"])
+
+    def test_one_usai_key_path_and_writer(self):
+        with tempfile.TemporaryDirectory(dir=local_state.state_parent()) as directory:
+            with patch.object(local_env, "STATE", Path(directory) / "environment"):
+                local_env.private_dir(local_env.STATE)
+                local_env.save_key("test-only-token")
+                path = local_env.usai_key_path()
+                self.assertEqual(path, local_env.STATE / "secrets/usai-api-key")
+                self.assertEqual(path.read_text(), "test-only-token\n")
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(local_env.load_usai_key(), "test-only-token")
+
+    def test_default_models_and_url_have_one_home(self):
+        self.assertEqual(local_env.USAI_BASE_URL, "https://api.gsa.usai.gov/api/v1")
+        with tempfile.TemporaryDirectory(dir=local_state.state_parent()) as directory:
+            state = Path(directory) / "environment"
+            with patch.object(local_env, "STATE", state):
+                local_env.private_dir(state)
+                self.assertEqual(local_env.forge_profile_model({"model": None}), local_env.DEFAULT_CODER_MODEL)
+                local_env.json_write(state / "usai.json", {"model": "saved-model"})
+                self.assertEqual(local_env.forge_profile_model({"model": None}), "saved-model")
+        self.assertEqual({profile["model"] for profile in local_env.FORGE_PI_PROFILES} - {None},
+                         {local_env.ARGON_MODEL})
+
+
 class IdentityTests(unittest.TestCase):
     def test_saved_environment_must_record_the_engineer_unit_prefix(self):
         with tempfile.TemporaryDirectory(dir=local_state.state_parent()) as directory:
@@ -232,16 +275,11 @@ class IdentityTests(unittest.TestCase):
 
 class LocalEnvironmentTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="local-env-test-", dir=local_state.state_parent())
-        self.addCleanup(self.temporary.cleanup)
+        private = test_support.private_environment(self, prefix="local-env-test-", home="real-home")
         cwd = Path.cwd()
         self.addCleanup(os.chdir, cwd)
-        self.root = Path(self.temporary.name)
-        self.state = self.root / "environment"
+        self.root, self.state, self.home = private.root, private.state, private.home
         self.addCleanup(patch.stopall)
-        patch.object(local_env, "STATE", self.state).start()
-        patch.object(local_env.pwd, "getpwuid",
-                     return_value=SimpleNamespace(pw_dir=str(self.root / "real-home"))).start()
         self.global_pi = self.root / "global-pi"
         self.global_pi.mkdir()
         patch.object(local_env, "GLOBAL_PI", self.global_pi).start()
@@ -428,7 +466,7 @@ class LocalEnvironmentTests(unittest.TestCase):
             self.assertEqual(set(json.loads((state / "pi/mcp.json").read_text())["mcpServers"]),
                              {"kata", "kenn-forge"})
             self.assertTrue((state / "pi/extensions/forge-workspace/index.ts").is_file())
-            self.assertEqual(local_env.installed_services(), local_env.ACCEPT_SERVICES)
+            self.assertEqual(local_env.installed_services(), local_env.SERVICES)
 
     def test_setup_removing_dev_tools_keeps_librarian_and_drops_their_pi_settings(self):
         patch.object(local_env, "RUNTIME_ROOT", local_env.ROOT).start()
@@ -1286,6 +1324,24 @@ class LocalEnvironmentTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "owned tmux socket"):
             local_env.terminal_launch("list")
 
+    def test_exec_launcher_executes_the_launch_with_a_private_umask(self):
+        launch = MagicMock(return_value=(["/x/tool", "a"], {"K": "v"}))
+        with patch.object(os, "umask") as umask, patch.object(os, "execve") as execute:
+            local_env.exec_launcher(launch, "a", "b")
+        launch.assert_called_once_with("a", "b")
+        umask.assert_called_once_with(0o077)
+        execute.assert_called_once_with("/x/tool", ["/x/tool", "a"], {"K": "v"})
+
+    def test_exec_launcher_reports_launch_errors_and_exits_1(self):
+        for error in (RuntimeError("no key"), OSError("denied"), subprocess.SubprocessError("boom")):
+            stderr = io.StringIO()
+            with patch.object(os, "execve") as execute, contextlib.redirect_stderr(stderr), \
+                    self.assertRaises(SystemExit) as result:
+                local_env.exec_launcher(MagicMock(side_effect=error))
+            self.assertEqual(result.exception.code, 1)
+            self.assertEqual(stderr.getvalue(), f"ERROR: {error}\n")
+            execute.assert_not_called()
+
     def test_terminal_entrypoint_executes_scoped_command(self):
         with patch.object(sys, "argv", ["terminal-local.py", "list"]), \
                 patch.object(os, "execve") as execute, \
@@ -1753,7 +1809,7 @@ class LocalEnvironmentTests(unittest.TestCase):
                 self.assertEqual(saved.read_bytes(), before)
 
     def direct_api_dirs(self):
-        return [str(self.root / "real-home/.agentsview/direct-api"),
+        return [str(self.home / ".agentsview/direct-api"),
                 str(self.state / "home/.agentsview/direct-api")]
 
     def tracking_sources(self):
@@ -3169,21 +3225,19 @@ class HandoffTests(unittest.TestCase):
     """verify-handoff joins Forge, Kata, AgentsView and roborev records read-only."""
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
+        private = test_support.private_environment(self)
+        root = private.root
         self.addCleanup(patch.stopall)
-        root = Path(self.temporary.name)
         self.worktree = root / "worktree"
         subprocess.run(["git", "init", "-q", "-b", "kenn-forge/kata/t1", str(self.worktree)], check=True)
         subprocess.run(["git", "-C", str(self.worktree), "-c", "user.name=t", "-c", "user.email=t@t",
                         "commit", "-q", "--allow-empty", "-m", "c"], check=True)
         self.sha = subprocess.run(["git", "-C", str(self.worktree), "rev-parse", "HEAD"],
                                   text=True, capture_output=True, check=True).stdout.strip()
-        self.state = root / "environment"
+        self.state = private.state
         sessions = self.state / "pi/sessions/--worktree--"
         sessions.mkdir(parents=True)
         (sessions / "2026-11-01T00-00-00-000Z_sess-1.jsonl").touch()
-        patch.object(local_env, "STATE", self.state).start()
         kata = {"daemon_id": "local", "project_uid": "P1", "issue_uid": "I1",
                 "qualified_id": "proj#t1", "title": "Task one"}
         self.data = {

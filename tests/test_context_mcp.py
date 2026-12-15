@@ -9,7 +9,7 @@ from mcp.client.stdio import stdio_client
 import engineer_context
 from engineer_context.packet import seal_packet
 from test_context_config import config_value
-from test_context_packet import packet_value
+from test_context_packet import packet_value, superseded_validation
 
 def _server_params(config: Path) -> StdioServerParameters:
     return StdioServerParameters(
@@ -85,22 +85,7 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_reread_plan_and_upstream_check_tools(self):
         sealed = seal_packet(packet_value())
-        validation = {
-            'schema': 'engineer.context-revalidation/v1',
-            'packet_digest': sealed['digest'],
-            'task': sealed['task'],
-            'observed_at': '2026-12-09T00:00:00Z',
-            'checks': [{
-                'provider': 'librarian',
-                'scope': 0,
-                'required': True,
-                'status': 'superseded',
-                'reason': 'superseded by D3',
-                'superseded_by_receipt': 'D3',
-                'reread_locators': ['data/extractions/.local/D3/def/extraction.json#s1'],
-            }],
-            'readiness': 'blocked',
-        }
+        validation = superseded_validation(sealed)
         rcpt_v1 = 'rcpt-' + '1' * 24
         rcpt_v2 = 'rcpt-' + '2' * 24
         changes = [

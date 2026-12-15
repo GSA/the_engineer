@@ -2,7 +2,6 @@
 """Behavioral tests for prompt, temporary-plan, review, and publication gates (mpew)."""
 
 import contextlib
-import importlib.util
 import io
 import json
 from pathlib import Path
@@ -13,6 +12,8 @@ import unittest
 import unittest.mock
 
 
+from script_loader import load_script
+
 HERE = Path(__file__).resolve().parent
 MODULE_PATH = HERE / "workflow-gates.py"
 
@@ -20,10 +21,7 @@ MODULE_PATH = HERE / "workflow-gates.py"
 def load_module():
     if not MODULE_PATH.is_file():
         raise FileNotFoundError(f"Missing implementation module: {MODULE_PATH}")
-    spec = importlib.util.spec_from_file_location("workflow_gates", MODULE_PATH)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_script("workflow-gates.py")
 
 
 def run_git(repo: Path, *args: str) -> str:
@@ -54,6 +52,22 @@ def init_temp_repo(root: Path) -> Path:
     run_git(repo, "add", ".gitignore", "README.md", "context/status.md", "context/prompt-drafts/jira-refinement.example.md")
     run_git(repo, "commit", "-m", "Initial baseline")
     return repo
+
+
+class NodeExecutableTests(unittest.TestCase):
+    def test_uses_the_node_that_engineer_installed_for_the_user(self):
+        gates = load_module()
+        with tempfile.TemporaryDirectory() as home:
+            node = Path(home) / ".local/engineer/node/bin/node"
+            node.parent.mkdir(parents=True)
+            node.write_text("#!/bin/sh\n")
+            with unittest.mock.patch.dict("os.environ", {"HOME": home}):
+                self.assertEqual(gates._node_executable(), str(node))
+
+    def test_falls_back_to_node_on_path_without_an_installed_node(self):
+        gates = load_module()
+        with tempfile.TemporaryDirectory() as home, unittest.mock.patch.dict("os.environ", {"HOME": home}):
+            self.assertEqual(gates._node_executable(), "node")
 
 
 class PromptSurfaceTests(unittest.TestCase):
@@ -101,6 +115,17 @@ class PromptSurfaceTests(unittest.TestCase):
         )
         self.assertFalse(same_family["allowed"])
         self.assertIn("distinct", same_family["reason"])
+
+    def test_roborev_review_surface_fails_closed_on_empty_model_names(self):
+        gates = load_module()
+        for coding, review in (("", "gemini-4-argon"), ("claude-opus-5.5", ""), ("", "")):
+            with self.subTest(coding=coding, review=review):
+                result = gates.evaluate_prompt_surface("roborev_review", coding_model=coding, review_model=review)
+                self.assertFalse(result["allowed"])
+
+    def test_roborev_review_surface_defaults_only_unnamed_models(self):
+        gates = load_module()
+        self.assertTrue(gates.evaluate_prompt_surface("roborev_review")["allowed"])
 
     def test_prompt_probe_stubs_fetch_and_never_calls_live_forge(self):
         gates = load_module()
@@ -577,7 +602,7 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(self.statuses(self.preflight(probes=probes))["review"], expected)
 
     def test_roborev_probe_reads_the_daemon_api_and_never_runs_the_cli(self):
-        preflight = self.gates._load_preflight()
+        preflight = self.gates.preflight
         pages = [{"jobs": [{"id": 1, "worktree_path": str(self.repo)}, {"id": 2, "worktree_path": "/elsewhere"}],
                   "has_more": True, "next_cursor": "c1"},
                  {"jobs": [{"id": 3}], "has_more": False}]
@@ -588,7 +613,7 @@ class PreflightTests(unittest.TestCase):
             return pages[len(queries) - 1]
 
         local_env = unittest.mock.Mock(handoff_get=fake_get)
-        with unittest.mock.patch.object(preflight, "_load", return_value=local_env), \
+        with unittest.mock.patch.object(preflight, "local_env", local_env), \
                 unittest.mock.patch.object(preflight.subprocess, "run") as run:
             jobs = preflight.Probes().roborev_jobs(self.repo, "feature/x")
         self.assertEqual([job["id"] for job in jobs], [1, 3])

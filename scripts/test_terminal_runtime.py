@@ -1,30 +1,24 @@
 import fcntl
 import os
-from pathlib import Path
 import pty
 import shutil
 import struct
 import subprocess
-import tempfile
 import termios
 import time
 import unittest
 from unittest.mock import patch
 
 import local_env
-import local_state
+import test_support
 
 
 @unittest.skipUnless(shutil.which("tmux"), "tmux is not installed")
 class TerminalRuntimeTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="terminal-test-", dir=local_state.state_parent())
-        self.addCleanup(temporary.cleanup)
-        self.state = Path(temporary.name)
+        private = test_support.private_environment(self, prefix="terminal-test-", state=".")
+        self.state = private.state
         self.state.chmod(0o700)
-        state_patch = patch.object(local_env, "STATE", self.state)
-        state_patch.start()
-        self.addCleanup(state_patch.stop)
         local_env.private_write(self.state / "environment.json", "{}\n")
         command, self.environment = local_env.terminal_launch("open", "pilot")
         self.environment["TERM"] = "xterm-256color"

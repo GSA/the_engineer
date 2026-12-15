@@ -2,7 +2,6 @@
 """Tests for jira-intake.py using a non-identifying Jira XML export fixture."""
 
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -14,12 +13,12 @@ import textwrap
 import unittest
 
 
+from script_loader import load_script
+
 HERE = Path(__file__).resolve().parent
 MODULE_PATH = HERE / "jira-intake.py"
 FIXTURE = HERE / "fixtures" / "jira-export-sample.xml"
-spec = importlib.util.spec_from_file_location("jira_intake", MODULE_PATH)
-intake = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(intake)
+intake = load_script("jira-intake.py")
 
 
 def run_main(*args):
@@ -95,7 +94,41 @@ class ParseExportTests(unittest.TestCase):
             intake.parse_export(data.encode())
 
 
-class IntakeFlowTests(unittest.TestCase):
+class FakeKataMixin:
+    """Put a fake `kata` first on PATH; it logs argv as JSON lines and answers `create`."""
+
+    def install_fake_kata(self, sequential_ids=False, fail_flag=None):
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        self.kata_log = self.root / "kata.log"
+        short_id = "f'ab{sum(1 for _ in open(log_path)):02d}'" if sequential_ids else "'ab01'"
+        lines = [
+            "#!/usr/bin/env python3",
+            "import json, pathlib, sys",
+            f"log_path = pathlib.Path({str(self.kata_log)!r})",
+            "with log_path.open('a') as fh:",
+            "    fh.write(json.dumps(sys.argv[1:]) + '\\n')",
+            "if sys.argv[1] == 'create':",
+            f"    print(json.dumps({{'issue': {{'short_id': {short_id}}}}}))",
+        ]
+        if fail_flag is not None:
+            lines += [
+                f"elif sys.argv[1:3] == ['meta', 'set'] and sys.argv[3] == 'demo-frontend#ab01' and pathlib.Path({str(fail_flag)!r}).exists():",
+                "    sys.stderr.write('simulated meta failure on T2\\n')",
+                "    sys.exit(1)",
+            ]
+        fake = bin_dir / "kata"
+        fake.write_text("\n".join(lines) + "\n")
+        fake.chmod(0o755)
+        old_path = os.environ["PATH"]
+        os.environ["PATH"] = f"{bin_dir}{os.pathsep}{old_path}"
+        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
+
+    def kata_calls(self):
+        return [json.loads(line) for line in self.kata_log.read_text().splitlines()]
+
+
+class IntakeFlowTests(FakeKataMixin, unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
@@ -244,28 +277,10 @@ class IntakeFlowTests(unittest.TestCase):
 
     def test_record_apply_creates_tasks_with_traceability(self):
         path = self.write_tasks(self.init(), APPROVED_TASKS)
-        bin_dir = self.root / "bin"
-        bin_dir.mkdir()
-        log = self.root / "kata.log"
-        fake = bin_dir / "kata"
-        fake.write_text(
-            "#!/usr/bin/env python3\n"
-            "import json, sys\n"
-            f"log = open({str(log)!r}, 'a')\n"
-            "log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
-            "log.close()\n"
-            "n = sum(1 for _ in open(log.name))\n"
-            "print(json.dumps({'issue': {'short_id': f'ab{n:02d}'}}))\n"
-        )
-        fake.chmod(0o755)
-        old_path = os.environ["PATH"]
-        os.environ["PATH"] = f"{bin_dir}{os.pathsep}{old_path}"
-        try:
-            code, out, err = run_main("record", str(path), "--apply")
-        finally:
-            os.environ["PATH"] = old_path
+        self.install_fake_kata(sequential_ids=True)
+        code, out, err = run_main("record", str(path), "--apply")
         self.assertEqual(code, 0, err)
-        calls = [json.loads(line) for line in log.read_text().splitlines()]
+        calls = self.kata_calls()
         self.assertEqual(len(calls), 2)
         body_path = Path(calls[1][calls[1].index("--body-file") + 1])
         self.assertEqual(stat.S_IMODE(body_path.stat().st_mode), 0o600)
@@ -292,26 +307,10 @@ class IntakeFlowTests(unittest.TestCase):
         self.assertIn("kata comment 'demo-frontend#zz99' --body-file", out)
         self.assertNotIn("Show retired warning", out)
 
-        bin_dir = self.root / "bin"
-        bin_dir.mkdir()
-        log = self.root / "kata.log"
-        fake = bin_dir / "kata"
-        fake.write_text(
-            "#!/usr/bin/env python3\n"
-            "import json, sys\n"
-            f"open({str(log)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
-            "if sys.argv[1] == 'create':\n"
-            "    print(json.dumps({'issue': {'short_id': 'ab01'}}))\n"
-        )
-        fake.chmod(0o755)
-        old_path = os.environ["PATH"]
-        os.environ["PATH"] = f"{bin_dir}{os.pathsep}{old_path}"
-        try:
-            code, out, err = run_main("record", str(path), "--apply")
-        finally:
-            os.environ["PATH"] = old_path
+        self.install_fake_kata()
+        code, out, err = run_main("record", str(path), "--apply")
         self.assertEqual(code, 0, err)
-        calls = [json.loads(line) for line in log.read_text().splitlines()]
+        calls = self.kata_calls()
         self.assertEqual([c[0] for c in calls if c[0] != "meta"], ["create", "edit", "comment"])
         edit_call = next(c for c in calls if c[0] == "edit")
         self.assertEqual(edit_call, ["edit", "demo-frontend#zz99", "--blocked-by", "demo-backend#ab01"])
@@ -461,7 +460,7 @@ def make_collector_receipt(
     )
 
 
-class CollectorIntakeTests(unittest.TestCase):
+class CollectorIntakeTests(FakeKataMixin, unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
@@ -763,52 +762,36 @@ class CollectorIntakeTests(unittest.TestCase):
         intake_path = self.out / "DEMO-7" / "intake.toml"
         intake_path.write_text(intake_path.read_text() + APPROVED_TASKS)
 
-        bin_dir = self.root / "bin"
-        bin_dir.mkdir()
-        log = self.root / "kata.log"
-        fake = bin_dir / "kata"
-        fake.write_text(
-            "#!/usr/bin/env python3\n"
-            "import json, sys\n"
-            f"open({str(log)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
-            "if sys.argv[1] == 'create':\n"
-            "    print(json.dumps({'issue': {'short_id': 'ab01'}}))\n"
-        )
-        fake.chmod(0o755)
-        old_path = os.environ["PATH"]
-        os.environ["PATH"] = f"{bin_dir}{os.pathsep}{old_path}"
-        try:
-            code, _, err = run_main("record", str(intake_path), "--apply")
-            self.assertEqual(code, 0, err)
+        self.install_fake_kata()
+        code, _, err = run_main("record", str(intake_path), "--apply")
+        self.assertEqual(code, 0, err)
 
-            bundle_v2, _, receipt_v2 = self.write_bundle(
-                name="bundle-v2",
-                receipt_id="rcpt-222222222222222222222222",
-                observed_at="2026-12-10T12:00:00Z",
-                updated="2026-12-10T11:55:00Z",
-                summary="Warn and log when a widget is retired",
-            )
-            code, _, err = run_main("refresh", str(intake_path), "--collector-bundle", str(bundle_v2))
-            self.assertEqual(code, 0, err)
-            ticket_dir = self.out / "DEMO-7"
-            refresh_info = json.loads((ticket_dir / "refresh.json").read_text())
-            new_source = json.loads((ticket_dir / "source.json").read_text())
-            intake_path.write_text(
-                intake_path.read_text()
-                .replace(refresh_info["previous_sha256"], new_source["provenance"]["sha256"])
-                .replace(receipt_v1["receipt_id"], receipt_v2["receipt_id"])
-                .replace("2026-12-09T10:00:00Z", "2026-12-10T11:55:00Z")
-            )
-            log.write_text("")
-            code, out, err = run_main("record", str(intake_path), "--apply")
-            self.assertEqual(code, 0, err)
-            self.assertIn("updated metadata", out)
-            calls = [json.loads(line) for line in log.read_text().splitlines()]
-            meta_updates = {(c[2], c[3]): c[4] for c in calls if c[:2] == ["meta", "set"]}
-            self.assertEqual(meta_updates[("demo-backend#ab01", "collector.receipt_id")], receipt_v2["receipt_id"])
-            self.assertEqual(meta_updates[("demo-backend#ab01", "jira.upstream_version")], "2026-12-10T11:55:00Z")
-        finally:
-            os.environ["PATH"] = old_path
+        bundle_v2, _, receipt_v2 = self.write_bundle(
+            name="bundle-v2",
+            receipt_id="rcpt-222222222222222222222222",
+            observed_at="2026-12-10T12:00:00Z",
+            updated="2026-12-10T11:55:00Z",
+            summary="Warn and log when a widget is retired",
+        )
+        code, _, err = run_main("refresh", str(intake_path), "--collector-bundle", str(bundle_v2))
+        self.assertEqual(code, 0, err)
+        ticket_dir = self.out / "DEMO-7"
+        refresh_info = json.loads((ticket_dir / "refresh.json").read_text())
+        new_source = json.loads((ticket_dir / "source.json").read_text())
+        intake_path.write_text(
+            intake_path.read_text()
+            .replace(refresh_info["previous_sha256"], new_source["provenance"]["sha256"])
+            .replace(receipt_v1["receipt_id"], receipt_v2["receipt_id"])
+            .replace("2026-12-09T10:00:00Z", "2026-12-10T11:55:00Z")
+        )
+        self.kata_log.write_text("")
+        code, out, err = run_main("record", str(intake_path), "--apply")
+        self.assertEqual(code, 0, err)
+        self.assertIn("updated metadata", out)
+        calls = self.kata_calls()
+        meta_updates = {(c[2], c[3]): c[4] for c in calls if c[:2] == ["meta", "set"]}
+        self.assertEqual(meta_updates[("demo-backend#ab01", "collector.receipt_id")], receipt_v2["receipt_id"])
+        self.assertEqual(meta_updates[("demo-backend#ab01", "jira.upstream_version")], "2026-12-10T11:55:00Z")
 
     def test_handling_only_refresh_preserves_reapproval_and_updates_meta_when_ticket_sha_unchanged(self):
         bundle_v1, ticket, receipt_v1 = self.write_bundle(
@@ -821,63 +804,47 @@ class CollectorIntakeTests(unittest.TestCase):
         intake_path = self.out / "DEMO-7" / "intake.toml"
         intake_path.write_text(intake_path.read_text() + APPROVED_TASKS)
 
-        bin_dir = self.root / "bin"
-        bin_dir.mkdir()
-        log = self.root / "kata.log"
-        fake = bin_dir / "kata"
-        fake.write_text(
-            "#!/usr/bin/env python3\n"
-            "import json, sys\n"
-            f"open({str(log)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
-            "if sys.argv[1] == 'create':\n"
-            "    print(json.dumps({'issue': {'short_id': 'ab01'}}))\n"
+        self.install_fake_kata()
+        code, _, err = run_main("record", str(intake_path), "--apply")
+        self.assertEqual(code, 0, err)
+
+        # v2 has identical ticket.json bytes (same SHA-256), but CUI handling markings changed
+        ticket_bytes = (bundle_v1 / "ticket.json").read_bytes()
+        receipt_v2, _ = make_collector_receipt(
+            ticket,
+            ticket_bytes,
+            receipt_id="rcpt-222222222222222222222222",
+            observed_at="2026-12-10T12:00:00Z",
+            cui=True,
+            markings=["CUI//SP-PRVCY"],
         )
-        fake.chmod(0o755)
-        old_path = os.environ["PATH"]
-        os.environ["PATH"] = f"{bin_dir}{os.pathsep}{old_path}"
-        try:
-            code, _, err = run_main("record", str(intake_path), "--apply")
-            self.assertEqual(code, 0, err)
+        bundle_v2 = self.root / ".local" / "bundle-v2-handling"
+        bundle_v2.mkdir(parents=True)
+        (bundle_v2 / "ticket.json").write_bytes(ticket_bytes)
+        (bundle_v2 / "collector-receipt.json").write_text(json.dumps(receipt_v2, indent=2, sort_keys=True) + "\n")
 
-            # v2 has identical ticket.json bytes (same SHA-256), but CUI handling markings changed
-            ticket_bytes = (bundle_v1 / "ticket.json").read_bytes()
-            receipt_v2, _ = make_collector_receipt(
-                ticket,
-                ticket_bytes,
-                receipt_id="rcpt-222222222222222222222222",
-                observed_at="2026-12-10T12:00:00Z",
-                cui=True,
-                markings=["CUI//SP-PRVCY"],
-            )
-            bundle_v2 = self.root / ".local" / "bundle-v2-handling"
-            bundle_v2.mkdir(parents=True)
-            (bundle_v2 / "ticket.json").write_bytes(ticket_bytes)
-            (bundle_v2 / "collector-receipt.json").write_text(json.dumps(receipt_v2, indent=2, sort_keys=True) + "\n")
+        # First and second refresh must both keep needs_reapproval=True even though ticket.json SHA is unchanged
+        code, _, err = run_main("refresh", str(intake_path), "--collector-bundle", str(bundle_v2))
+        self.assertEqual(code, 0, err)
+        code, _, err = run_main("refresh", str(intake_path), "--collector-bundle", str(bundle_v2))
+        self.assertEqual(code, 0, err)
+        refresh_info = json.loads((self.out / "DEMO-7" / "refresh.json").read_text())
+        self.assertTrue(refresh_info["needs_reapproval"])
+        self.assertIn("handling", refresh_info["changed_fields"])
+        code, _, err = run_main("check", str(intake_path))
+        self.assertEqual(code, 1)
 
-            # First and second refresh must both keep needs_reapproval=True even though ticket.json SHA is unchanged
-            code, _, err = run_main("refresh", str(intake_path), "--collector-bundle", str(bundle_v2))
-            self.assertEqual(code, 0, err)
-            code, _, err = run_main("refresh", str(intake_path), "--collector-bundle", str(bundle_v2))
-            self.assertEqual(code, 0, err)
-            refresh_info = json.loads((self.out / "DEMO-7" / "refresh.json").read_text())
-            self.assertTrue(refresh_info["needs_reapproval"])
-            self.assertIn("handling", refresh_info["changed_fields"])
-            code, _, err = run_main("check", str(intake_path))
-            self.assertEqual(code, 1)
-
-            # Acknowledge the new receipt in intake.toml and verify record updates collector.receipt_id
-            intake_path.write_text(
-                intake_path.read_text().replace(receipt_v1["receipt_id"], receipt_v2["receipt_id"])
-            )
-            log.write_text("")
-            code, out, err = run_main("record", str(intake_path), "--apply")
-            self.assertEqual(code, 0, err)
-            self.assertIn("updated metadata", out)
-            calls = [json.loads(line) for line in log.read_text().splitlines()]
-            meta_updates = {(c[2], c[3]): c[4] for c in calls if c[:2] == ["meta", "set"]}
-            self.assertEqual(meta_updates[("demo-backend#ab01", "collector.receipt_id")], receipt_v2["receipt_id"])
-        finally:
-            os.environ["PATH"] = old_path
+        # Acknowledge the new receipt in intake.toml and verify record updates collector.receipt_id
+        intake_path.write_text(
+            intake_path.read_text().replace(receipt_v1["receipt_id"], receipt_v2["receipt_id"])
+        )
+        self.kata_log.write_text("")
+        code, out, err = run_main("record", str(intake_path), "--apply")
+        self.assertEqual(code, 0, err)
+        self.assertIn("updated metadata", out)
+        calls = self.kata_calls()
+        meta_updates = {(c[2], c[3]): c[4] for c in calls if c[:2] == ["meta", "set"]}
+        self.assertEqual(meta_updates[("demo-backend#ab01", "collector.receipt_id")], receipt_v2["receipt_id"])
 
     def test_record_partial_failure_during_refresh_sync_retries_remaining_tasks(self):
         bundle_v1, _, receipt_v1 = self.write_bundle(
@@ -890,83 +857,61 @@ class CollectorIntakeTests(unittest.TestCase):
         intake_path = self.out / "DEMO-7" / "intake.toml"
         intake_path.write_text(intake_path.read_text() + APPROVED_TASKS)
 
-        bin_dir = self.root / "bin"
-        bin_dir.mkdir()
-        log = self.root / "kata.log"
         fail_flag = self.root / "fail_t2_meta"
-        fake = bin_dir / "kata"
-        fake.write_text(
-            "#!/usr/bin/env python3\n"
-            "import json, pathlib, sys\n"
-            f"log_path = pathlib.Path({str(log)!r})\n"
-            f"fail_flag = pathlib.Path({str(fail_flag)!r})\n"
-            "with log_path.open('a') as fh:\n"
-            "    fh.write(json.dumps(sys.argv[1:]) + '\\n')\n"
-            "if sys.argv[1] == 'create':\n"
-            "    print(json.dumps({'issue': {'short_id': 'ab01'}}))\n"
-            "elif sys.argv[1:3] == ['meta', 'set'] and sys.argv[3] == 'demo-frontend#ab01' and fail_flag.exists():\n"
-            "    sys.stderr.write('simulated meta failure on T2\\n')\n"
-            "    sys.exit(1)\n"
+        self.install_fake_kata(fail_flag=fail_flag)
+        # Record T2 initially, while T0 is added later in v2 before T2 in dependency order
+        code, _, err = run_main("record", str(intake_path), "--apply")
+        self.assertEqual(code, 0, err)
+
+        bundle_v2, _, receipt_v2 = self.write_bundle(
+            name="bundle-v2",
+            receipt_id="rcpt-222222222222222222222222",
+            observed_at="2026-12-10T12:00:00Z",
+            updated="2026-12-10T11:55:00Z",
+            summary="Updated summary for v2",
         )
-        fake.chmod(0o755)
-        old_path = os.environ["PATH"]
-        os.environ["PATH"] = f"{bin_dir}{os.pathsep}{old_path}"
-        try:
-            # Record T2 initially, while T0 is added later in v2 before T2 in dependency order
-            code, _, err = run_main("record", str(intake_path), "--apply")
-            self.assertEqual(code, 0, err)
+        code, _, err = run_main("refresh", str(intake_path), "--collector-bundle", str(bundle_v2))
+        self.assertEqual(code, 0, err)
+        ticket_dir = self.out / "DEMO-7"
+        refresh_info = json.loads((ticket_dir / "refresh.json").read_text())
+        new_source = json.loads((ticket_dir / "source.json").read_text())
+        new_task = textwrap.dedent(
+            """
+            [[task]]
+            id = "T0"
+            project = "demo-db"
+            title = "Add schema migration"
+            outcome = "Database table stores retired state."
+            acceptance = ["Migration runs cleanly."]
+            approved_by = "owner"
+            approved_at = "2026-12-10"
+            """
+        )
+        updated_toml = (
+            intake_path.read_text()
+            .replace(refresh_info["previous_sha256"], new_source["provenance"]["sha256"])
+            .replace(receipt_v1["receipt_id"], receipt_v2["receipt_id"])
+            .replace("2026-12-09T10:00:00Z", "2026-12-10T11:55:00Z")
+            .replace("[[task]]\nid = \"T1\"", new_task.strip() + "\n\n[[task]]\nid = \"T1\"")
+        )
+        intake_path.write_text(updated_toml)
 
-            bundle_v2, _, receipt_v2 = self.write_bundle(
-                name="bundle-v2",
-                receipt_id="rcpt-222222222222222222222222",
-                observed_at="2026-12-10T12:00:00Z",
-                updated="2026-12-10T11:55:00Z",
-                summary="Updated summary for v2",
-            )
-            code, _, err = run_main("refresh", str(intake_path), "--collector-bundle", str(bundle_v2))
-            self.assertEqual(code, 0, err)
-            ticket_dir = self.out / "DEMO-7"
-            refresh_info = json.loads((ticket_dir / "refresh.json").read_text())
-            new_source = json.loads((ticket_dir / "source.json").read_text())
-            new_task = textwrap.dedent(
-                """
-                [[task]]
-                id = "T0"
-                project = "demo-db"
-                title = "Add schema migration"
-                outcome = "Database table stores retired state."
-                acceptance = ["Migration runs cleanly."]
-                approved_by = "owner"
-                approved_at = "2026-12-10"
-                """
-            )
-            updated_toml = (
-                intake_path.read_text()
-                .replace(refresh_info["previous_sha256"], new_source["provenance"]["sha256"])
-                .replace(receipt_v1["receipt_id"], receipt_v2["receipt_id"])
-                .replace("2026-12-09T10:00:00Z", "2026-12-10T11:55:00Z")
-                .replace("[[task]]\nid = \"T1\"", new_task.strip() + "\n\n[[task]]\nid = \"T1\"")
-            )
-            intake_path.write_text(updated_toml)
+        # Fail during T2 metadata update after T0 is newly created and T1 is updated
+        fail_flag.write_text("1")
+        code, _, err = run_main("record", str(intake_path), "--apply")
+        self.assertEqual(code, 1)
+        self.assertIn("simulated meta failure on T2", err)
 
-            # Fail during T2 metadata update after T0 is newly created and T1 is updated
-            fail_flag.write_text("1")
-            code, _, err = run_main("record", str(intake_path), "--apply")
-            self.assertEqual(code, 1)
-            self.assertIn("simulated meta failure on T2", err)
-
-            # Remove failure condition and retry: T0 and T1 must not be recreated, and T2 must be updated to v2
-            fail_flag.unlink()
-            log.write_text("")
-            code, out, err = run_main("record", str(intake_path), "--apply")
-            self.assertEqual(code, 0, err)
-            self.assertIn("T2: updated metadata on demo-frontend#ab01", out)
-            calls = [json.loads(line) for line in log.read_text().splitlines()]
-            self.assertFalse(any(c[0] == "create" for c in calls))
-            meta_updates = {(c[2], c[3]): c[4] for c in calls if c[:2] == ["meta", "set"]}
-            self.assertEqual(meta_updates[("demo-frontend#ab01", "collector.receipt_id")], receipt_v2["receipt_id"])
-        finally:
-            os.environ["PATH"] = old_path
+        # Remove failure condition and retry: T0 and T1 must not be recreated, and T2 must be updated to v2
+        fail_flag.unlink()
+        self.kata_log.write_text("")
+        code, out, err = run_main("record", str(intake_path), "--apply")
+        self.assertEqual(code, 0, err)
+        self.assertIn("T2: updated metadata on demo-frontend#ab01", out)
+        calls = self.kata_calls()
+        self.assertFalse(any(c[0] == "create" for c in calls))
+        meta_updates = {(c[2], c[3]): c[4] for c in calls if c[:2] == ["meta", "set"]}
+        self.assertEqual(meta_updates[("demo-frontend#ab01", "collector.receipt_id")], receipt_v2["receipt_id"])
 
 
 

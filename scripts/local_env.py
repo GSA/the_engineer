@@ -19,15 +19,16 @@ import socket
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
 
-
 ROOT = Path(__file__).resolve().parent.parent
+if str(Path(__file__).resolve().parent) not in sys.path:  # loaded by path from elsewhere
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import private_io  # noqa: E402
 
 
 def env_setting(environment, suffix):
@@ -85,6 +86,14 @@ PI_DISABLED_BUILTIN_SUBAGENTS = (
     "researcher",
 )
 PI_PASSTHROUGH_SUBCOMMANDS = frozenset({"mcp", "list", "config", "install", "remove", "update"})
+# The one home of the USAi endpoint and the default models; other scripts import these.
+USAI_BASE_URL = "https://api.gsa.usai.gov/api/v1"
+DEFAULT_CODER_MODEL = "claude-sonnet-5.5"
+DEFAULT_REVIEWER_MODEL = "gpt-6.1-sol-latest-guardrails-defaultv2"
+ARGON_MODEL = "gemini-4-argon"
+# Coder the workflow gates assume when none is named (scripts/workflow-gates.py).
+GATE_CODER_MODEL = "claude-opus-5.5"
+USAI_KEY_FILE = "usai-api-key"
 USAI_EMBEDDING_MODELS = frozenset({"cohere-v4", "cohere_english_v3", "text-embedding-005"})
 # Llama is classified (usai_model_family) but deliberately not adversarial-eligible:
 # it is not a coder/reviewer pairing target. A deliberate choice, pinned by tests.
@@ -129,7 +138,7 @@ USAI_MODEL_LIMITS = {
     **{model: {"contextWindow": 400_000, "maxTokens": 32_000} for model in (
         "claude-haiku-5.5", "claude-opus-5", "claude-opus-5.5", "claude-sonnet-5.5",
     )},
-    "gemini-4-argon": {"contextWindow": 200_000, "maxTokens": 32_000},
+    ARGON_MODEL: {"contextWindow": 200_000, "maxTokens": 32_000},
     **{model: {"contextWindow": 272_000, "maxTokens": 32_000} for model in (
         "gpt-5.6-sol-latest-guardrails-defaultv2", "gpt-6.1-sol-latest-guardrails-defaultv2",
     )},
@@ -144,7 +153,6 @@ FORGE_MODEL_ENV = "ENGINEER_MODEL"
 FORGE_CONTEXT_ENV = "ENGINEER_MODEL_CONTEXT_WINDOW"
 FORGE_MAX_TOKENS_ENV = "ENGINEER_MODEL_MAX_TOKENS"
 FORGE_TARGET_KEY_ENV = "KENN_FORGE_TARGET_KEY"
-FORGE_DEFAULT_MODEL = "claude-sonnet-5.5"
 # LEGACY (migration only): the Forge launcher was `key = "pi"`, `label = "Pi (USAi)"`
 # before it was renamed to the model profile below. Forge also defines a builtin
 # raw `pi` target whenever `pi` is absent from [[agents]], so setup keeps a
@@ -156,8 +164,8 @@ JIRA_INTAKE_TARGET = "pi-jira-intake"
 # (usai.json) with no --model argument; otherwise the profile pins that model.
 FORGE_PI_PROFILES = (
     {"key": "pi-sonnet", "label": "Pi (Sonnet)", "model": None},
-    {"key": "pi-argon", "label": "Pi (Gemini 4 Argon)", "model": "gemini-4-argon"},
-    {"key": JIRA_INTAKE_TARGET, "label": "Pi (Jira intake)", "model": "gemini-4-argon"},
+    {"key": "pi-argon", "label": "Pi (Gemini 4 Argon)", "model": ARGON_MODEL},
+    {"key": JIRA_INTAKE_TARGET, "label": "Pi (Jira intake)", "model": ARGON_MODEL},
 )
 FORGE_PI_PROFILE_KEYS = tuple(profile["key"] for profile in FORGE_PI_PROFILES)
 MANAGED_LAUNCHER_KEYS = (LEGACY_FORGE_PI_KEY, *FORGE_PI_PROFILE_KEYS)
@@ -184,22 +192,46 @@ PI_SUBAGENT_DESCRIPTIONS = {
         'to use the active usai/* session model; omit model on action:"resume").'
     ),
 }
-GH_VERSION = "2.102.0"
+
+
+def toolchain_pins(path=None):
+    """Parse scripts/toolchain.env (KEY=value lines), the one home of every toolchain pin."""
+    path = Path(__file__).resolve().with_name("toolchain.env") if path is None else Path(path)
+    lines = (line.strip() for line in path.read_text().splitlines())
+    return dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
+
+
+TOOLCHAIN_PINS = toolchain_pins()
+GH_VERSION = TOOLCHAIN_PINS["GH_VERSION"]
 GH_BINARY = RUNTIME_ROOT / f".local/tools/gh-{GH_VERSION}/bin/gh"
-JQ_VERSION = "1.7.1"
+JQ_VERSION = TOOLCHAIN_PINS["JQ_VERSION"]
 JQ_BINARY = RUNTIME_ROOT / f".local/tools/jq-{JQ_VERSION}/bin/jq"
-RTK_VERSION = "1.3.0"  # Apache-2.0 "rtk-oss" edition; pinned by scripts/bootstrap-toolchains.sh
+RTK_VERSION = TOOLCHAIN_PINS["RTK_VERSION"]
 RTK_BINARY = RUNTIME_ROOT / f".local/tools/rtk-{RTK_VERSION}/bin/rtk"
-RUFF_VERSION = "0.17.5"  # pinned by scripts/bootstrap-toolchains.sh; matches repositories' required-version
+RUFF_VERSION = TOOLCHAIN_PINS["RUFF_VERSION"]
 RUFF_BINARY = RUNTIME_ROOT / f".local/tools/ruff-{RUFF_VERSION}/bin/ruff"
+BUN_VERSION = TOOLCHAIN_PINS["BUN_VERSION"]
+BUN_BINARY = RUNTIME_ROOT / f".local/tools/bun-{BUN_VERSION}/node_modules/@oven/bun-linux-x64/bin/bun"
 PYDEPS_DIR = RUNTIME_ROOT / ".local/tools/pydeps"
 DEFAULT_PORTS = {"roborev": 17373, "roborev_web": 17374, "kata": 17777,
                  "agentsview": 18080, "forge": 18091, "forge_mcp": 18092}
 UNIT_PREFIX = "engineer"
-AGENTSVIEW_UNIT = f"{UNIT_PREFIX}-agentsview.service"
-ROBOREV_UNIT = f"{UNIT_PREFIX}-roborev.service"
-FORGE_UNIT = f"{UNIT_PREFIX}-forge.service"
-KATA_UNIT = f"{UNIT_PREFIX}-kata.service"
+# Service start order (stop runs in reverse so Forge never outlives Kata/roborev). Every other
+# list of services, units, ports or pages derives from this one table.
+SERVICES = ("kata", "agentsview", "roborev", "forge")
+# Without the developer tools (Forge, Kata, roborev) only the AgentsView usage dashboard runs.
+BASIC_SERVICES = ("agentsview",)
+# Every web page Engineer can run, in display order: (service key, name).
+DASHBOARDS = (("forge", "Forge"), ("kata", "Kata"), ("roborev", "roborev"), ("agentsview", "AgentsView"))
+
+
+def unit_name(service):
+    return f"{UNIT_PREFIX}-{service}.service"
+
+
+UNITS = {name: unit_name(name) for name in SERVICES}
+AGENTSVIEW_UNIT, ROBOREV_UNIT, FORGE_UNIT, KATA_UNIT = (UNITS[name] for name in
+                                                        ("agentsview", "roborev", "forge", "kata"))
 TMUX_LABEL = f"{UNIT_PREFIX}-local"
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -271,6 +303,17 @@ configure_ports(resolve_port_offset())
 check_unit_prefix()
 
 
+def dashboard_url(key):
+    return {"forge": f"http://127.0.0.1:{FORGE_PORT}/", "kata": f"{KATA_URL}/kata",
+            "roborev": f"http://127.0.0.1:{ROBOREV_WEB_PORT}/reviews",
+            "agentsview": f"http://127.0.0.1:{AGENTSVIEW_PORT}/"}[key]
+
+
+def dashboard_links(services=SERVICES):
+    """The web pages of ``services`` as (key, name, url), in display order."""
+    return [(key, name, dashboard_url(key)) for key, name in DASHBOARDS if key in services]
+
+
 def private_dir(path, *, create=True):
     if create:
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -293,19 +336,19 @@ def private_write(path, text, *, replace=False):
         private_read(path)
         if not replace:
             return
-    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
-    temporary = Path(temporary)
-    try:
-        with os.fdopen(fd, "w") as stream:
-            stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
-        if replace:
-            os.replace(temporary, path)
-        else:
-            os.link(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    private_io.atomic_write(path, text, replace=replace)
+
+
+@contextlib.contextmanager
+def agentsview_config_lock(config_path, command):
+    """Hold the application's config lock (`<config>.lock`) so UI settings writes cannot be lost."""
+    lock_fd = os.open(str(config_path) + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(lock_fd, "rb") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError(f"AgentsView config is busy; retry {command}") from error
+        yield
 
 
 def dev_tools_installed(config=None):
@@ -333,7 +376,7 @@ def dev_tool_markers():
 
 
 def installed_services(config=None):
-    return ACCEPT_SERVICES if dev_tools_installed(config) else ("agentsview",)
+    return SERVICES if dev_tools_installed(config) else BASIC_SERVICES
 
 
 def install_forge_extension():
@@ -695,6 +738,25 @@ def check_librarian_binding(corpus, executable=None, reader=None, root=None, sel
     return server, reader, root, selection, help_result.stdout + help_result.stderr
 
 
+DEV_TOOL_MCP_SERVERS = (KATA_MCP_SERVER, FORGE_MCP_SERVER) = ("kata", "kenn-forge")
+# Key order of a written MCP server block (kept so an existing file is rewritten byte for byte).
+MCP_FIELD_ORDER = ("type", "command", "args", "url", "exposure", "timeout", "env", "tools")
+
+
+def dev_tool_mcp_servers(extras):
+    """The Kata and Forge MCP server blocks shared by Pi and Copilot.
+
+    ``extras`` adds each client's own fields per server (Pi: exposure, timeout; Copilot: tools).
+    """
+    core = {
+        KATA_MCP_SERVER: {"command": str(RUNTIME_ROOT / "kata/kata"), "args": ["mcp", "serve"],
+                          "env": {"KATA_SERVER": KATA_URL}},
+        FORGE_MCP_SERVER: {"type": "http", "url": f"http://127.0.0.1:{FORGE_MCP_PORT}/mcp"},
+    }
+    merged = {name: {**block, **extras.get(name, {})} for name, block in core.items()}
+    return {name: {key: block[key] for key in MCP_FIELD_ORDER if key in block} for name, block in merged.items()}
+
+
 def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None,
           librarian_root=None, librarian_selection=None, librarian_mcp_name=None,
           without_dev_tools=False):
@@ -842,21 +904,9 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
             "subagents": default_pi_subagents_settings(),
         },
     )
-    servers = {} if forge_binary is None else {
-        "kata": {
-            "command": str(RUNTIME_ROOT / "kata/kata"),
-            "args": ["mcp", "serve"],
-            "exposure": "direct",
-            "timeout": 30,
-            "env": {"KATA_SERVER": KATA_URL},
-        },
-        "kenn-forge": {
-            "type": "http",
-            "url": f"http://127.0.0.1:{FORGE_MCP_PORT}/mcp",
-            "exposure": "direct",
-            "timeout": 60,
-        },
-    }
+    servers = {} if forge_binary is None else dev_tool_mcp_servers(
+        {KATA_MCP_SERVER: {"exposure": "direct", "timeout": 30},
+         FORGE_MCP_SERVER: {"exposure": "direct", "timeout": 60}})
     if server is not None:
         servers[mcp_server_name] = {
             "command": str(server),
@@ -887,7 +937,7 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
     private_dir(STATE / "pi/extensions")
     install_forge_extension()
     print(f"Persistent local settings/data: {STATE}")
-    print(f"Private USAi key destination: {STATE / 'secrets/usai-api-key'}")
+    print(f"Private USAi key destination: {usai_key_path()}")
     print("Existing settings were preserved. No service or model request was started.")
 
 
@@ -1092,15 +1142,25 @@ def read_key(prompt="USAi API key (hidden): "):
     return validate_key(raw)
 
 
+def usai_key_path():
+    return STATE / "secrets" / USAI_KEY_FILE
+
+
+def save_key(key):
+    """Store ``key`` privately (0600), replacing the saved one."""
+    private_dir(usai_key_path().parent)
+    private_write(usai_key_path(), key + "\n", replace=True)
+
+
 def set_key(*, private_only=False):
     settings()
-    private_dir(STATE / "secrets")
+    private_dir(usai_key_path().parent)
     key = read_key()
-    path = STATE / "secrets/usai-api-key"
+    path = usai_key_path()
     if path.exists() or path.is_symlink():
         private_read(path)
     linked = 0 if private_only else link_cli_key()
-    private_write(path, key + "\n", replace=True)
+    save_key(key)
     print("USAi key saved privately (0600); its value was not logged.")
     if private_only:
         print("Global Pi credentials were not changed; only the private platform uses this key file.")
@@ -1171,7 +1231,7 @@ def validate_base_url(base_url):
 def load_usai_key():
     private_dir(STATE / "secrets")
     try:
-        return validate_key(private_read(STATE / "secrets/usai-api-key"))
+        return validate_key(private_read(usai_key_path()))
     except UnicodeError as error:
         raise RuntimeError("USAi key file must contain a UTF-8 token; its value was not logged") from error
 
@@ -1233,11 +1293,6 @@ def fetch_usai_catalog(base_url, key):
     if not ids:
         raise RuntimeError("USAi returned an empty model list; no catalog was saved")
     return {"models": sorted(set(ids)), "model_limits": dict(sorted(limits.items()))}
-
-
-def fetch_usai_models(base_url, key):
-    """Return the sorted model IDs USAi advertises for ``key``."""
-    return fetch_usai_catalog(base_url, key)["models"]
 
 
 def save_usai_catalog(base_url, ids, limits=None):
@@ -1442,7 +1497,7 @@ def forge_profile_model(profile):
     try:
         return json.loads(private_read(STATE / "usai.json"))["model"]
     except (FileNotFoundError, ValueError, KeyError, TypeError):
-        return FORGE_DEFAULT_MODEL
+        return DEFAULT_CODER_MODEL
 
 
 def forge_profile_env(profile):
@@ -1730,7 +1785,7 @@ def pi_launch(args):
         review_model = usai_cfg.get("review_model")
         if review_model is not None:
             validate_paired_models(default_model, review_model)
-        allowed_models = {default_model, "gemini-4-argon"}
+        allowed_models = {default_model, ARGON_MODEL}
         if review_model is not None:
             allowed_models.add(review_model)
         if requested_model is not None and requested_model not in allowed_models:
@@ -1888,6 +1943,17 @@ def github_cli_launch(args):
     return [str(GH_BINARY), *args], env
 
 
+def exec_launcher(launch, *args):
+    """Replace this process with ``launch(*args)``'s ``(command, environment)``, or exit 1 with ``ERROR:``."""
+    try:
+        os.umask(0o077)
+        command, environment = launch(*args)
+        os.execve(command[0], command, environment)
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        sys.exit(1)
+
+
 def terminal_launch(action, name="engineer"):
     if action not in ("open", "list", "stop"):
         raise RuntimeError("terminal action must be open, list or stop")
@@ -2026,12 +2092,7 @@ def configure_tracking(copilot_dir, pi_dirs, archive_content):
                       if provider["id"] not in ("copilot", "pi", "direct-api"))
     path = STATE / "agentsview/config.toml"
     # Share the application's config lock so UI settings writes cannot be lost.
-    lock_fd = os.open(str(path) + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(lock_fd, "rb") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise RuntimeError("AgentsView config is busy; retry configure-tracking") from error
+    with agentsview_config_lock(path, "configure-tracking"):
         text = private_read(path)
         config = tomllib.loads(text)
         prefix = ""
@@ -2073,18 +2134,12 @@ USAI_PRICE_AS = {
     "gpt_5_4_default_v2": "gpt-5.4",
     "gpt_5_5_default_v2": "gpt-5.5",
 }
-GUARDED_SOL_PRICE_AS = USAI_PRICE_AS
 
 
 def configure_agentsview_pricing():
     """Price guarded and underscore USAi deployments as their catalog models."""
     path = STATE / "agentsview/config.toml"
-    lock_fd = os.open(str(path) + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(lock_fd, "rb") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise RuntimeError("AgentsView config is busy; retry configure-agentsview-pricing") from error
+    with agentsview_config_lock(path, "configure-agentsview-pricing"):
         text = private_read(path)
         existing = tomllib.loads(text).get("custom_model_pricing", {})
         suffix = ""
@@ -2122,12 +2177,7 @@ def configure_private_pi_tracking():
     expected = {"archive_content": "usage", "agents": {
         "copilot": {"dirs": [str(copilot)]},
         "pi": {"dirs": [str(sessions)]}, "direct-api": {"dirs": direct_api}}}
-    lock_fd = os.open(str(path) + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(lock_fd, "rb") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise RuntimeError("AgentsView config is busy; retry configure-private-pi-tracking") from error
+    with agentsview_config_lock(path, "configure-private-pi-tracking"):
         config = tomllib.loads(private_read(path)) if path.exists() or path.is_symlink() else {}
         if metadata.exists() or metadata.is_symlink():
             tracking = json.loads(private_read(metadata))
@@ -2165,7 +2215,7 @@ def install_agentsview_service():
         SERVICE_PORTS["agentsview"], lambda: managed_agentsview(required=True),
     )
     json_write(STATE / "agentsview-service.json", {"unit": AGENTSVIEW_UNIT}, replace=True)
-    print(f"AgentsView user service enabled and responsive at http://127.0.0.1:{AGENTSVIEW_PORT}/")
+    print(f"AgentsView user service enabled and responsive at {dashboard_url('agentsview')}")
 
 
 def install_user_service(unit_name, command, description, ports, readiness, args=(),
@@ -2336,7 +2386,7 @@ def install_roborev_service(binary=None):
         require_stopped=binary != previous_binary,
     )
     json_write(STATE / "roborev-service.json", {"unit": ROBOREV_UNIT, "binary": str(binary)}, replace=True)
-    print(f"roborev user service enabled and responsive at http://127.0.0.1:{ROBOREV_WEB_PORT}/reviews")
+    print(f"roborev user service enabled and responsive at {dashboard_url('roborev')}")
 
 
 def managed_roborev(*, required=False, binary=None):
@@ -2422,7 +2472,7 @@ def install_forge_service():
         args=("--node-executable", node),
     )
     json_write(STATE / "forge-service.json", {"unit": FORGE_UNIT}, replace=True)
-    print(f"Forge user service enabled and responsive at http://127.0.0.1:{FORGE_PORT}/")
+    print(f"Forge user service enabled and responsive at {dashboard_url('forge')}")
 
 
 def managed_forge(*, required=False):
@@ -2517,7 +2567,7 @@ def install_kata_service():
         executable=kata_service_command(),
     )
     json_write(STATE / "kata-service.json", {"unit": KATA_UNIT}, replace=True)
-    print(f"Kata user service enabled and responsive at {KATA_URL}/kata")
+    print(f"Kata user service enabled and responsive at {dashboard_url('kata')}")
 
 
 def managed_kata(*, required=False):
@@ -2547,7 +2597,7 @@ def managed_kata(*, required=False):
 
 
 def managed_services():
-    services = {name: globals()[f"managed_{name}"]() for name in ("agentsview", "roborev", "kata", "forge")
+    services = {name: globals()[f"managed_{name}"]() for name in SERVICES
                 if name in installed_services()}
     return {name: service for name, service in services.items() if service is not None}
 
@@ -2600,9 +2650,6 @@ def status():
             "projects": api("GET", "/projects") if forge else None}
 
 
-ACCEPT_SERVICES = ("kata", "agentsview", "roborev", "forge")
-ACCEPT_MCP_SERVERS = ("kata", "kenn-forge")
-DEV_TOOL_MCP_SERVERS = ACCEPT_MCP_SERVERS
 
 
 def accept_command_output(name):
@@ -2730,15 +2777,29 @@ def init_repo(path, *, project=None, skip_kata=False, remove_guard=False):
                                         skip_kata=skip_kata, remove_guard_only=remove_guard)
 
 
+def native_links(home):
+    """The (link, target) pairs setup creates in the home directory."""
+    return ((home / ".local/bin/kata", RUNTIME_ROOT / "kata/kata"),
+            (home / ".local/bin/roborev", RUNTIME_ROOT / "roborev/bin/roborev"),
+            (home / ".roborev", STATE / "roborev"))
+
+
+def github_signed_in():
+    """True when the private GitHub CLI state records a github.com login; a missing file is False."""
+    try:
+        hosts = private_read(STATE / "gh/hosts.yml")
+    except FileNotFoundError:
+        return False
+    return any(line.rstrip() == "github.com:" for line in hosts.splitlines())
+
+
 def accept(home=None, repos=()):
     """Read-only fresh-host acceptance: report each check, never print secret values."""
     home = Path.home() if home is None else Path(home)
     command = f"{sys.executable} {RUNTIME_ROOT / 'scripts/local_env.py'}"
 
     def links():
-        for link, target in ((home / ".local/bin/kata", RUNTIME_ROOT / "kata/kata"),
-                             (home / ".local/bin/roborev", RUNTIME_ROOT / "roborev/bin/roborev"),
-                             (home / ".roborev", STATE / "roborev")):
+        for link, target in native_links(home):
             if not link.is_symlink() or link.resolve() != target.resolve():
                 raise RuntimeError(f"{link} must link to {target}; rerun dist/install.sh")
 
@@ -2765,7 +2826,7 @@ def accept(home=None, repos=()):
     def mcp():
         servers = json.loads(private_read(STATE / "pi/mcp.json"))["mcpServers"]
         output = accept_command_output("mcp")
-        absent = [name for name in ACCEPT_MCP_SERVERS if name not in servers and dev_tools]
+        absent = [name for name in DEV_TOOL_MCP_SERVERS if name not in servers and dev_tools]
         if absent:
             raise RuntimeError(f"not configured: {', '.join(absent)}; rerun {command} setup")
         if not servers:
@@ -2786,18 +2847,14 @@ def accept(home=None, repos=()):
 
     def key():
         try:
-            validate_key(private_read(STATE / "secrets/usai-api-key"))
+            validate_key(private_read(usai_key_path()))
         except UnicodeError:
             raise RuntimeError("USAi key file must contain a UTF-8 token; its value was not logged") from None
         except FileNotFoundError:
             raise RuntimeError(f"no private key; run {command} set-key") from None
 
     def github():
-        try:
-            hosts = private_read(STATE / "gh/hosts.yml")
-        except FileNotFoundError:
-            hosts = ""
-        if not any(line.rstrip() == "github.com:" for line in hosts.splitlines()):
+        if not github_signed_in():
             raise RuntimeError(f"no GitHub login; run {RUNTIME_ROOT / 'scripts/gh-local.py'} auth login "
                                "--hostname github.com --web --git-protocol https --insecure-storage")
 
@@ -2826,7 +2883,7 @@ def accept(home=None, repos=()):
         dev_tools = True
     checks = [("pi", pi), ("dev-tools-config", dev_tools_config), ("pi-extensions", extensions), ("binaries", binaries),
               ("submodules", submodules), *((("native-links", links),) if dev_tools else ()), ("mcp", mcp),
-              *((f"service:{name}", service(name)) for name in (ACCEPT_SERVICES if dev_tools
+              *((f"service:{name}", service(name)) for name in (SERVICES if dev_tools
                                                                    else ("agentsview",))),
               ("usai-provider", provider), ("usai-key", key),
               *((("github-login", github),) if dev_tools else ()),

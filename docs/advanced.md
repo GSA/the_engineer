@@ -3,8 +3,9 @@
 The [README](../README.md) covers everyday installation and use through
 `./engineer`. This guide covers lower-level `scripts/local_env.py` commands,
 corporate proxy setup, manual Jira intake, optional Librarian bindings, and
-maintainer operations. Pinned versions: Pi `1.8.0`
-(`@earendil-works/pi-coding-agent@1.8.0`).
+maintainer operations. Pinned versions: Pi is `PI_VERSION` in
+`scripts/local_env.py`; Go, Bun, `gh`, `jq`, RTK and ruff are in
+`scripts/toolchain.env`.
 
 ## Contents
 
@@ -25,12 +26,10 @@ maintainer operations. Pinned versions: Pi `1.8.0`
 
 ## Services and ports
 
-| Service | Local URL | Systemd user unit |
-| --- | --- | --- |
-| **Forge** | http://127.0.0.1:18091/ (MCP `:18092/mcp`) | `engineer-forge.service` |
-| **Kata** | http://127.0.0.1:17777/kata | `engineer-kata.service` |
-| **roborev** | http://127.0.0.1:17374/reviews (API `:17373`) | `engineer-roborev.service` |
-| **AgentsView** | http://127.0.0.1:18080/ | `engineer-agentsview.service` |
+Dashboard URLs are in the [README](../README.md#everyday-commands); systemd
+units, versions and data paths are in
+[context/tools.md](../context/tools.md#services-and-systemd-units). API and MCP
+ports: Forge MCP `:18092/mcp`, roborev API `:17373`.
 
 Every service binds to `127.0.0.1`. Set `ENGINEER_PORT_OFFSET` (for example
 `1000`) to shift all ports at once; see
@@ -224,7 +223,8 @@ python3 scripts/local_env.py configure-librarian --librarian-root /abs/path/to/l
 - `python3 scripts/decision-trail.py` assembles a read-only retrospective in
   `.local/decision-trail/NAME.md` linking the approved ticket, Librarian audit
   hashes/locators, Kata task, Forge workspace, commit reviews, and PR decision
-  without copying corpus prose.
+  without copying corpus prose. Its roborev and Forge URLs follow
+  `ENGINEER_PORT_OFFSET`; `--roborev-url` and `--forge-url` override them.
 
 ## Optional: task-bound business evidence and seams
 
@@ -280,19 +280,9 @@ uses the configured `limits.timeout_seconds` as its time budget.
 - `python3 scripts/local_env.py accept [--repo PATH]...` — read-only check of
   pins, binaries, submodules, CLI links, MCP servers, user services, USAi
   provider, key/GitHub presence, and repo hooks (wrapped by `./engineer doctor`).
-- `python3 scripts/local_env.py verify-pi-policy [--cwd PATH]` — verifies that
-  coder Pi and roborev review Pi keep separate policies and match
-  `scripts/pi-coder-contract.md`.
-- `python3 scripts/local_env.py verify-handoff WORKSPACE_ID [--commit SHA]` —
-  verifies a Forge Kata workspace end to end across Forge, AgentsView, and
-  roborev.
-- `node scripts/verify-forge-tools.mjs PI_EXECUTABLE AGENT_DIR` — starts one
-  fresh Pi client on `AGENT_DIR/mcp.json` and lists the Kata and Forge MCP tools
-  it can call (no model request). Exit 1 names each missing tool.
-- `python3 scripts/tool-health.py` — checks Kata reachability, `.kata.toml`
-  binding, and Librarian index freshness.
-- `python3 scripts/tool-failures.py --pi DIR --copilot DIR` — summarizes the
-  most common failed tool calls across session logs (`context/tool-failures.md`).
+- `verify-pi-policy`, `verify-handoff`, `scripts/verify-forge-tools.mjs`,
+  `scripts/tool-health.py` and `scripts/tool-failures.py` are described in
+  [context/tools.md](../context/tools.md).
 
 ## Forge PR association
 
@@ -327,17 +317,17 @@ An existing PR the workspace does not list is registered with
 
 ## Bash output compression (RTK)
 
-Engineer installs Apache-2.0 **`rtk-oss`** (`v1.3.0`, SHA-256 verified, no BUSL
-components) at `.local/tools/rtk-1.3.0/bin/rtk` with `RTK_TELEMETRY_DISABLED=1`
+Engineer installs Apache-2.0 **`rtk-oss`** (`RTK_VERSION` in
+`scripts/toolchain.env`, SHA-256 verified, no BUSL components) at
+`.local/tools/rtk-<version>/bin/rtk` with `RTK_TELEMETRY_DISABLED=1`
 and private state in `.local/environment/rtk/history.db`.
 
 In Forge workspaces, `scripts/pi-extensions/forge-workspace/rtk.ts` rewrites
 supported Pi `bash` calls (`git`, `grep`, `ls`, `pytest`, `go test`, etc.)
-*after* publication and review-budget gates inspect the original command. On the
-13-command synthetic benchmark (`python3 scripts/eval_rtk_savings.py`), RTK
-reduces output bytes by **59.2%** while preserving every exit code and failing
-assertion (`rtk recall <id>` retrieves omitted lines; set
-`ENGINEER_DISABLE_RTK=1` to bypass).
+*after* publication and review-budget gates inspect the original command.
+`rtk recall <id>` retrieves omitted lines; set `ENGINEER_DISABLE_RTK=1` to
+bypass. Measured savings and the eval (`python3 scripts/eval_rtk_savings.py`)
+are in [context/tools.md](../context/tools.md#rtk-bash-output-compression).
 
 ## Configuration reference
 

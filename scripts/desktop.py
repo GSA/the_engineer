@@ -7,14 +7,15 @@ No shortcut holds a key or any other secret; the key is only typed at the hidden
 """
 
 import json
-import os
 from pathlib import Path
-import platform
 import shutil
 import socket
 import subprocess
 import tempfile
 from urllib.parse import urlsplit
+
+from host_setup import is_wsl
+import local_env
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = "windows/shortcuts.ps1"
@@ -33,8 +34,6 @@ ASSISTANTS = (
     ("copilot", "Copilot on USAi", 12, True),
     ("key", "Update USAi key", 47, False),
 )
-# Every dashboard Engineer can run, so a shortcut for one that is no longer installed is removed.
-ALL_LINKS = (("forge", "Forge"), ("kata", "Kata"), ("roborev", "roborev"), ("agentsview", "AgentsView"))
 OPEN_PREFIX = "open-"
 OPEN_ICON = 13
 
@@ -49,7 +48,7 @@ def open_action(key):
 
 def actions():
     """Every action ``engineer launch`` accepts."""
-    return ([action for action, *_ in FIXED] + [open_action(key) for key, _ in ALL_LINKS]
+    return ([action for action, *_ in FIXED] + [open_action(key) for key, _ in local_env.DASHBOARDS]
             + [action for action, *_ in ASSISTANTS])
 
 
@@ -69,23 +68,15 @@ def plan(*, distro, launcher, links, copilot, previous=()):
             if copilot or not needs_copilot]
     wanted = {entry["name"] for entry in add}
     known = [shortcut_name(label) for _, label, _, _ in FIXED + ASSISTANTS]
-    known += [shortcut_name(f"Open {name}") for _, name in ALL_LINKS]
+    known += [shortcut_name(f"Open {name}") for _, name in local_env.DASHBOARDS]
     return {"add": add, "remove": sorted((set(known) | set(previous)) - wanted)}
-
-
-def is_wsl():
-    return bool(os.environ.get("WSL_DISTRO_NAME")) and "microsoft" in platform.release().lower()
-
-
-def is_file(path):
-    return Path(path).is_file()
 
 
 def find_powershell():
     found = shutil.which("powershell.exe")
     if found:
         return found
-    if is_file(POWERSHELL_FALLBACK):
+    if POWERSHELL_FALLBACK.is_file():
         return str(POWERSHELL_FALLBACK)
     raise RuntimeError("Windows PowerShell was not found from Ubuntu, so no desktop shortcuts were changed")
 

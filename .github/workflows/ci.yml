@@ -66,7 +66,7 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_context_*.py'
 
   # Bun-run TypeScript/ESM tests (scripts/*.test.mjs and pi-extensions);
-  # the pin matches scripts/bootstrap-toolchains.sh.
+  # the pin matches BUN_VERSION in scripts/toolchain.env.
   javascript:
     name: javascript
     runs-on: ubuntu-latest
@@ -79,4 +79,4 @@ jobs:
         with:
           bun-version: "1.4.4"
       - name: bun test
-        run: bun test scripts/audit-compare.test.mjs scripts/verify-forge-tools.test.mjs scripts/pi-extensions
+        run: bun test scripts/audit-compare.test.mjs scripts/verify-forge-tools.test.mjs scripts/pi-headless.test.mjs scripts/pi-extensions
