@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 import local_env
 import private_io
@@ -79,6 +80,46 @@ class PrivateIoTests(unittest.TestCase):
         self.assertTrue(private_io.git_would_track(repo / "out" / "deeper"))
         self.assertFalse(private_io.git_would_track(repo / ".local" / "deeper"))
         self.assertFalse(private_io.git_would_track(self.root / "outside"))
+
+    def make_repo(self):
+        repo = (self.root / "repo").resolve()
+        (repo / "scripts").mkdir(parents=True)
+        (repo / "tracked").mkdir()
+        (repo / ".local").mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        (repo / ".gitignore").write_text(".local/\n")
+        return repo
+
+    def test_git_would_track_resolves_relative_paths_from_a_subdirectory(self):
+        repo = self.make_repo()
+        old = Path.cwd()
+        os.chdir(repo / "scripts")
+        self.addCleanup(os.chdir, old)
+        self.assertTrue(private_io.git_would_track("../x"))
+        self.assertTrue(private_io.git_would_track("../tracked/new"))
+        self.assertFalse(private_io.git_would_track("../.local/x"))
+
+    def test_git_would_track_follows_a_symlink_from_an_ignored_directory(self):
+        repo = self.make_repo()
+        (repo / ".local" / "link").symlink_to(repo / "tracked")
+        self.assertTrue(private_io.git_would_track(repo / ".local" / "link" / "out"))
+
+    def test_git_would_track_is_independent_of_the_working_directory(self):
+        repo = self.make_repo()
+        old = Path.cwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, old)
+        self.assertTrue(private_io.git_would_track(repo / "tracked" / "x"))
+        self.assertFalse(private_io.git_would_track(repo / ".local" / "x"))
+        self.assertFalse(private_io.git_would_track("outside-any-repo"))
+
+    def test_git_would_track_raises_on_an_unexpected_git_failure(self):
+        repo = self.make_repo()
+        failed = subprocess.CompletedProcess([], 128, "", "fatal: synthetic failure")
+        ok = subprocess.CompletedProcess([], 0, "true\n", "")
+        with unittest.mock.patch.object(private_io, "_git", side_effect=[ok, failed]):
+            with self.assertRaisesRegex(RuntimeError, "synthetic failure"):
+                private_io.git_would_track(repo / "tracked" / "x")
 
 
 class ConfigLockTests(unittest.TestCase):
