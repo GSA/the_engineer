@@ -33,13 +33,10 @@ https://github.com/kenn-io/constitution).
   completion for unresolved task-scoped medium/high/critical defects. Low
   findings do not require a fix or block delivery. Reloads, resumes, and skill
   transitions reuse the same review/fix allowance and recorded evidence.
-  In a Forge workspace Pi enforces this: a second full-branch review,
-  `roborev refine` or unscoped `roborev fix` is blocked unless the human
-  confirms. A fix pass addresses only the original findings; verify it with
-  `roborev respond` and targeted tests or `roborev review <sha>` of the fix
-  commit, and record new findings on fix commits for the owner. When Pi flags a
-  possible review loop, stop reviewing, summarize open findings and hand off,
-  but still push the feature branch and open a draft PR; never strand work locally.
+  In a Forge workspace Pi enforces this budget, and a fix pass
+  addresses only the original findings. When Pi flags a possible review loop,
+  stop reviewing and hand off, but still push the feature branch and open a
+  draft PR; never strand work locally.
 - Before pushing or opening a PR, run
   `python3 scripts/workflow-gates.py preflight` (or `./engineer preflight`)
   where that script exists: one read-only, model-free report of branch, tree,

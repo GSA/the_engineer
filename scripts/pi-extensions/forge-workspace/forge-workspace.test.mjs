@@ -323,10 +323,7 @@ test("loaded workspace policy keeps the review allowance across resume and skill
     const event = { systemPromptOptions: { sections: {} } };
     await h.before_agent_start(event, ctx);
     const policy = event.systemPromptOptions.sections.forge_workspace;
-    expect(policy).toContain("at most once per delivery");
-    expect(policy).toContain("at most one focused, verified fix pass");
-    expect(policy).toContain("leave valid out-of-scope findings open");
-    expect(policy).toContain("pause publication and completion");
+    expect(policy).toContain("coder contract's bounded roborev delivery policy and dispositions");
     expect(policy).toContain("open or update a draft PR");
     expect(policy).toContain("Reloads, resumes, and skill transitions reuse");
     for (const skill of ["writing-plans", "finishing-a-development-branch"]) {
