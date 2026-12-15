@@ -11,6 +11,7 @@ import sys
 import tempfile
 import textwrap
 
+import host_setup
 import local_env
 import preflight
 import private_io
@@ -60,14 +61,8 @@ class GateError(ValueError):
 
 
 def _node_executable() -> str:
-    try:
-        node_bin = local_env.node_bin_dir()
-        candidate = node_bin / "node"
-        if candidate.is_file():
-            return str(candidate)
-    except Exception:
-        pass
-    return "node"
+    candidate = host_setup.prefix() / "node/bin/node"
+    return str(candidate) if candidate.is_file() else "node"
 
 
 def _probe_forge_extension(surface: str) -> dict:

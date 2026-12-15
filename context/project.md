@@ -46,9 +46,8 @@ focused on the coding platform.
 - Kata projects match repository names (`the_engineer`, `the_librarian`, `the_collector`, `the_explorer`).
 - Installs use `engineer-*.service` units (`unit_prefix = "engineer"` in
   `environment.json`).
-- Teammates use the `./engineer` front door (`scripts/engineer.py`): install,
-  doctor, start/stop/status, key, models, login, add-repo, pi, copilot,
-  update, uninstall (plus `launch`, used by the WSL desktop shortcuts). Pi and the
+- Teammates use the `./engineer` front door (`scripts/engineer.py`; commands in
+  `README.md`, plus `launch` for the WSL desktop shortcuts). Pi and the
   optional Copilot CLI both use USAi.
 
 ## Repository structure
@@ -82,17 +81,12 @@ focused on the coding platform.
 - **Model provider**: Pi uses the GSA **USAi** LiteLLM endpoint
   (`https://api.gsa.usai.gov/api/v1`) with the private API key helper
   `scripts/usai-key.py` reading `.local/environment/secrets/usai-api-key`.
-- **Subagent dispatch**: Both `.local/environment/pi/settings.json` and
-  `~/.pi/agent/settings.json` set `pi-subagents` to `defaultProvider: "usai"`
-  and `defaultModel: "inherit"` across `delegate`, `oracle`, `reviewer`,
-  `scout`, and `worker`. Always omit `model` on `action: "resume"`.
-- **Code review**: Repositories use native `roborev init --no-daemon` Git hooks
-  (`post-commit`, `post-rewrite`, `pre-push`) with `post_commit_batch_size = 5`,
-  `review_min_severity = "medium"`, `refine_min_severity = "medium"`,
-  `fix_min_severity = "medium"`, and affirmative `review_guidelines` in
-  `.roborev.toml`. Superpowers `reviewer` subagents handle per-task
-  implementation checks inside subagent workflows, while `roborev` handles
-  batched commit reviews. The delivery review budget and dispositions are in
+- **Subagent dispatch**: `pi-subagents` uses `usai` and `inherit`; settings and
+  profiles are in `context/tools.md` ("Pi and subagent configuration").
+- **Code review**: Repositories use native `roborev` Git hooks and
+  `.roborev.toml` (`context/tools.md`, "roborev configuration and hooks").
+  Superpowers `reviewer` subagents check per-task work; `roborev` reviews
+  batched commits. The delivery review budget and dispositions are in
   `context/engineering-workflow.md#bounded-delivery-review-and-dispositions`.
 - **Network and credentials**: All local services bind to `127.0.0.1`. Keep keys,
   tokens, and corpus/user state inside ignored `.local/` paths.

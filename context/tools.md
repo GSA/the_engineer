@@ -4,7 +4,7 @@
 
 All four persistent services run under user systemd and bind to `127.0.0.1`.
 Unit names use `unit_prefix = "engineer"` from `environment.json`. Loopback
-URLs are in `README.md` ("Everyday use"); API and MCP ports in
+URLs are in `README.md` ("Everyday commands"); API and MCP ports in
 `docs/advanced.md` ("Services").
 
 | Service (running version) | Systemd unit | Persistent data under `.local/environment/` |
@@ -49,9 +49,9 @@ Verify a whole host read-only with `python3 scripts/local_env.py accept
 needs a login shell for `systemctl --user`).
 
 The coder contract is `scripts/pi-coder-contract.md`; `setup` installs it as
-the private `pi/AGENTS.md`. Check which policy coder and roborev review Pi load with `python3
-scripts/local_env.py verify-pi-policy [--cwd PATH]` (see
-`context/engineering-workflow.md#loaded-policy-by-surface`).
+the private `pi/AGENTS.md`. `verify-pi-policy [--cwd PATH]` (see
+`context/engineering-workflow.md#loaded-policy-by-surface`) checks the policy
+that coder and review Pi load.
 
 `setup` without `--forge-binary` keeps the saved Forge binary (and so Pi's `kata` and
 `kenn-forge` MCP entries); `--without-dev-tools` removes them, and the installer and
@@ -71,15 +71,14 @@ review page (no Forge Reviews tab), reported as `GAP native-review-ui`.
 
 ## Windows desktop shortcuts
 
+User-facing behavior is in `README.md` ("Windows desktop shortcuts").
 `./engineer install` (WSL only) calls `desktop.sync` (`scripts/desktop.py`),
 which runs the vendored `windows/shortcuts.ps1` through `powershell.exe` with a
-JSON plan; each shortcut starts `wsl.exe -d <distro> --exec <checkout>/engineer
-launch <action>` (`./engineer launch` in `scripts/engineer.py`). Names, actions
-and icons live in `scripts/desktop.py`; web page links come from
-`engineer.dashboard_links()` (the ports in `local_env.py`, offset included).
-All names start with `SHORTCUT_PREFIX` (`Engineer - `), apart from Pocket
-Engineer's. The manifest records the names (`shortcuts`); uninstall removes only
-those and the known names. `windows/shortcuts.ps1` is owned by
+JSON plan; each shortcut runs `./engineer launch <action>`. Names (prefixed
+`SHORTCUT_PREFIX`), actions and icons live in `scripts/desktop.py`; web page
+links come from `engineer.dashboard_links()`. The manifest records the names
+(`shortcuts`); uninstall removes only those and the known names.
+`windows/shortcuts.ps1` is owned by
 `GSA/pocket-engineer`; `windows/shortcuts.source` pins its commit and SHA-256 and
 `scripts/test_desktop.py` checks the copy. To change it, change and merge it
 there, copy it here, update the pin.
@@ -130,11 +129,10 @@ there, copy it here, update the pin.
   failed tool results for the recurring causes (`recoveryHint`).
 - `scripts/jira-intake.py`: manual one-ticket Jira XML export to approved Kata
   tasks (`init`, `check`, `record --apply`); contract in `context/jira-intake.md`.
-- `local_env.py configure-librarian --librarian-root PATH [--librarian-mcp-name NAME] --audit [--copilot-config PATH]`: opt-in
-  `--audit-log`/`--agent-label` flags (`pi-forge`, `copilot`) after probing
-  `librarian-mcp --help` (defaulting to `the-librarian` on fresh installs while
-  preserving existing `<instance>-librarian` bindings); unmanaged bindings are
-  reported, not edited. Flags apply when a client restarts its MCP process;
+- `local_env.py configure-librarian`: usage and `--audit` flags are in
+  `docs/advanced.md` ("Optional: connect a Librarian instance"). It probes
+  `librarian-mcp --help`, defaults to `the-librarian` on fresh installs, keeps
+  existing `<instance>-librarian` bindings and reports unmanaged ones.
   `scripts/verify-audit-binding.mjs` checks a fresh Pi client against the audit log.
   Both verify scripts start that client through `scripts/pi-headless.mjs` (`withPiSession`, `pollUntil`).
 - `engineer_context.librarian.child_environment()`: the task-bound evidence
@@ -293,7 +291,7 @@ evidence.
 - Toolchain: Apache-2.0 `rtk-oss` (`rtk-oss-x86_64-unknown-linux-musl.tar.gz`; version and SHA-256 in `scripts/toolchain.env`, no BUSL code) at `.local/tools/rtk-<version>/bin/rtk` (`RTK_BINARY` in `scripts/local_env.py`), installed and verified by `scripts/bootstrap-toolchains.sh`. Use only the `rtk-oss` assets.
 - Environment (`base_environment()`): `rtk` on `PATH`, `RTK_TELEMETRY_DISABLED=1`, `RTK_DB_PATH=.local/environment/rtk/history.db`. `ENGINEER_DISABLE_RTK=1` turns the Pi rewrite off.
 - Eval: `python3 scripts/eval_rtk_savings.py [--runs N] [--json] [--sessions-dir DIR] [--skip-path-part TEXT ...]` (tests: `scripts/test_eval_rtk_savings.py`) compares raw and rewritten commands on a synthetic repository for bytes, estimated tokens (`ceil(bytes/4)`), wall-clock overhead, exit codes and key facts, and with `--sessions-dir` counts the recorded Pi `bash` calls that `rtk rewrite` would compress (never executed; sensitive and corpus paths matching `DEFAULT_SKIPPED_PATH_PARTS`, `ENGINEER_RTK_SKIP_PATH_PARTS`, or `--skip-path-part` are skipped).
-- Measured (pinned `rtk-oss`, 13 commands): 95,343 to 38,863 bytes (23,840 to 9,721 tokens), 59.2% saved (59.7% on the 11 RTK rewrites; `git status` 64.5%, `git log` 59.3%, `grep -rn` 78.2%, `pytest` 64-73%, `go test -v` 93-99%, dense `git diff` 0.8%, `python3 -m unittest` unfiltered); all exit codes and failure facts preserved; about 10 ms overhead. 49.1% of 2,663 recorded workspace `bash` calls (124 sessions) were eligible. Detail table: `docs/advanced.md#bash-output-compression-rtk`.
+- Measured (pinned `rtk-oss`, 13 commands): 95,343 to 38,863 bytes (23,840 to 9,721 tokens), 59.2% saved (59.7% on the 11 RTK rewrites; `git status` 64.5%, `git log` 59.3%, `grep -rn` 78.2%, `pytest` 64-73%, `go test -v` 93-99%, dense `git diff` 0.8%, `python3 -m unittest` unfiltered); all exit codes and failure facts preserved; about 10 ms overhead. 49.1% of 2,663 recorded workspace `bash` calls (124 sessions) were eligible. Usage: `docs/advanced.md#bash-output-compression-rtk`.
 
 ## Build and test commands
 

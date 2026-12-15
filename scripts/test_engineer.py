@@ -1,10 +1,7 @@
 import contextlib
 import io
-import json
 import os
-from pathlib import Path
 import subprocess
-import tempfile
 import unittest
 from unittest.mock import Mock, patch
 import urllib.error
@@ -13,7 +10,7 @@ import desktop
 import engineer
 import host_setup
 import local_env
-import local_state
+import test_support
 
 
 def answers(*replies):
@@ -32,15 +29,9 @@ class EngineerTestCase(unittest.TestCase):
     def setUp(self):
         # engineer.main() runs under umask 077; parents created by private_dir must match.
         self.addCleanup(os.umask, os.umask(0o077))
-        self.temporary = tempfile.TemporaryDirectory(prefix="engineer-test-", dir=local_state.state_parent())
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
-        self.home = self.root / "home"
-        self.home.mkdir()
-        self.state = self.root / "checkout/.local/environment"
+        private = test_support.private_environment(self, state="checkout/.local/environment", homes=(engineer,))
+        self.root, self.home, self.state = private.root, private.home, private.state
         self.addCleanup(patch.stopall)
-        patch.object(local_env, "STATE", self.state).start()
-        patch.object(engineer, "HOME", self.home).start()
         patch.object(engineer, "LOCAL", self.root / "checkout/.local").start()
         patch.object(engineer.copilot_env, "TOOLS_BIN", self.home / ".local/engineer/npm/bin").start()
         self.commands = []
@@ -425,8 +416,11 @@ class PocketEngineerTests(EngineerTestCase):
             engineer.check_pocket_host(version=(3, 12, 3))
         engineer.check_pocket_host(version=(3, 14, 0))
 
-    def test_a_home_without_pocket_engineer_gets_no_extra_python_check(self):
-        engineer.check_pocket_host(version=(3, 12, 3))
+    def test_an_older_python_without_pocket_engineer_gets_a_plain_requirement(self):
+        with self.assertRaisesRegex(RuntimeError, r"needs Python 3\.14\+.*3\.13") as raised:
+            engineer.check_pocket_host(version=(3, 13, 1))
+        self.assertNotIn("Pocket", str(raised.exception))
+        engineer.check_pocket_host(version=(3, 14, 0))
 
     def test_install_offers_the_pocket_key_after_the_build_and_skips_the_blank_prompt(self):
         self.make_pocket()

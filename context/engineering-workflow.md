@@ -5,6 +5,7 @@
 1. **Discover and claim in Kata**: inspect ready issues (`kata ready --no-label blocked --no-label deferred --agent`), read the issue (`kata show <id>`), and claim it (`kata claim <id>`) before editing code.
 2. **Execute in an isolated worktree or checkout**: launch a Forge workspace (`Pi (Sonnet)`) or work in the bound repository checkout using `scripts/pi-local.py` or Copilot CLI.
 3. **Validate incrementally**: run targeted unit/integration tests for each change and commit coherent slices locally.
+   Script tests that need a private `local_env.STATE` or home call `test_support.private_environment(self, ...)` (`scripts/test_support.py`) instead of patching `STATE`, `HOME` and `pwd.getpwuid` by hand; it never touches the real home.
 4. **Review with a bounded delivery pass**: native `post-commit` hooks batch every 5 commits (`post_commit_batch_size = 5`) into background `roborev` jobs and `pre-push` flushes unreviewed commits. Apply the review and disposition rules below before delivery.
 5. **Run `./engineer preflight`** (`python3 scripts/workflow-gates.py preflight`) before delivery for a read-only readiness report and its `next_steps`. **Complete the Forge workspace PR and register targets**: in a Kenn Forge workspace (`AGENTS.override.md` present or `KENN_FORGE_RUNTIME_SESSION_KEY` set), edit and commit only in the workspace worktree (other repositories get a feature branch and PR, never a `main` commit), then always finish verified work by pushing the workspace branch (`git push -u origin HEAD`), creating or updating the GitHub PR (`gh pr create` / `gh pr edit`) without stopping on `finishing-a-development-branch`'s local-merge menu, and registering what Forge does not link from the branch (other-repository PRs, extra stacked PRs, worked Kata/GitHub items) via `kenn_forge_add_workspace_target` and `kenn_forge_add_workspace_kata_target` (confirming with `kenn_forge_list_workspace_targets`). This flow is pre-authorized: agents never ask to push `main` or merge a PR; they open a PR instead (outside a workspace, only after owner approval, and still as a feature branch + PR).
 6. **Close in Kata with evidence**: record test, commit, and PR evidence in Kata (`kata close <id> --reason "..."`) and update `context/status.md` when a milestone completes.
@@ -12,8 +13,7 @@
 ## Subagents vs. `roborev`
 
 - **Pi `subagent` tool (`pi-subagents`)**:
-  - Uses `defaultProvider: "usai"`, `defaultModel: "inherit"`, and `toolActivation: "eager"` across
-    `delegate`, `oracle`, `scout`, and `worker`, with `reviewer` routed to `usai/<review_model>` when a paired `review_model` is configured (and external-CLI/web builtin agents disabled).
+  - Settings and profile routing are in `context/tools.md` ("Pi and subagent configuration").
   - Background subagent runner processes (`PI_SUBAGENT_CHILD=1` / `PI_SUBAGENT_RUNNER_PID`) are isolated by `forge-workspace/` so they do not inherit `forge_workspace` delivery prompts, fire Forge session hooks, or receive the full Superpowers bootstrap.
   - When calling `subagent` with `action: "run"`, `action: "chain"`, or
     `action: "parallel"`, omit `model` or set `model: "inherit"` (or an active

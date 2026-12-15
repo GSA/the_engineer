@@ -10,6 +10,7 @@ from pathlib import Path
 import stat
 import tempfile
 import unittest
+import unittest.mock
 
 from script_loader import load_script
 
@@ -201,6 +202,20 @@ class DecisionTrailTests(unittest.TestCase):
         self.assertEqual(live.roborev_server, "http://127.0.0.1:17373")
         self.assertIn("--server", calls[0])
         self.assertEqual(calls[0][calls[0].index("--server") + 1], "http://127.0.0.1:17373")
+
+    def test_default_service_urls_follow_the_port_offset(self):
+        seen = []
+        original = trail.local_env.PORT_OFFSET
+        self.addCleanup(trail.local_env.configure_ports, original)
+        trail.local_env.configure_ports(1000)
+        with unittest.mock.patch.dict(os.environ, {}, clear=False) as env, \
+                unittest.mock.patch.object(trail, "LiveSources", side_effect=lambda *urls: seen.append(urls) or 1), \
+                unittest.mock.patch.object(trail, "build", side_effect=trail.TrailError("stop")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            env.pop("ROBOREV_API_URL", None)
+            env.pop("FORGE_API_URL", None)
+            trail.main(["--kata", "p#1", "--repo", ".", "--commits", "a..b", "--name", "n"])
+        self.assertEqual(seen, [("http://127.0.0.1:18373/api", "http://127.0.0.1:19091/api/v1")])
 
     def test_failed_review_without_disposition_is_a_gap(self):
         report = self.build(sources=FakeSources(comments={}, jobs=[{**FakeSources().data["jobs"][0], "closed": False}]))
