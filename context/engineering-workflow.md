@@ -9,7 +9,7 @@
 4. **Review with a bounded delivery pass**: native `post-commit` hooks batch every 5 commits (`post_commit_batch_size = 5`) into background `roborev` jobs and `pre-push` flushes unreviewed commits. Apply the review and disposition rules below before delivery.
 5. **Run `./engineer preflight`** (`python3 scripts/workflow-gates.py preflight`) before delivery for a read-only readiness report and its `next_steps`. **Complete the Forge workspace PR and register targets**: in a Kenn Forge workspace (`AGENTS.override.md` present or `KENN_FORGE_RUNTIME_SESSION_KEY` set), edit and commit only in the workspace worktree (other repositories get a feature branch and PR, never a `main` commit), then always finish verified work by pushing the workspace branch (`git push -u origin HEAD`), creating or updating the GitHub PR (`gh pr create` / `gh pr edit`) without stopping on `finishing-a-development-branch`'s local-merge menu, and registering what Forge does not link from the branch (other-repository PRs, extra stacked PRs, worked Kata/GitHub items) via `kenn_forge_add_workspace_target` and `kenn_forge_add_workspace_kata_target` (confirming with `kenn_forge_list_workspace_targets`). This flow is pre-authorized: agents never ask to push `main` or merge a PR; they open a PR instead (outside a workspace, only after owner approval, and still as a feature branch + PR).
    Preflight also warns on large edits to existing shared docs and on branches that need an update from `origin/main` (`context/shared-docs-check.md`).
-6. **Close in Kata with evidence**: record test, commit, and PR evidence in Kata (`kata close <id> --reason "..."`) and update `context/status.md` when a milestone completes.
+6. **Close in Kata with evidence**: record test, commit, and PR evidence in Kata (`kata close <id> --reason "..."`) and, in the owner session, update `context/status.md` when a milestone completes.
 
 ## Subagents vs. `roborev`
 
@@ -190,7 +190,20 @@ authorization.
 - Avoid negative-constraint lists (`"X is NOT Y"`, `"do NOT treat X as Y"`) that
   pollute LLM attention with out-of-scope concepts.
 - Update `context/project.md`, `context/tools.md`, and `context/status.md` in
-  place rather than prepending dated session logs.
+  place rather than prepending dated session logs. The owner session maintains
+  `context/status.md`; Forge workspaces report status in Kata and the PR.
+- Write documentation so that parallel Forge workspaces merge cleanly. Many
+  workspaces branch from the same `main`, and edits to the same lines of a
+  shared document are the most frequent cause of merge conflicts.
+  - Document a new capability in a new file named for it (`context/<topic>.md`,
+    `docs/<area>/<topic>.md`), and add at most a one-line link to it in an
+    index, in sorted position.
+  - Edit an existing shared document only where the change makes its text
+    wrong, and change only those lines. Keep all other text byte-identical:
+    same wording, order, wrapping and table layout.
+  - Keep progress, history and measurements in Kata comments and PR text.
+  - The installed coder contract (`scripts/pi-coder-contract.md`) carries the
+    same rules for every Forge-launched Pi agent.
 
 ## Kata to Forge pickup
 
