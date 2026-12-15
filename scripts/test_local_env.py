@@ -129,8 +129,6 @@ class NetworkEnvironmentTests(unittest.TestCase):
         self.assertIn(str(local_env.RUFF_BINARY.parent), env["PATH"].split(os.pathsep))
         self.assertEqual(local_env.RUFF_BINARY.name, "ruff")
         self.assertIn(f"ruff-{local_env.RUFF_VERSION}", str(local_env.RUFF_BINARY))
-        script = (Path(local_env.__file__).resolve().parent / "bootstrap-toolchains.sh").read_text()
-        self.assertIn(f"ruff_version={local_env.RUFF_VERSION}\n", script)
 
     def test_ruff_gate_opt_out_reaches_pi(self):
         with patch.dict(os.environ, {"ENGINEER_DISABLE_RUFF_GATE": "1"}):
@@ -150,10 +148,10 @@ class NetworkEnvironmentTests(unittest.TestCase):
         state = self.root / "state"
         with patch.object(local_env, "STATE", state):
             env = local_env.base_environment(roborev_executable=self.root / "bin/roborev")
-        self.assertEqual(local_env.RTK_VERSION, "1.3.0")
+        self.assertEqual(local_env.RTK_VERSION, local_env.toolchain_pins()["RTK_VERSION"])
         self.assertIn(str(local_env.RTK_BINARY.parent), env["PATH"].split(os.pathsep))
         self.assertEqual(local_env.RTK_BINARY.name, "rtk")
-        self.assertIn("rtk-1.3.0", str(local_env.RTK_BINARY))
+        self.assertIn(f"rtk-{local_env.RTK_VERSION}", str(local_env.RTK_BINARY))
         self.assertEqual(env["RTK_TELEMETRY_DISABLED"], "1")
         self.assertEqual(env["RTK_DB_PATH"], str(state / "rtk/history.db"))
         self.assertEqual(Path(env["RTK_DB_PATH"]).parent.parent, state)

@@ -53,15 +53,11 @@ CONFIGS = ("environment.json", "usai.json", "pi/settings.json", "pi/models.json"
 PI_PACKAGE = "@earendil-works/pi-coding-agent"
 PI_SUBAGENTS_PACKAGE = "pi-subagents"
 SEMVER = r"([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?)"
-# Every tracked mention of a pin; read_pins() requires all of them to agree.
+# Every tracked code mention of a pin (docs point at the code, not the version); read_pins() requires all of them to agree.
 PIN_SOURCES = {
     "pi": (
         ("scripts/local_env.py", rf'^PI_VERSION = "{SEMVER}"$'),
         ("dist/install.py", rf'^PI_VERSION = "{SEMVER}"$'),
-        ("context/tools.md", rf'PI_VERSION = "{SEMVER}"'),
-        ("docs/advanced.md", rf"Pi `{SEMVER}`"),
-        ("docs/advanced.md", rf"pi-coding-agent@{SEMVER}"),
-        ("dist/README.md", rf"Pi `{SEMVER}`"),
     ),
     "pi-subagents": (
         ("scripts/local_env.py", rf'"npm:pi-subagents@{SEMVER}"'),
@@ -633,7 +629,7 @@ def check_candidate(config, smoke):
     python = [sys.executable, "-m", "unittest", "discover", "-p", "test_*.py"]
     sh([*python, "-s", "scripts"], cwd=path, env=env, timeout=1800)
     sh([*python, "-s", "dist"], cwd=path, env=env, timeout=1800)
-    bun = path / ".local/tools/bun-1.4.4/node_modules/@oven/bun-linux-x64/bin/bun"
+    bun = path / local_env.BUN_BINARY.relative_to(local_env.RUNTIME_ROOT)
     tests = sorted(path.glob("scripts/*.test.mjs")) + sorted(path.glob("scripts/pi-extensions/**/*.test.mjs"))
     sh([bun, "test", *tests], cwd=path, env=env, timeout=900)
     if smoke:

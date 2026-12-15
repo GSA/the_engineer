@@ -35,7 +35,7 @@ DEFAULT_PORTS = {"kata": 17777, "forge": 18091, "roborev_web": 17374, "agentsvie
 KATA_DAEMON_URL = f"http://127.0.0.1:{DEFAULT_PORTS['kata']}"
 REQUIRED_FILES = (
     ".gitmodules", "scripts/bootstrap-sources.sh", "scripts/bootstrap-toolchains.sh",
-    "scripts/build.sh", "scripts/local_env.py",
+    "scripts/build.sh", "scripts/local_env.py", "scripts/toolchain.env",
 )
 TOOLS = {
     "bash": "bash",
