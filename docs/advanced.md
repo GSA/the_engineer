@@ -25,12 +25,10 @@ maintainer operations. Pinned versions: Pi `1.8.0`
 
 ## Services and ports
 
-| Service | Local URL | Systemd user unit |
-| --- | --- | --- |
-| **Forge** | http://127.0.0.1:18091/ (MCP `:18092/mcp`) | `engineer-forge.service` |
-| **Kata** | http://127.0.0.1:17777/kata | `engineer-kata.service` |
-| **roborev** | http://127.0.0.1:17374/reviews (API `:17373`) | `engineer-roborev.service` |
-| **AgentsView** | http://127.0.0.1:18080/ | `engineer-agentsview.service` |
+Dashboard URLs are in the [README](../README.md#everyday-commands); systemd
+units, versions and data paths are in
+[context/tools.md](../context/tools.md#services-and-systemd-units). API and MCP
+ports: Forge MCP `:18092/mcp`, roborev API `:17373`.
 
 Every service binds to `127.0.0.1`. Set `ENGINEER_PORT_OFFSET` (for example
 `1000`) to shift all ports at once; see
@@ -280,19 +278,9 @@ uses the configured `limits.timeout_seconds` as its time budget.
 - `python3 scripts/local_env.py accept [--repo PATH]...` — read-only check of
   pins, binaries, submodules, CLI links, MCP servers, user services, USAi
   provider, key/GitHub presence, and repo hooks (wrapped by `./engineer doctor`).
-- `python3 scripts/local_env.py verify-pi-policy [--cwd PATH]` — verifies that
-  coder Pi and roborev review Pi keep separate policies and match
-  `scripts/pi-coder-contract.md`.
-- `python3 scripts/local_env.py verify-handoff WORKSPACE_ID [--commit SHA]` —
-  verifies a Forge Kata workspace end to end across Forge, AgentsView, and
-  roborev.
-- `node scripts/verify-forge-tools.mjs PI_EXECUTABLE AGENT_DIR` — starts one
-  fresh Pi client on `AGENT_DIR/mcp.json` and lists the Kata and Forge MCP tools
-  it can call (no model request). Exit 1 names each missing tool.
-- `python3 scripts/tool-health.py` — checks Kata reachability, `.kata.toml`
-  binding, and Librarian index freshness.
-- `python3 scripts/tool-failures.py --pi DIR --copilot DIR` — summarizes the
-  most common failed tool calls across session logs (`context/tool-failures.md`).
+- `verify-pi-policy`, `verify-handoff`, `scripts/verify-forge-tools.mjs`,
+  `scripts/tool-health.py` and `scripts/tool-failures.py` are described in
+  [context/tools.md](../context/tools.md).
 
 ## Forge PR association
 
@@ -333,11 +321,10 @@ and private state in `.local/environment/rtk/history.db`.
 
 In Forge workspaces, `scripts/pi-extensions/forge-workspace/rtk.ts` rewrites
 supported Pi `bash` calls (`git`, `grep`, `ls`, `pytest`, `go test`, etc.)
-*after* publication and review-budget gates inspect the original command. On the
-13-command synthetic benchmark (`python3 scripts/eval_rtk_savings.py`), RTK
-reduces output bytes by **59.2%** while preserving every exit code and failing
-assertion (`rtk recall <id>` retrieves omitted lines; set
-`ENGINEER_DISABLE_RTK=1` to bypass).
+*after* publication and review-budget gates inspect the original command.
+`rtk recall <id>` retrieves omitted lines; set `ENGINEER_DISABLE_RTK=1` to
+bypass. Measured savings and the eval (`python3 scripts/eval_rtk_savings.py`)
+are in [context/tools.md](../context/tools.md#rtk-bash-output-compression).
 
 ## Configuration reference
 

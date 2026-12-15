@@ -31,10 +31,7 @@ corpus and upstream state outside Git:
 
 ## Corpus and target repositories
 
-Librarian is owner-only and optional today: teammate installs have no
-Librarian or corpus, and the `the-librarian` (or `<instance>-librarian`) MCP
-entry above exists only where one is bound with `configure-librarian`.
-Librarian becomes a remote MCP server with its own installer under
-`the_librarian#a4ra` (hosting in `jmga`).
-Each install registers its own repositories with `./engineer add-repo`; the
-owner's corpus and repository list stay outside this repository.
+Librarian is optional (`context/project.md`); its MCP entry above exists only
+where `configure-librarian` bound one. Each install registers its own
+repositories with `./engineer add-repo`; the owner's corpus and repository list
+stay outside this repository.

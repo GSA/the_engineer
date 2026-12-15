@@ -12,8 +12,7 @@
 ## Subagents vs. `roborev`
 
 - **Pi `subagent` tool (`pi-subagents`)**:
-  - Uses `defaultProvider: "usai"`, `defaultModel: "inherit"`, and `toolActivation: "eager"` across
-    `delegate`, `oracle`, `scout`, and `worker`, with `reviewer` routed to `usai/<review_model>` when a paired `review_model` is configured (and external-CLI/web builtin agents disabled).
+  - Settings and profile routing are in `context/tools.md` ("Pi and subagent configuration").
   - Background subagent runner processes (`PI_SUBAGENT_CHILD=1` / `PI_SUBAGENT_RUNNER_PID`) are isolated by `forge-workspace/` so they do not inherit `forge_workspace` delivery prompts, fire Forge session hooks, or receive the full Superpowers bootstrap.
   - When calling `subagent` with `action: "run"`, `action: "chain"`, or
     `action: "parallel"`, omit `model` or set `model: "inherit"` (or an active
