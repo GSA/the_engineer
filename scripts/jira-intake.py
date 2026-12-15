@@ -36,6 +36,13 @@ KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]+-[0-9]+$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 RECEIPT_ID_RE = re.compile(r"^rcpt-[0-9a-f]{24}$")
 COLLECTOR_RECEIPT_SCHEMAS = {"collector.receipt/v1", "collector.jira-ticket/v1"}
+# intake.toml [ticket] header fields kept in step with source.json provenance,
+# as (toml key, provenance key). The first is always present; the rest are optional.
+TICKET_HEADER_FIELDS = (
+    ("source_sha256", "sha256"),
+    ("upstream_version", "upstream_version"),
+    ("collector_receipt_id", "collector_receipt_id"),
+)
 MATERIAL_TICKET_FIELDS = (
     "summary",
     "type",
@@ -484,11 +491,11 @@ def draft_toml(ticket, digest, provenance=None):
         criteria = _comment(original)
     else:
         criteria = "#   (export has no Acceptance Criteria field; the description is the original requirement text)"
-    extra_ticket_lines = ""
-    if provenance.get("upstream_version"):
-        extra_ticket_lines += f"upstream_version = {_toml_str(provenance['upstream_version'])}\n"
-    if provenance.get("collector_receipt_id"):
-        extra_ticket_lines += f"collector_receipt_id = {_toml_str(provenance['collector_receipt_id'])}\n"
+    extra_ticket_lines = "".join(
+        f"{toml_key} = {_toml_str(provenance[prov_key])}\n"
+        for toml_key, prov_key in TICKET_HEADER_FIELDS[1:]
+        if provenance.get(prov_key)
+    )
     comments_block = ""
     if ticket.get("comments"):
         rendered_comments = "\n".join(
@@ -614,6 +621,17 @@ def _build_collector_source(ticket, receipt, ticket_bytes, receipt_bytes, access
     }
 
 
+def _load_collector_input(bundle, bucket, *, key=None, receipt_id=None, access_path=None):
+    """Load a Collector bundle or bucket receipt; return the loaded files plus the access path."""
+    if bundle:
+        loaded = load_collector_bundle(bundle)
+        label = "collector bundle"
+    else:
+        loaded = load_collector_bucket(bucket, key=key, receipt_id=receipt_id)
+        label = "collector bucket"
+    return (*loaded, access_path or f"{label} ({loaded[1]['receipt_id']})")
+
+
 def cmd_init(args):
     sources_chosen = sum(bool(x) for x in (args.export, args.collector_bundle, args.collector_bucket))
     if sources_chosen != 1:
@@ -652,16 +670,14 @@ def cmd_init(args):
         print(f"next: add attributed tasks to {ticket_dir / 'intake.toml'}")
         return 0
 
-    if args.collector_bundle:
-        ticket, receipt, ticket_bytes, receipt_bytes, md_bytes = load_collector_bundle(args.collector_bundle)
-        access_path = args.access_path or f"collector bundle ({receipt['receipt_id']})"
-        bucket_dir = None
-    else:
-        ticket, receipt, ticket_bytes, receipt_bytes, md_bytes = load_collector_bucket(
-            args.collector_bucket, key=args.key, receipt_id=args.receipt
-        )
-        access_path = args.access_path or f"collector bucket ({receipt['receipt_id']})"
-        bucket_dir = args.collector_bucket
+    ticket, receipt, ticket_bytes, receipt_bytes, md_bytes, access_path = _load_collector_input(
+        args.collector_bundle,
+        args.collector_bucket,
+        key=args.key,
+        receipt_id=args.receipt,
+        access_path=args.access_path,
+    )
+    bucket_dir = None if args.collector_bundle else args.collector_bucket
 
     ticket_dir = base / ticket["key"]
     if ticket_dir.exists():
@@ -848,25 +864,11 @@ def _sync_intake_toml_ticket_header(intake_path, new_source):
     """Update [ticket] provenance fields in intake.toml when a refresh requires no re-approval."""
     text = intake_path.read_text()
     prov = new_source["provenance"]
-    text = re.sub(
-        r'(?m)^source_sha256\s*=\s*"[^"]*"$',
-        f"source_sha256 = {_toml_str(prov['sha256'])}",
-        text,
-        count=1,
-    )
-    if prov.get("upstream_version"):
-        if re.search(r'(?m)^upstream_version\s*=\s*"[^"]*"$', text):
+    for toml_key, prov_key in TICKET_HEADER_FIELDS:
+        if prov.get(prov_key):
             text = re.sub(
-                r'(?m)^upstream_version\s*=\s*"[^"]*"$',
-                f"upstream_version = {_toml_str(prov['upstream_version'])}",
-                text,
-                count=1,
-            )
-    if prov.get("collector_receipt_id"):
-        if re.search(r'(?m)^collector_receipt_id\s*=\s*"[^"]*"$', text):
-            text = re.sub(
-                r'(?m)^collector_receipt_id\s*=\s*"[^"]*"$',
-                f"collector_receipt_id = {_toml_str(prov['collector_receipt_id'])}",
+                rf'(?m)^{toml_key}\s*=\s*"[^"]*"$',
+                lambda _match, k=toml_key, v=prov[prov_key]: f"{k} = {_toml_str(v)}",
                 text,
                 count=1,
             )
@@ -901,16 +903,15 @@ def cmd_refresh(args):
         raise IntakeError("specify at most one of --collector-bundle or --collector-bucket")
 
     bucket_dir = args.collector_bucket or old_source["provenance"].get("collector_bucket")
-    if args.collector_bundle:
-        new_ticket, new_receipt, ticket_bytes, receipt_bytes, md_bytes = load_collector_bundle(args.collector_bundle)
-        access_path = args.access_path or f"collector bundle ({new_receipt['receipt_id']})"
-    elif bucket_dir:
-        new_ticket, new_receipt, ticket_bytes, receipt_bytes, md_bytes = load_collector_bucket(
-            bucket_dir, key=key, receipt_id=args.receipt
-        )
-        access_path = args.access_path or f"collector bucket ({new_receipt['receipt_id']})"
-    else:
+    if not (args.collector_bundle or bucket_dir):
         raise IntakeError("refresh requires --collector-bundle <dir> or --collector-bucket <dir>")
+    new_ticket, new_receipt, ticket_bytes, receipt_bytes, md_bytes, access_path = _load_collector_input(
+        args.collector_bundle,
+        bucket_dir,
+        key=key,
+        receipt_id=args.receipt,
+        access_path=args.access_path,
+    )
 
     if new_ticket["key"] != key:
         raise IntakeError(f"refresh candidate key {new_ticket['key']!r} does not match {key!r}")
@@ -1299,58 +1300,40 @@ def cmd_record(args):
 
     for task in all_tasks:
         tid = task["id"]
-        if tid in recorded:
-            ref = recorded[tid]
+        ref = recorded.get(tid)
+        if ref is not None:
             prev_stamp = task_provenance.get(tid)
-            if prev_stamp is not None and prev_stamp != current_stamp:
-                commands = [["kata", "meta", "set", ref, k, v] for k, v in jira_meta(task, source).items()]
-                if not args.apply:
-                    for argv in commands:
-                        print(shlex.join(argv))
-                    continue
-                for argv in commands:
-                    result = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-                    if result.returncode != 0:
-                        print(f"error: {tid}: {shlex.join(argv[:3])} failed: {result.stderr.strip()}", file=sys.stderr)
-                        return 1
-                task_provenance[tid] = dict(current_stamp)
-                _save_recorded_log(log_path, source, recorded, task_provenance, all_tasks, log)
-                print(f"{tid}: updated metadata on {ref}")
-            else:
+            if prev_stamp is None or prev_stamp == current_stamp:
                 print(f"{tid}: already recorded as {ref}")
-            continue
-        if task.get("adopt"):
+                continue
+            commands = [["kata", "meta", "set", ref, k, v] for k, v in jira_meta(task, source).items()]
+            verb = "updated metadata on"
+        elif task.get("adopt"):
+            ref = task["adopt"]
             deps = [recorded.get(dep, f"<{dep}>") for dep in task.get("depends_on", [])]
             body_path = write_body(path, task, intake, source, deps)
             commands = adopt_commands(task, source, body_path, deps)
-            if not args.apply:
-                for argv in commands:
-                    print(shlex.join(argv))
-                continue
-            for argv in commands:
-                result = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-                if result.returncode != 0:
-                    print(f"error: {tid}: {shlex.join(argv[:3])} failed: {result.stderr.strip()}", file=sys.stderr)
-                    return 1
-            recorded[tid] = task["adopt"]
-            task_provenance[tid] = dict(current_stamp)
-            _save_recorded_log(log_path, source, recorded, task_provenance, all_tasks, log)
-            print(f"{tid}: adopted {task['adopt']}")
-            continue
-        body_path = write_body(path, task, intake, source)
-        argv = create_args(task, source, recorded, body_path)
+            verb = "adopted"
+        else:
+            body_path = write_body(path, task, intake, source)
+            commands = [create_args(task, source, recorded, body_path)]
+            verb = "created"
         if not args.apply:
-            print(shlex.join(argv))
+            for argv in commands:
+                print(shlex.join(argv))
             continue
-        result = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if result.returncode != 0:
-            print(f"error: {tid}: kata create failed: {result.stderr.strip()}", file=sys.stderr)
-            return 1
-        short_id = json.loads(result.stdout)["issue"]["short_id"]
-        recorded[tid] = f"{task['project']}#{short_id}"
+        for argv in commands:
+            result = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            if result.returncode != 0:
+                label = "kata create" if argv[1] == "create" else shlex.join(argv[:3])
+                print(f"error: {tid}: {label} failed: {result.stderr.strip()}", file=sys.stderr)
+                return 1
+        if verb == "created":
+            ref = f"{task['project']}#{json.loads(result.stdout)['issue']['short_id']}"
+        recorded[tid] = ref
         task_provenance[tid] = dict(current_stamp)
         _save_recorded_log(log_path, source, recorded, task_provenance, all_tasks, log)
-        print(f"{tid}: created {recorded[tid]}")
+        print(f"{tid}: {verb} {ref}")
     if not args.apply:
         print("# dry run: rerun with --apply to create these tasks", file=sys.stderr)
     return 0
