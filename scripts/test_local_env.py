@@ -240,7 +240,13 @@ class SingleHomeTests(unittest.TestCase):
 
     def test_default_models_and_url_have_one_home(self):
         self.assertEqual(local_env.USAI_BASE_URL, "https://api.gsa.usai.gov/api/v1")
-        self.assertEqual(local_env.forge_profile_model({"model": None}), local_env.DEFAULT_CODER_MODEL)
+        with tempfile.TemporaryDirectory(dir=local_state.state_parent()) as directory:
+            state = Path(directory) / "environment"
+            with patch.object(local_env, "STATE", state):
+                local_env.private_dir(state)
+                self.assertEqual(local_env.forge_profile_model({"model": None}), local_env.DEFAULT_CODER_MODEL)
+                local_env.json_write(state / "usai.json", {"model": "saved-model"})
+                self.assertEqual(local_env.forge_profile_model({"model": None}), "saved-model")
         self.assertEqual({profile["model"] for profile in local_env.FORGE_PI_PROFILES} - {None},
                          {local_env.ARGON_MODEL})
 
