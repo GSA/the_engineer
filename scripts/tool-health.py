@@ -25,15 +25,20 @@ import urllib.request
 INDEX_TIMEOUT = 60
 
 
+def load_local_env():
+    spec = importlib.util.spec_from_file_location("local_env", Path(__file__).with_name("local_env.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def environment_defaults():
     """(Kata URL, Pi mcp.json) of this checkout, honouring the saved port offset.
 
     Reuses local_env so a plain invocation outside the Pi launcher checks the
     managed runtime rather than ~/.pi/agent or the default ports.
     """
-    spec = importlib.util.spec_from_file_location("local_env", Path(__file__).with_name("local_env.py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = load_local_env()
     agent_dir = os.environ.get("PI_CODING_AGENT_DIR") or str(module.STATE / "pi")
     return os.environ.get("KATA_SERVER") or module.KATA_URL, Path(agent_dir) / "mcp.json"
 
@@ -132,17 +137,6 @@ def manifest_args(index):
     return ["--manifest", index["manifest"]] if index.get("manifest") else []
 
 
-LIBRARIAN_MCP_SERVER = "the-librarian"
-LIBRARIAN_COMMANDS = ("librarian-mcp", "qualified-context-mcp")
-
-
-def is_librarian_server(name, server):
-    if not isinstance(server, dict):
-        return False
-    command = Path(str(server.get("command", ""))).name
-    return name == LIBRARIAN_MCP_SERVER or str(name).endswith("-librarian") or command in LIBRARIAN_COMMANDS
-
-
 def check_index(index):
     if not index:
         return result("index", True, "no Librarian index configured (pi/mcp.json has no Librarian MCP server)", skipped=True)
@@ -172,9 +166,11 @@ def index_from_mcp(path):
     """Index settings of the bound Librarian server in a Pi mcp.json, if any."""
     try:
         servers = json.loads(Path(path).read_text())["mcpServers"]
-        server = servers.get(LIBRARIAN_MCP_SERVER)
+        local_env = load_local_env()
+        server = servers.get(local_env.LIBRARIAN_MCP_SERVER)
         if not isinstance(server, dict):
-            server = next((entry for name, entry in servers.items() if is_librarian_server(name, entry)), None)
+            server = next((entry for name, entry in servers.items()
+                           if local_env.is_librarian_mcp_entry(name, entry)), None)
         args = server["args"]
         return {"python": str(Path(server["command"]).parent / "python"),
                 "root": args[args.index("--root") + 1],

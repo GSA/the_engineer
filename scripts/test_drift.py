@@ -16,6 +16,15 @@ def quoted_constant(source, name):
     return match.group(1) if match else None
 
 
+class ExtensionConstantsTests(unittest.TestCase):
+    """The TypeScript extension cannot import local_env, so its one constants file must match it."""
+
+    def test_extension_constants_match_local_env(self):
+        source = (EXTENSION / "constants.ts").read_text()
+        self.assertEqual(quoted_constant(source, "USAI_DEFAULT_BASE_URL"), local_env.USAI_BASE_URL)
+        self.assertEqual(quoted_constant(source, "ARGON_MODEL"), local_env.ARGON_MODEL)
+
+
 @unittest.skipUnless((SUPERPOWERS / "skills").is_dir(), "superpowers submodule not checked out")
 # Resolve against the checkout holding these tests, not the live runtime root, so
 # upgrade candidates are compared with their own pinned Superpowers.

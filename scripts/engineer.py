@@ -25,18 +25,12 @@ ROOT = local_env.ROOT
 HOME = Path.home()
 LOCAL = local_env.RUNTIME_ROOT / ".local"
 MANIFEST_SCHEMA = "engineer.install-manifest/v1"
-SERVICES = ("kata", "agentsview", "roborev", "forge")
-# Without the developer tools (Forge, Kata, roborev) only the AgentsView usage dashboard runs.
-BASIC_SERVICES = ("agentsview",)
 ADD_DEV_TOOLS = "./engineer install --dev-tools yes"
-USAI_BASE_URL = "https://api.gsa.usai.gov/api/v1"
-DEFAULT_CODER = "claude-sonnet-5.5"
-DEFAULT_REVIEWER = "gpt-6.1-sol-latest-guardrails-defaultv2"
 PURGE_PHRASE = "delete my data"
 # Pocket Engineer (GSA/pocket-engineer) names, kept in one place so a rename touches one line.
 # Its Linux installer keeps files in ~/.local/share/<name> and ~/.config/<name>.
 POCKET_NAMES = ("pocket-engineer", "simple-engineer")
-POCKET_KEY_FILE = "usai-api-key"
+POCKET_KEY_FILE = local_env.USAI_KEY_FILE
 MIN_PYTHON = (3, 14)
 WSL_GUIDE = "docs/try-in-a-second-wsl-distro.md"
 run = subprocess.run
@@ -69,7 +63,7 @@ def save_manifest(record):
 
 
 def chosen_services(choices):
-    return SERVICES if choices.get("dev_tools", True) else BASIC_SERVICES
+    return local_env.SERVICES if choices.get("dev_tools", True) else local_env.BASIC_SERVICES
 
 
 def dev_tools_chosen(record=None):
@@ -78,7 +72,7 @@ def dev_tools_chosen(record=None):
 
 
 def unit_names(services):
-    return [f"{local_env.UNIT_PREFIX}-{name}.service" for name in services]
+    return [local_env.unit_name(name) for name in services]
 
 
 def units():
@@ -306,8 +300,8 @@ def install(args):
     if not choices["dev_tools"]:
         command.append("--without-dev-tools")
     if not (local_env.STATE / "usai.json").exists():
-        command += ["--usai-base-url", USAI_BASE_URL, "--usai-model", DEFAULT_CODER,
-                    "--usai-review-model", DEFAULT_REVIEWER]
+        command += ["--usai-base-url", local_env.USAI_BASE_URL, "--usai-model", local_env.DEFAULT_CODER_MODEL,
+                    "--usai-review-model", local_env.DEFAULT_REVIEWER_MODEL]
     if run(command, cwd=ROOT, env=child_env()).returncode != 0:
         raise RuntimeError("the build or service setup stopped; read the message above, fix it, "
                            "then run ./engineer install again (it picks up where it left off)")
@@ -317,7 +311,7 @@ def install(args):
         ROOT, pi=choices["pi_command"], copilot=choices["copilot_command"]), HOME)
     print("\nStep 3 of 4: your USAi key and GitHub sign-in...")
     interactive = sys.stdin.isatty() and not args.yes
-    if not (local_env.STATE / "secrets/usai-api-key").exists():
+    if not local_env.usai_key_path().exists():
         if interactive:
             if not reuse_pocket_key(ask):
                 save_key(ask)
@@ -388,8 +382,7 @@ def store_key(key, ask, interactive):
         print("Could not reach USAi to check the key (are you on the network or VPN?).")
         if not interactive or not ask("Save the key anyway and check it later?", False):
             raise RuntimeError("Nothing was saved. Connect to the network, then run ./engineer key again.") from None
-    local_env.private_dir(local_env.STATE / "secrets")
-    local_env.private_write(local_env.STATE / "secrets/usai-api-key", key + "\n", replace=True)
+    local_env.save_key(key)
     if models:
         local_env.save_usai_catalog(base_url, models, catalog["model_limits"])
         print(f"USAi accepted the key ({len(models)} models available). It is saved privately and was not displayed.")
@@ -496,13 +489,7 @@ def doctor(args=None):
 def dashboard_links(dev_tools=None):
     """The web UIs this install runs, as (key, name, url); the one list that text and shortcuts share."""
     dev_tools = dev_tools_chosen() if dev_tools is None else dev_tools
-    agentsview = ("agentsview", "AgentsView", f"http://127.0.0.1:{local_env.AGENTSVIEW_PORT}/")
-    if not dev_tools:
-        return [agentsview]
-    return [("forge", "Forge", f"http://127.0.0.1:{local_env.FORGE_PORT}/"),
-            ("kata", "Kata", f"{local_env.KATA_URL}/kata"),
-            ("roborev", "roborev", f"http://127.0.0.1:{local_env.ROBOREV_WEB_PORT}/reviews"),
-            agentsview]
+    return local_env.dashboard_links(local_env.SERVICES if dev_tools else local_env.BASIC_SERVICES)
 
 
 def dashboards():

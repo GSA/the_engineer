@@ -1,10 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { ARGON_MODEL } from "./constants.ts";
+
 export const RUNTIME_KEY_LOOKUP_COOLDOWN_MS = 5000;
 // Forge launches pi-argon as pi-local.py --model gemini-4-argon; the launch
 // arguments are the only per-session signal when the env key is missing.
-const PI_ARGON_MODEL = "gemini-4-argon";
 export const FORGE_HOOK_SOURCE = "kenn-forge-agent-activity";
 export const FORGE_HOOK_TIMEOUT_MS = 1500;
 // Pi session_start and session_shutdown reasons in Forge's hook vocabulary.
@@ -26,7 +27,7 @@ export function ownForgeTargetKey(): string {
 	for (let i = 0; i < args.length; i++) {
 		const model = args[i] === "--model" ? args[i + 1] : args[i].startsWith("--model=") ? args[i].slice(8) : undefined;
 		if (model !== undefined) {
-			return model.trim() === PI_ARGON_MODEL ? "pi-argon" : DEFAULT_FORGE_TARGET_KEY;
+			return model.trim() === ARGON_MODEL ? "pi-argon" : DEFAULT_FORGE_TARGET_KEY;
 		}
 	}
 	return DEFAULT_FORGE_TARGET_KEY;

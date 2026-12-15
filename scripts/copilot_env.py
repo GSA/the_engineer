@@ -8,19 +8,18 @@ environment variable, argument or file under COPILOT_HOME. The user's own
 
 import json
 import os
-from pathlib import Path
 import shutil
 import sys
 
 import host_setup
 import local_env
 
-DEFAULT_COPILOT_MODEL = "claude-sonnet-5.5"
+DEFAULT_COPILOT_MODEL = local_env.DEFAULT_CODER_MODEL
 # Verified 2026-11-13 with Copilot CLI 1.0.111: Claude models complete tool calls
 # through USAi's OpenAI-compatible API; GPT Sol returns 422 and Gemini rejects
 # Copilot's tool schema.
 SUPPORTED_FAMILIES = ("claude",)
-TOOLS_BIN = Path.home() / ".local/engineer/npm/bin"
+TOOLS_BIN = host_setup.prefix() / "npm/bin"
 INHERITED_SECRETS = ("COPILOT_PROVIDER_API_KEY", "COPILOT_PROVIDER_BEARER_TOKEN",
                      "COPILOT_PROVIDER_HEADERS", "COPILOT_PROVIDERS_CONFIG")
 
@@ -57,20 +56,10 @@ def copilot_model():
 def mcp_servers():
     if not local_env.dev_tools_installed():
         return {}
-    return {
-        "kata": {
-            "type": "local",
-            "command": str(local_env.RUNTIME_ROOT / "kata/kata"),
-            "args": ["mcp", "serve"],
-            "env": {"KATA_SERVER": local_env.KATA_URL},
-            "tools": ["*"],
-        },
-        "kenn-forge": {
-            "type": "http",
-            "url": f"http://127.0.0.1:{local_env.FORGE_MCP_PORT}/mcp",
-            "tools": ["*"],
-        },
-    }
+    return local_env.dev_tool_mcp_servers({
+        local_env.KATA_MCP_SERVER: {"type": "local", "tools": ["*"]},
+        local_env.FORGE_MCP_SERVER: {"tools": ["*"]},
+    })
 
 
 def configure_copilot(model=None):

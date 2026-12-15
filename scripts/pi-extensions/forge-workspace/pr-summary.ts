@@ -3,13 +3,13 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { ARGON_MODEL, USAI_DEFAULT_BASE_URL } from "./constants.ts";
 import { tryExec } from "./exec.ts";
 import { prFromOutput } from "./forge-api.ts";
 import { PR_DESCRIPTION_GUIDANCE } from "./prompts.ts";
 
-const GEMINI_SUMMARY_MODEL = process.env.KENN_FORGE_PR_SUMMARY_MODEL?.trim() || "gemini-4-argon";
+const GEMINI_SUMMARY_MODEL = process.env.KENN_FORGE_PR_SUMMARY_MODEL?.trim() || ARGON_MODEL;
 const GEMINI_SUMMARY_TIMEOUT_MS = 15000;
-const USAI_DEFAULT_BASE_URL = "https://api.gsa.usai.gov/api/v1";
 
 function readUsaiBaseUrl(): string {
 	const piDir = process.env.PI_CODING_AGENT_DIR?.trim();
