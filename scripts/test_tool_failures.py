@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """Tests for tool-failures.py using synthetic session files."""
 
-import importlib.util
 import json
 from pathlib import Path
 import tempfile
 import unittest
 
+from script_loader import load_script
+
 HERE = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location("tool_failures", HERE / "tool-failures.py")
-tf = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(tf)
+tf = load_script("tool-failures.py")
 
 
 def pi_lines(*calls):

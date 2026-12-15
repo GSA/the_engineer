@@ -40,6 +40,7 @@ import threading
 import urllib.parse
 import urllib.request
 
+import private_io
 
 SCHEMA = "engineer.demo-capture/v1"
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -112,15 +113,7 @@ def parse_steps(raw_steps):
 
 def ensure_private(directory):
     """Refuse a destination that Git would track."""
-    probe = Path(directory)
-    while not probe.exists():
-        probe = probe.parent
-    result = subprocess.run(
-        ["git", "-C", str(probe), "check-ignore", "-q", "--no-index", str(directory)],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    if result.returncode == 1:
+    if private_io.git_would_track(directory):
         raise CaptureError(
             f"{directory} is inside a Git checkout and not ignored by Git; "
             "use the default <repo>/.local/demos/ or add an ignore rule"
@@ -264,10 +257,11 @@ def bundle_dir(out_root, task, commit):
 
 def write_manifest(bundle, manifest, replace=False):
     path = bundle / "manifest.json"
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | (os.O_TRUNC if replace else os.O_EXCL), 0o600)
-    with os.fdopen(fd, "w") as handle:
-        json.dump(manifest, handle, indent=2)
-        handle.write("\n")
+    text = json.dumps(manifest, indent=2) + "\n"
+    if replace:
+        private_io.atomic_write(path, text)
+    else:
+        private_io.write_exclusive(path, text)
     return path
 
 
@@ -654,12 +648,6 @@ def run_evidence_command(command, cwd, env, timeout):
     return proc.returncode, proc.stdout, proc.stderr
 
 
-def write_private(path, text):
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as handle:
-        handle.write(text)
-
-
 def evidence(args):
     """Record test data, an exact reproduction command and its output (before/after)."""
     sources = [Path(item).resolve() for item in args.data]
@@ -703,14 +691,14 @@ def evidence(args):
         record = {"label": label, "ref": ref or "HEAD", "commit": commit, "exit_code": code}
         for stream, text in (("stdout", out), ("stderr", err)):
             path = bundle / f"{label}.{stream}.txt"
-            write_private(path, text)
+            private_io.write_exclusive(path, text)
             artifacts.append(describe(bundle, path, "output"))
             record[stream] = path.name
         runs.append(record)
     manifest["capture"] = {"command": args.test_command, "data": data, "runs": runs,
                            "data_env": "EVIDENCE_DATA (first file), EVIDENCE_DATA_FILES (all)"}
     note = bundle / "evidence.md"
-    write_private(note, evidence_note(manifest, bundle))
+    private_io.write_exclusive(note, evidence_note(manifest, bundle))
     artifacts.append(describe(bundle, note, "note"))
     manifest["artifacts"] = artifacts
     write_manifest(bundle, manifest)

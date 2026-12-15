@@ -312,6 +312,7 @@ evidence.
   bash scripts/bootstrap-toolchains.sh
   bash scripts/build.sh agentsview kata
   ```
+- Shared `scripts/` helpers: `private_io.py` (0600 `write_exclusive` for create-only, `atomic_write` for same-directory replace or `replace=False` link, `git_would_track`) and `script_loader.load_script("tool-health.py")` for hyphenated scripts, loaded once and cached. Underscore modules (`local_env`, `preflight`, `private_io`) are plain imports. `local_env.agentsview_config_lock(path, command)` holds the AgentsView `config.toml.lock` for every config edit. `src/engineer_context/storage.py` keeps its own writer because the installed package cannot import `scripts/`.
 - Engineer unit tests and lint: `dist/README.md` ("Maintainer checks"); CI (`.github/workflows/ci.yml`) runs them, including the context suite below.
 - Task-bound evidence consumer (private venv with `engineer-task-context` installed):
   ```sh

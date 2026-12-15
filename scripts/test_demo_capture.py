@@ -2,7 +2,6 @@
 """Tests for demo-capture.py using only synthetic loopback pages."""
 
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -13,11 +12,11 @@ import tempfile
 import unittest
 
 
+from script_loader import load_script
+
 HERE = Path(__file__).resolve().parent
 MODULE_PATH = HERE / "demo-capture.py"
-spec = importlib.util.spec_from_file_location("demo_capture", MODULE_PATH)
-demo = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(demo)
+demo = load_script("demo-capture.py")
 
 
 def run_main(*args):

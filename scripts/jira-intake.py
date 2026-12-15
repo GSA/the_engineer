@@ -18,7 +18,6 @@ import difflib
 import hashlib
 from html.parser import HTMLParser
 import json
-import os
 from pathlib import Path
 import re
 import shlex
@@ -29,6 +28,7 @@ import tempfile
 import tomllib
 import xml.etree.ElementTree as ET
 
+import private_io
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DIR = REPO_ROOT / ".local" / "jira-intake"
@@ -464,15 +464,7 @@ def load_collector_bucket(bucket_dir, *, key=None, receipt_id=None):
 
 def ensure_private(directory):
     """Refuse a destination that Git would track; restricted text stays private."""
-    probe = directory
-    while not probe.exists():
-        probe = probe.parent
-    result = subprocess.run(
-        ["git", "-C", str(probe), "check-ignore", "-q", "--no-index", str(directory)],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    if result.returncode == 1:
+    if private_io.git_would_track(directory):
         raise IntakeError(f"{directory} is inside a Git checkout and not ignored by Git")
 
 
@@ -565,25 +557,6 @@ source_sha256 = {_toml_str(digest)}
 """
 
 
-def _write_private(path, data):
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "wb") as handle:
-        handle.write(data)
-
-
-def _replace_private(path, data):
-    path = Path(path)
-    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink(missing_ok=True)
-
-
 def _build_collector_source(ticket, receipt, ticket_bytes, receipt_bytes, access_path, bucket_dir=None):
     digest = sha256(ticket_bytes)
     origin = receipt["origin"]
@@ -662,10 +635,10 @@ def cmd_init(args):
                 "retained_at": _utc_now(),
             },
         }
-        _write_private(ticket_dir / "source.xml", data)
-        _write_private(ticket_dir / "source.md", render_ticket_markdown(ticket).encode("utf-8"))
-        _write_private(ticket_dir / "source.json", (json.dumps(source, indent=2, ensure_ascii=False) + "\n").encode())
-        _write_private(ticket_dir / "intake.toml", draft_toml(ticket, digest).encode())
+        private_io.write_exclusive(ticket_dir / "source.xml", data)
+        private_io.write_exclusive(ticket_dir / "source.md", render_ticket_markdown(ticket).encode("utf-8"))
+        private_io.write_exclusive(ticket_dir / "source.json", (json.dumps(source, indent=2, ensure_ascii=False) + "\n").encode())
+        private_io.write_exclusive(ticket_dir / "intake.toml", draft_toml(ticket, digest).encode())
         print(f"{ticket['key']}: retained in {ticket_dir}")
         print(f"next: add attributed tasks to {ticket_dir / 'intake.toml'}")
         return 0
@@ -687,11 +660,11 @@ def cmd_init(args):
         ticket, receipt, ticket_bytes, receipt_bytes, access_path, bucket_dir=bucket_dir
     )
     digest = source["provenance"]["sha256"]
-    _write_private(ticket_dir / "ticket.json", ticket_bytes)
-    _write_private(ticket_dir / "collector-receipt.json", receipt_bytes)
-    _write_private(ticket_dir / "source.md", md_bytes)
-    _write_private(ticket_dir / "source.json", (json.dumps(source, indent=2, ensure_ascii=False) + "\n").encode())
-    _write_private(
+    private_io.write_exclusive(ticket_dir / "ticket.json", ticket_bytes)
+    private_io.write_exclusive(ticket_dir / "collector-receipt.json", receipt_bytes)
+    private_io.write_exclusive(ticket_dir / "source.md", md_bytes)
+    private_io.write_exclusive(ticket_dir / "source.json", (json.dumps(source, indent=2, ensure_ascii=False) + "\n").encode())
+    private_io.write_exclusive(
         ticket_dir / "intake.toml", draft_toml(ticket, digest, provenance=source["provenance"]).encode()
     )
     print(f"{ticket['key']}: retained in {ticket_dir} (receipt {receipt['receipt_id']})")
@@ -872,7 +845,7 @@ def _sync_intake_toml_ticket_header(intake_path, new_source):
                 text,
                 count=1,
             )
-    _replace_private(intake_path, text.encode("utf-8"))
+    private_io.atomic_write(intake_path, text.encode("utf-8"))
 
 
 def _intake_matches_provenance(intake_ticket, prov):
@@ -962,14 +935,14 @@ def cmd_refresh(args):
         if k not in ("field_diffs", "added_comments_detail", "modified_comments_detail", "removed_comments_detail")
     }
 
-    _replace_private(ticket_dir / "ticket.json", ticket_bytes)
-    _replace_private(ticket_dir / "collector-receipt.json", receipt_bytes)
-    _replace_private(ticket_dir / "source.md", md_bytes)
-    _replace_private(ticket_dir / "refresh-diff.md", diff_md.encode("utf-8"))
-    _replace_private(
+    private_io.atomic_write(ticket_dir / "ticket.json", ticket_bytes)
+    private_io.atomic_write(ticket_dir / "collector-receipt.json", receipt_bytes)
+    private_io.atomic_write(ticket_dir / "source.md", md_bytes)
+    private_io.atomic_write(ticket_dir / "refresh-diff.md", diff_md.encode("utf-8"))
+    private_io.atomic_write(
         ticket_dir / "refresh.json", (json.dumps(new_source["refresh"], indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     )
-    _replace_private(
+    private_io.atomic_write(
         source_path, (json.dumps(new_source, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     )
 
@@ -1178,9 +1151,7 @@ def write_body(path, task, intake, source, blocked_by=()):
     body_dir = path.parent / "bodies"
     body_dir.mkdir(mode=0o700, exist_ok=True)
     body_path = body_dir / f"{task['id']}.md"
-    fd = os.open(body_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as handle:
-        handle.write(task_body(task, intake, source, blocked_by))
+    private_io.atomic_write(body_path, task_body(task, intake, source, blocked_by))
     return body_path
 
 

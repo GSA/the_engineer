@@ -7,7 +7,6 @@ called. Reached through `scripts/workflow-gates.py preflight` and
 `./engineer preflight`.
 """
 
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -16,6 +15,9 @@ import subprocess
 import sys
 import urllib.parse
 
+import local_env
+from script_loader import load_script
+
 HERE = Path(__file__).resolve().parent
 SCHEMA = "engineer.preflight/v1"
 PROTECTED_BRANCHES = ("main", "master")
@@ -23,13 +25,6 @@ BASE_FALLBACKS = ("origin/main", "main")
 BUDGET_FILE = "forge-roborev-budget.json"
 COMMAND_TIMEOUT = 30
 STATUS_ORDER = {"fail": 0, "warn": 1, "pass": 2, "skip": 3}
-
-
-def _load(name, filename):
-    spec = importlib.util.spec_from_file_location(name, HERE / filename)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def _run(argv, cwd, timeout=COMMAND_TIMEOUT):
@@ -62,7 +57,6 @@ class Probes:
         Reads the running daemon's jobs API directly: the roborev CLI starts or
         restarts a daemon when none answers, which a read-only check must not do.
         """
-        local_env = _load("local_env", "local_env.py")
         query = {"branch": branch, "limit": 200}
         jobs = []
         while True:
@@ -82,7 +76,7 @@ class Probes:
 
     def kata_health(self, repo):
         """(daemon result, project result) from tool-health.py, without the Librarian index."""
-        health = _load("tool_health", "tool-health.py")
+        health = load_script("tool-health.py")
         server, _ = health.environment_defaults()
         server = server.rstrip("/")
         daemon = health.check_daemon(server)
@@ -91,7 +85,7 @@ class Probes:
         return daemon, health.check_project(server, Path(repo), None)
 
     def forge_get(self, path):
-        return _load("local_env", "local_env.py").handoff_get("forge", path)
+        return local_env.handoff_get("forge", path)
 
 
 def resolve_base(repo, requested):
@@ -186,7 +180,7 @@ def check_evidence(repo, base, task, ref):
     if base is None:
         return check("change-evidence", "skip", "no base to classify against")
     try:
-        report = _load("demo_capture", "demo-capture.py").classify(repo, base)
+        report = load_script("demo-capture.py").classify(repo, base)
     except Exception as error:  # CaptureError and git failures
         return check("change-evidence", "warn", f"cannot classify the diff: {error}")
     groups = ", ".join(f"{name} {len(paths)}" for name, paths in report["changes"].items() if paths) or "no changes"

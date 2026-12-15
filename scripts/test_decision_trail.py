@@ -3,7 +3,6 @@
 
 import contextlib
 import hashlib
-import importlib.util
 import io
 import json
 import os
@@ -13,10 +12,10 @@ import tempfile
 import unittest
 import unittest.mock
 
+from script_loader import load_script
+
 HERE = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location("decision_trail", HERE / "decision-trail.py")
-trail = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(trail)
+trail = load_script("decision-trail.py")
 
 BODY = "SYNTHETIC-DOCUMENT-BODY-MUST-NOT-APPEAR"
 HEAD = "a" * 40

@@ -12,7 +12,6 @@ Exit 0 when no check failed (skipped checks do not fail), 1 otherwise.
 """
 
 import argparse
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -22,14 +21,9 @@ import tomllib
 import urllib.error
 import urllib.request
 
+import local_env
+
 INDEX_TIMEOUT = 60
-
-
-def load_local_env():
-    spec = importlib.util.spec_from_file_location("local_env", Path(__file__).with_name("local_env.py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def environment_defaults():
@@ -38,9 +32,8 @@ def environment_defaults():
     Reuses local_env so a plain invocation outside the Pi launcher checks the
     managed runtime rather than ~/.pi/agent or the default ports.
     """
-    module = load_local_env()
-    agent_dir = os.environ.get("PI_CODING_AGENT_DIR") or str(module.STATE / "pi")
-    return os.environ.get("KATA_SERVER") or module.KATA_URL, Path(agent_dir) / "mcp.json"
+    agent_dir = os.environ.get("PI_CODING_AGENT_DIR") or str(local_env.STATE / "pi")
+    return os.environ.get("KATA_SERVER") or local_env.KATA_URL, Path(agent_dir) / "mcp.json"
 
 
 def result(name, ok, detail="", action="", skipped=False):
@@ -166,7 +159,6 @@ def index_from_mcp(path):
     """Index settings of the bound Librarian server in a Pi mcp.json, if any."""
     try:
         servers = json.loads(Path(path).read_text())["mcpServers"]
-        local_env = load_local_env()
         server = servers.get(local_env.LIBRARIAN_MCP_SERVER)
         if not isinstance(server, dict):
             server = next((entry for name, entry in servers.items()
