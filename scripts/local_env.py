@@ -19,15 +19,16 @@ import socket
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
 
-
 ROOT = Path(__file__).resolve().parent.parent
+if str(Path(__file__).resolve().parent) not in sys.path:  # loaded by path from elsewhere
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import private_io  # noqa: E402
 
 
 def env_setting(environment, suffix):
@@ -305,19 +306,19 @@ def private_write(path, text, *, replace=False):
         private_read(path)
         if not replace:
             return
-    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
-    temporary = Path(temporary)
-    try:
-        with os.fdopen(fd, "w") as stream:
-            stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
-        if replace:
-            os.replace(temporary, path)
-        else:
-            os.link(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    private_io.atomic_write(path, text, replace=replace)
+
+
+@contextlib.contextmanager
+def agentsview_config_lock(config_path, command):
+    """Hold the application's config lock (`<config>.lock`) so UI settings writes cannot be lost."""
+    lock_fd = os.open(str(config_path) + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(lock_fd, "rb") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError(f"AgentsView config is busy; retry {command}") from error
+        yield
 
 
 def dev_tools_installed(config=None):
@@ -2054,12 +2055,7 @@ def configure_tracking(copilot_dir, pi_dirs, archive_content):
                       if provider["id"] not in ("copilot", "pi", "direct-api"))
     path = STATE / "agentsview/config.toml"
     # Share the application's config lock so UI settings writes cannot be lost.
-    lock_fd = os.open(str(path) + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(lock_fd, "rb") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise RuntimeError("AgentsView config is busy; retry configure-tracking") from error
+    with agentsview_config_lock(path, "configure-tracking"):
         text = private_read(path)
         config = tomllib.loads(text)
         prefix = ""
@@ -2106,12 +2102,7 @@ USAI_PRICE_AS = {
 def configure_agentsview_pricing():
     """Price guarded and underscore USAi deployments as their catalog models."""
     path = STATE / "agentsview/config.toml"
-    lock_fd = os.open(str(path) + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(lock_fd, "rb") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise RuntimeError("AgentsView config is busy; retry configure-agentsview-pricing") from error
+    with agentsview_config_lock(path, "configure-agentsview-pricing"):
         text = private_read(path)
         existing = tomllib.loads(text).get("custom_model_pricing", {})
         suffix = ""
@@ -2149,12 +2140,7 @@ def configure_private_pi_tracking():
     expected = {"archive_content": "usage", "agents": {
         "copilot": {"dirs": [str(copilot)]},
         "pi": {"dirs": [str(sessions)]}, "direct-api": {"dirs": direct_api}}}
-    lock_fd = os.open(str(path) + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(lock_fd, "rb") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise RuntimeError("AgentsView config is busy; retry configure-private-pi-tracking") from error
+    with agentsview_config_lock(path, "configure-private-pi-tracking"):
         config = tomllib.loads(private_read(path)) if path.exists() or path.is_symlink() else {}
         if metadata.exists() or metadata.is_symlink():
             tracking = json.loads(private_read(metadata))

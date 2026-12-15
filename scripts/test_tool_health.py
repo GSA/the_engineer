@@ -2,7 +2,6 @@
 """Tests for tool-health.py against a fake Kata daemon and a fake index CLI."""
 
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -13,10 +12,10 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+from script_loader import load_script
+
 HERE = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location("tool_health", HERE / "tool-health.py")
-health = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(health)
+health = load_script("tool-health.py")
 
 PROJECTS = [{"name": "the_engineer", "active": True}, {"name": "old", "active": False}]
 

@@ -3,9 +3,7 @@
 
 import argparse
 from dataclasses import dataclass
-import importlib.util
 import json
-import os
 from pathlib import Path
 import stat
 import subprocess
@@ -13,11 +11,14 @@ import sys
 import tempfile
 import textwrap
 
+import local_env
+import preflight
+import private_io
+
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 FORGE_EXTENSION_PATH = HERE / "pi-extensions" / "forge-workspace" / "index.ts"
-LOCAL_ENV_PATH = HERE / "local_env.py"
 
 TEMPORARY_PLAN_PREFIXES = (
     ".local/plans/",
@@ -58,15 +59,7 @@ class GateError(ValueError):
     pass
 
 
-def _load_local_env():
-    spec = importlib.util.spec_from_file_location("local_env", LOCAL_ENV_PATH)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def _node_executable() -> str:
-    local_env = _load_local_env()
     try:
         node_bin = local_env.node_bin_dir()
         candidate = node_bin / "node"
@@ -279,7 +272,6 @@ def evaluate_prompt_surface(
             "requires_human_merge": True,
         }
     if surface == "roborev_review":
-        local_env = _load_local_env()
         try:
             coding_norm, review_norm = local_env.validate_paired_models(coding_model, review_model)
             coding_family = local_env.usai_model_family(coding_norm)
@@ -506,18 +498,7 @@ def _write_private_receipt(receipt_path: Path, payload: dict) -> None:
         raise GateError("Receipt parent directory must be private (mode 0700)")
     if receipt_path.is_symlink():
         raise GateError("Receipt destination must not be a symlink")
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{receipt_path.name}.", dir=str(parent))
-    tmp_path = Path(tmp_name)
-    try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=2)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_path, receipt_path)
-    finally:
-        tmp_path.unlink(missing_ok=True)
+    private_io.atomic_write(receipt_path, json.dumps(payload, indent=2) + "\n")
 
 
 def _run_cmd(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -898,16 +879,9 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
     return report
 
 
-def _load_preflight():
-    spec = importlib.util.spec_from_file_location("preflight", HERE / "preflight.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def run_preflight(repo, *, base="origin/main", workspace="", kata_ref="", probes=None, environ=None) -> dict:
     """Read-only delivery readiness report (see scripts/preflight.py)."""
-    return _load_preflight().run_preflight(
+    return preflight.run_preflight(
         str(repo), base, workspace, kata_ref, plans_check=check_temporary_plans, probes=probes, environ=environ
     )
 
@@ -995,7 +969,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if result["allowed"] else 2
         if args.command == "preflight":
             report = run_preflight(args.repo, base=args.base, workspace=args.workspace, kata_ref=args.kata)
-            return _load_preflight().main_report(report, args.json)
+            return preflight.main_report(report, args.json)
         if args.command == "demo":
             result = run_synthetic_demo(receipt_path=args.receipt)
             print(json.dumps(result, indent=2))

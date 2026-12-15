@@ -2,7 +2,6 @@
 """Behavioral tests for prompt, temporary-plan, review, and publication gates (mpew)."""
 
 import contextlib
-import importlib.util
 import io
 import json
 from pathlib import Path
@@ -13,6 +12,8 @@ import unittest
 import unittest.mock
 
 
+from script_loader import load_script
+
 HERE = Path(__file__).resolve().parent
 MODULE_PATH = HERE / "workflow-gates.py"
 
@@ -20,10 +21,7 @@ MODULE_PATH = HERE / "workflow-gates.py"
 def load_module():
     if not MODULE_PATH.is_file():
         raise FileNotFoundError(f"Missing implementation module: {MODULE_PATH}")
-    spec = importlib.util.spec_from_file_location("workflow_gates", MODULE_PATH)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_script("workflow-gates.py")
 
 
 def run_git(repo: Path, *args: str) -> str:
@@ -577,7 +575,7 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(self.statuses(self.preflight(probes=probes))["review"], expected)
 
     def test_roborev_probe_reads_the_daemon_api_and_never_runs_the_cli(self):
-        preflight = self.gates._load_preflight()
+        preflight = self.gates.preflight
         pages = [{"jobs": [{"id": 1, "worktree_path": str(self.repo)}, {"id": 2, "worktree_path": "/elsewhere"}],
                   "has_more": True, "next_cursor": "c1"},
                  {"jobs": [{"id": 3}], "has_more": False}]
@@ -588,7 +586,7 @@ class PreflightTests(unittest.TestCase):
             return pages[len(queries) - 1]
 
         local_env = unittest.mock.Mock(handoff_get=fake_get)
-        with unittest.mock.patch.object(preflight, "_load", return_value=local_env), \
+        with unittest.mock.patch.object(preflight, "local_env", local_env), \
                 unittest.mock.patch.object(preflight.subprocess, "run") as run:
             jobs = preflight.Probes().roborev_jobs(self.repo, "feature/x")
         self.assertEqual([job["id"] for job in jobs], [1, 3])

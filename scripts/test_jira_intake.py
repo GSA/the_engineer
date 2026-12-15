@@ -2,7 +2,6 @@
 """Tests for jira-intake.py using a non-identifying Jira XML export fixture."""
 
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -14,12 +13,12 @@ import textwrap
 import unittest
 
 
+from script_loader import load_script
+
 HERE = Path(__file__).resolve().parent
 MODULE_PATH = HERE / "jira-intake.py"
 FIXTURE = HERE / "fixtures" / "jira-export-sample.xml"
-spec = importlib.util.spec_from_file_location("jira_intake", MODULE_PATH)
-intake = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(intake)
+intake = load_script("jira-intake.py")
 
 
 def run_main(*args):

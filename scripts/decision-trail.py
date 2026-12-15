@@ -27,6 +27,8 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
+import private_io
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LOCAL = REPO_ROOT / ".local"
 AUDIT_SCHEMA = "librarian-mcp-audit-v1"
@@ -365,10 +367,7 @@ def write_report(name, text, local=LOCAL):
     directory.mkdir(mode=0o700, exist_ok=True)
     os.chmod(directory, 0o700)
     path = directory / (name.replace(" ", "-") + ".md")
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as handle:
-        handle.write(text)
-    os.chmod(path, 0o600)
+    private_io.atomic_write(path, text)
     return path
 
 
