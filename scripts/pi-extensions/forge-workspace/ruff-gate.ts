@@ -13,6 +13,16 @@ const MAX_REPORT_LINES = 40;
 // git options that take a separate value, so the value is not the subcommand.
 const GIT_VALUE_OPTIONS = new Set(["-c", "-C", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"]);
 
+// A scope's directory: its own `cd`, else its parent's. A scope that holds only
+// another shell never runs a command, so its ancestors are resolved on demand.
+function scopeDirectory(dirs: Map<string, string>, scope: string): string {
+	const known = dirs.get(scope);
+	if (known !== undefined) return known;
+	const dir = scopeDirectory(dirs, scope.includes(".") ? scope.slice(0, scope.lastIndexOf(".")) : "");
+	dirs.set(scope, dir);
+	return dir;
+}
+
 /**
  * Every directory a real `git push` in the command runs against (empty when it
  * pushes nothing). Honors `git -C <dir>` and a preceding `cd <dir>`; looks
@@ -23,8 +33,7 @@ export function gitPushDirectories(command: string, cwd: string): string[] {
 	// A `bash -c` script starts in its parent's directory; its own `cd` stays inside it.
 	const dirs = new Map<string, string>([["", cwd]]);
 	for (const { program, args: rest, scope } of walkCommands(command)) {
-		if (!dirs.has(scope)) dirs.set(scope, dirs.get(scope.includes(".") ? scope.slice(0, scope.lastIndexOf(".")) : "") ?? cwd);
-		const dir = dirs.get(scope) as string;
+		const dir = scopeDirectory(dirs, scope);
 		if (program === "cd" && rest[0] && !rest[0].startsWith("-")) {
 			dirs.set(scope, resolve(dir, rest[0]));
 			continue;

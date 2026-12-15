@@ -1288,6 +1288,16 @@ test("git -C points the ruff check at that repository", async () => {
     expect(calls()[0].cwd).toContain("other");
 });
 
+test("a cd before nested bash -c shells still points the ruff check at that repository", async () => {
+    const other = join(cwd, "other");
+    mkdirSync(other);
+    execFileSync("git", ["init", "-q", "-b", "feature-b", other]);
+    const calls = ruffFixture({ config: null });
+    writeFileSync(join(other, "ruff.toml"), 'select = ["F"]\n');
+    expect((await bashCall(load(), `cd other && bash -c 'bash -c "git push"'`)).outcome.block).toBe(true);
+    expect(calls()[0].cwd).toContain("other");
+});
+
 test("every repository a command pushes is checked, not just the first", async () => {
     const first = join(cwd, "repo-a");
     const second = join(cwd, "repo-b");
