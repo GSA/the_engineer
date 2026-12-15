@@ -24,8 +24,7 @@ All ports derive from `DEFAULT_PORTS` in `scripts/local_env.py` plus
 AgentsView prices guarded and underscore USAi deployments through
 `custom_model_pricing.<model>.price_as` in `agentsview/config.toml`.
 `local_env.py configure-agentsview-pricing` (run by `dist/install.py`)
-appends the `USAI_PRICE_AS` mappings (`GUARDED_SOL_PRICE_AS` alias retained)
-and refuses conflicting entries.
+appends the `USAI_PRICE_AS` mappings and refuses conflicting entries.
 
 AgentsView tracks Direct API sessions (`[agents.direct-api]` in
 `agentsview/config.toml`) from `~/.agentsview/direct-api` in the real home and
@@ -135,6 +134,7 @@ there, copy it here, update the pin.
   `librarian-mcp --help`, defaults to `the-librarian` on fresh installs, keeps
   existing `<instance>-librarian` bindings and reports unmanaged ones.
   `scripts/verify-audit-binding.mjs` checks a fresh Pi client against the audit log.
+  Both verify scripts start that client through `scripts/pi-headless.mjs` (`withPiSession`, `pollUntil`).
 - `engineer_context.librarian.child_environment()`: the task-bound evidence
   consumer starts `librarian-mcp` with the MCP SDK's safe defaults plus locale,
   home and virtualenv variables only; tokens and keys in the host environment
