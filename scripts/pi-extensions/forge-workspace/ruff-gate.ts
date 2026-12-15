@@ -1,8 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { SHELLS, programWords, shellCommands, stripHeredocs } from "./shell.ts";
+import { tryExec } from "./exec.ts";
+import { walkCommands } from "./shell.ts";
 
 // A repository whose CI runs `ruff check` fails every push that ships a lint
 // error, and each failed run costs tokens to fetch, read and fix. Running the
@@ -12,23 +13,29 @@ const MAX_REPORT_LINES = 40;
 // git options that take a separate value, so the value is not the subcommand.
 const GIT_VALUE_OPTIONS = new Set(["-c", "-C", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"]);
 
+// A scope's directory: its own `cd`, else its parent's. A scope that holds only
+// another shell never runs a command, so its ancestors are resolved on demand.
+function scopeDirectory(dirs: Map<string, string>, scope: string): string {
+	const known = dirs.get(scope);
+	if (known !== undefined) return known;
+	const dir = scopeDirectory(dirs, scope.includes(".") ? scope.slice(0, scope.lastIndexOf(".")) : "");
+	dirs.set(scope, dir);
+	return dir;
+}
+
 /**
  * Every directory a real `git push` in the command runs against (empty when it
  * pushes nothing). Honors `git -C <dir>` and a preceding `cd <dir>`; looks
  * through wrappers and `bash -c`.
  */
-export function gitPushDirectories(command: string, cwd: string, depth = 0): string[] {
+export function gitPushDirectories(command: string, cwd: string): string[] {
 	const found: string[] = [];
-	let dir = cwd;
-	for (const { words } of shellCommands(stripHeredocs(command))) {
-		const [program = "", ...rest] = programWords(words);
-		if (SHELLS.test(program) && depth < 3) {
-			const script = rest[rest.indexOf("-c") + 1];
-			if (rest.includes("-c") && script) found.push(...gitPushDirectories(script, dir, depth + 1));
-			continue;
-		}
+	// A `bash -c` script starts in its parent's directory; its own `cd` stays inside it.
+	const dirs = new Map<string, string>([["", cwd]]);
+	for (const { program, args: rest, scope } of walkCommands(command)) {
+		const dir = scopeDirectory(dirs, scope);
 		if (program === "cd" && rest[0] && !rest[0].startsWith("-")) {
-			dir = resolve(dir, rest[0]);
+			dirs.set(scope, resolve(dir, rest[0]));
 			continue;
 		}
 		if (!/(^|\/)git$/.test(program)) continue;
@@ -43,16 +50,7 @@ export function gitPushDirectories(command: string, cwd: string, depth = 0): str
 	return found;
 }
 
-function repositoryRoot(dir: string): string | null {
-	try {
-		return execFileSync("git", ["-C", dir, "rev-parse", "--show-toplevel"], {
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"],
-		}).trim();
-	} catch {
-		return null;
-	}
-}
+const repositoryRoot = (dir: string): string | null => tryExec("git", ["-C", dir, "rev-parse", "--show-toplevel"]) || null;
 
 // True when the repository configures ruff, so one that never opted in is left alone.
 function configuresRuff(root: string): boolean {

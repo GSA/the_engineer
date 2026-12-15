@@ -1,7 +1,7 @@
 import unittest
 from engineer_context.report import render_report
 from engineer_context.packet import seal_packet
-from test_context_packet import packet_value
+from test_context_packet import packet_value, superseded_validation
 
 class ReportTests(unittest.TestCase):
     def test_report_has_exact_citations_and_no_asserted_link(self):
@@ -23,21 +23,6 @@ class ReportTests(unittest.TestCase):
 
     def test_report_renders_supersession_notice_from_revalidation(self):
         sealed = seal_packet(packet_value())
-        validation = {
-            'schema': 'engineer.context-revalidation/v1',
-            'packet_digest': sealed['digest'],
-            'task': sealed['task'],
-            'observed_at': '2026-12-09T00:00:00Z',
-            'checks': [{
-                'provider': 'librarian',
-                'scope': 0,
-                'required': True,
-                'status': 'superseded',
-                'reason': 'superseded by D3',
-                'superseded_by_receipt': 'D3',
-                'reread_locators': ['data/extractions/.local/D3/def/extraction.json#s1'],
-            }],
-            'readiness': 'blocked',
-        }
+        validation = superseded_validation(sealed)
         rendered = render_report(sealed, validation)
         self.assertIn('Supersession notice (scope 0): superseded by D3; reread: data/extractions/.local/D3/def/extraction.json#s1', rendered)

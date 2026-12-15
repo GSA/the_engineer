@@ -59,7 +59,7 @@ implementation.
 ## Validate your work
 
 Run the checks relevant to the files and behavior you changed (Python 3.14+ and
-Bun 1.4.4):
+the Bun version in `scripts/toolchain.env`):
 
 ```bash
 python3 -m pip install '.[test]'   # in a virtual environment
