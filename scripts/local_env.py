@@ -85,6 +85,14 @@ PI_DISABLED_BUILTIN_SUBAGENTS = (
     "researcher",
 )
 PI_PASSTHROUGH_SUBCOMMANDS = frozenset({"mcp", "list", "config", "install", "remove", "update"})
+# The one home of the USAi endpoint and the default models; other scripts import these.
+USAI_BASE_URL = "https://api.gsa.usai.gov/api/v1"
+DEFAULT_CODER_MODEL = "claude-sonnet-5.5"
+DEFAULT_REVIEWER_MODEL = "gpt-6.1-sol-latest-guardrails-defaultv2"
+ARGON_MODEL = "gemini-4-argon"
+# Coder the workflow gates assume when none is named (scripts/workflow-gates.py).
+GATE_CODER_MODEL = "claude-opus-5.5"
+USAI_KEY_FILE = "usai-api-key"
 USAI_EMBEDDING_MODELS = frozenset({"cohere-v4", "cohere_english_v3", "text-embedding-005"})
 # Llama is classified (usai_model_family) but deliberately not adversarial-eligible:
 # it is not a coder/reviewer pairing target. A deliberate choice, pinned by tests.
@@ -129,7 +137,7 @@ USAI_MODEL_LIMITS = {
     **{model: {"contextWindow": 400_000, "maxTokens": 32_000} for model in (
         "claude-haiku-5.5", "claude-opus-5", "claude-opus-5.5", "claude-sonnet-5.5",
     )},
-    "gemini-4-argon": {"contextWindow": 200_000, "maxTokens": 32_000},
+    ARGON_MODEL: {"contextWindow": 200_000, "maxTokens": 32_000},
     **{model: {"contextWindow": 272_000, "maxTokens": 32_000} for model in (
         "gpt-5.6-sol-latest-guardrails-defaultv2", "gpt-6.1-sol-latest-guardrails-defaultv2",
     )},
@@ -144,7 +152,6 @@ FORGE_MODEL_ENV = "ENGINEER_MODEL"
 FORGE_CONTEXT_ENV = "ENGINEER_MODEL_CONTEXT_WINDOW"
 FORGE_MAX_TOKENS_ENV = "ENGINEER_MODEL_MAX_TOKENS"
 FORGE_TARGET_KEY_ENV = "KENN_FORGE_TARGET_KEY"
-FORGE_DEFAULT_MODEL = "claude-sonnet-5.5"
 # LEGACY (migration only): the Forge launcher was `key = "pi"`, `label = "Pi (USAi)"`
 # before it was renamed to the model profile below. Forge also defines a builtin
 # raw `pi` target whenever `pi` is absent from [[agents]], so setup keeps a
@@ -156,8 +163,8 @@ JIRA_INTAKE_TARGET = "pi-jira-intake"
 # (usai.json) with no --model argument; otherwise the profile pins that model.
 FORGE_PI_PROFILES = (
     {"key": "pi-sonnet", "label": "Pi (Sonnet)", "model": None},
-    {"key": "pi-argon", "label": "Pi (Gemini 4 Argon)", "model": "gemini-4-argon"},
-    {"key": JIRA_INTAKE_TARGET, "label": "Pi (Jira intake)", "model": "gemini-4-argon"},
+    {"key": "pi-argon", "label": "Pi (Gemini 4 Argon)", "model": ARGON_MODEL},
+    {"key": JIRA_INTAKE_TARGET, "label": "Pi (Jira intake)", "model": ARGON_MODEL},
 )
 FORGE_PI_PROFILE_KEYS = tuple(profile["key"] for profile in FORGE_PI_PROFILES)
 MANAGED_LAUNCHER_KEYS = (LEGACY_FORGE_PI_KEY, *FORGE_PI_PROFILE_KEYS)
@@ -208,10 +215,22 @@ PYDEPS_DIR = RUNTIME_ROOT / ".local/tools/pydeps"
 DEFAULT_PORTS = {"roborev": 17373, "roborev_web": 17374, "kata": 17777,
                  "agentsview": 18080, "forge": 18091, "forge_mcp": 18092}
 UNIT_PREFIX = "engineer"
-AGENTSVIEW_UNIT = f"{UNIT_PREFIX}-agentsview.service"
-ROBOREV_UNIT = f"{UNIT_PREFIX}-roborev.service"
-FORGE_UNIT = f"{UNIT_PREFIX}-forge.service"
-KATA_UNIT = f"{UNIT_PREFIX}-kata.service"
+# Service start order (stop runs in reverse so Forge never outlives Kata/roborev). Every other
+# list of services, units, ports or pages derives from this one table.
+SERVICES = ("kata", "agentsview", "roborev", "forge")
+# Without the developer tools (Forge, Kata, roborev) only the AgentsView usage dashboard runs.
+BASIC_SERVICES = ("agentsview",)
+# Every web page Engineer can run, in display order: (service key, name).
+DASHBOARDS = (("forge", "Forge"), ("kata", "Kata"), ("roborev", "roborev"), ("agentsview", "AgentsView"))
+
+
+def unit_name(service):
+    return f"{UNIT_PREFIX}-{service}.service"
+
+
+UNITS = {name: unit_name(name) for name in SERVICES}
+AGENTSVIEW_UNIT, ROBOREV_UNIT, FORGE_UNIT, KATA_UNIT = (UNITS[name] for name in
+                                                        ("agentsview", "roborev", "forge", "kata"))
 TMUX_LABEL = f"{UNIT_PREFIX}-local"
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -283,6 +302,17 @@ configure_ports(resolve_port_offset())
 check_unit_prefix()
 
 
+def dashboard_url(key):
+    return {"forge": f"http://127.0.0.1:{FORGE_PORT}/", "kata": f"{KATA_URL}/kata",
+            "roborev": f"http://127.0.0.1:{ROBOREV_WEB_PORT}/reviews",
+            "agentsview": f"http://127.0.0.1:{AGENTSVIEW_PORT}/"}[key]
+
+
+def dashboard_links(services=SERVICES):
+    """The web pages of ``services`` as (key, name, url), in display order."""
+    return [(key, name, dashboard_url(key)) for key, name in DASHBOARDS if key in services]
+
+
 def private_dir(path, *, create=True):
     if create:
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -345,7 +375,7 @@ def dev_tool_markers():
 
 
 def installed_services(config=None):
-    return ACCEPT_SERVICES if dev_tools_installed(config) else ("agentsview",)
+    return SERVICES if dev_tools_installed(config) else BASIC_SERVICES
 
 
 def install_forge_extension():
@@ -703,6 +733,25 @@ def check_librarian_binding(corpus, executable=None, reader=None, root=None, sel
     return server, reader, root, selection
 
 
+DEV_TOOL_MCP_SERVERS = (KATA_MCP_SERVER, FORGE_MCP_SERVER) = ("kata", "kenn-forge")
+# Key order of a written MCP server block (kept so an existing file is rewritten byte for byte).
+MCP_FIELD_ORDER = ("type", "command", "args", "url", "exposure", "timeout", "env", "tools")
+
+
+def dev_tool_mcp_servers(extras):
+    """The Kata and Forge MCP server blocks shared by Pi and Copilot.
+
+    ``extras`` adds each client's own fields per server (Pi: exposure, timeout; Copilot: tools).
+    """
+    core = {
+        KATA_MCP_SERVER: {"command": str(RUNTIME_ROOT / "kata/kata"), "args": ["mcp", "serve"],
+                          "env": {"KATA_SERVER": KATA_URL}},
+        FORGE_MCP_SERVER: {"type": "http", "url": f"http://127.0.0.1:{FORGE_MCP_PORT}/mcp"},
+    }
+    merged = {name: {**block, **extras.get(name, {})} for name, block in core.items()}
+    return {name: {key: block[key] for key in MCP_FIELD_ORDER if key in block} for name, block in merged.items()}
+
+
 def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None,
           librarian_root=None, librarian_selection=None, librarian_mcp_name=None,
           without_dev_tools=False):
@@ -848,21 +897,9 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
             "subagents": default_pi_subagents_settings(),
         },
     )
-    servers = {} if forge_binary is None else {
-        "kata": {
-            "command": str(RUNTIME_ROOT / "kata/kata"),
-            "args": ["mcp", "serve"],
-            "exposure": "direct",
-            "timeout": 30,
-            "env": {"KATA_SERVER": KATA_URL},
-        },
-        "kenn-forge": {
-            "type": "http",
-            "url": f"http://127.0.0.1:{FORGE_MCP_PORT}/mcp",
-            "exposure": "direct",
-            "timeout": 60,
-        },
-    }
+    servers = {} if forge_binary is None else dev_tool_mcp_servers(
+        {KATA_MCP_SERVER: {"exposure": "direct", "timeout": 30},
+         FORGE_MCP_SERVER: {"exposure": "direct", "timeout": 60}})
     if server is not None:
         servers[mcp_server_name] = {
             "command": str(server),
@@ -893,7 +930,7 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
     private_dir(STATE / "pi/extensions")
     install_forge_extension()
     print(f"Persistent local settings/data: {STATE}")
-    print(f"Private USAi key destination: {STATE / 'secrets/usai-api-key'}")
+    print(f"Private USAi key destination: {usai_key_path()}")
     print("Existing settings were preserved. No service or model request was started.")
 
 
@@ -1114,15 +1151,25 @@ def read_key(prompt="USAi API key (hidden): "):
     return validate_key(raw)
 
 
+def usai_key_path():
+    return STATE / "secrets" / USAI_KEY_FILE
+
+
+def save_key(key):
+    """Store ``key`` privately (0600), replacing the saved one."""
+    private_dir(usai_key_path().parent)
+    private_write(usai_key_path(), key + "\n", replace=True)
+
+
 def set_key(*, private_only=False):
     settings()
-    private_dir(STATE / "secrets")
+    private_dir(usai_key_path().parent)
     key = read_key()
-    path = STATE / "secrets/usai-api-key"
+    path = usai_key_path()
     if path.exists() or path.is_symlink():
         private_read(path)
     linked = 0 if private_only else link_cli_key()
-    private_write(path, key + "\n", replace=True)
+    save_key(key)
     print("USAi key saved privately (0600); its value was not logged.")
     if private_only:
         print("Global Pi credentials were not changed; only the private platform uses this key file.")
@@ -1193,7 +1240,7 @@ def validate_base_url(base_url):
 def load_usai_key():
     private_dir(STATE / "secrets")
     try:
-        return validate_key(private_read(STATE / "secrets/usai-api-key"))
+        return validate_key(private_read(usai_key_path()))
     except UnicodeError as error:
         raise RuntimeError("USAi key file must contain a UTF-8 token; its value was not logged") from error
 
@@ -1459,7 +1506,7 @@ def forge_profile_model(profile):
     try:
         return json.loads(private_read(STATE / "usai.json"))["model"]
     except (FileNotFoundError, ValueError, KeyError, TypeError):
-        return FORGE_DEFAULT_MODEL
+        return DEFAULT_CODER_MODEL
 
 
 def forge_profile_env(profile):
@@ -1747,7 +1794,7 @@ def pi_launch(args):
         review_model = usai_cfg.get("review_model")
         if review_model is not None:
             validate_paired_models(default_model, review_model)
-        allowed_models = {default_model, "gemini-4-argon"}
+        allowed_models = {default_model, ARGON_MODEL}
         if review_model is not None:
             allowed_models.add(review_model)
         if requested_model is not None and requested_model not in allowed_models:
@@ -2192,7 +2239,7 @@ def install_agentsview_service():
         SERVICE_PORTS["agentsview"], lambda: managed_agentsview(required=True),
     )
     json_write(STATE / "agentsview-service.json", {"unit": AGENTSVIEW_UNIT}, replace=True)
-    print(f"AgentsView user service enabled and responsive at http://127.0.0.1:{AGENTSVIEW_PORT}/")
+    print(f"AgentsView user service enabled and responsive at {dashboard_url('agentsview')}")
 
 
 def install_user_service(unit_name, command, description, ports, readiness, args=(),
@@ -2363,7 +2410,7 @@ def install_roborev_service(binary=None):
         require_stopped=binary != previous_binary,
     )
     json_write(STATE / "roborev-service.json", {"unit": ROBOREV_UNIT, "binary": str(binary)}, replace=True)
-    print(f"roborev user service enabled and responsive at http://127.0.0.1:{ROBOREV_WEB_PORT}/reviews")
+    print(f"roborev user service enabled and responsive at {dashboard_url('roborev')}")
 
 
 def managed_roborev(*, required=False, binary=None):
@@ -2449,7 +2496,7 @@ def install_forge_service():
         args=("--node-executable", node),
     )
     json_write(STATE / "forge-service.json", {"unit": FORGE_UNIT}, replace=True)
-    print(f"Forge user service enabled and responsive at http://127.0.0.1:{FORGE_PORT}/")
+    print(f"Forge user service enabled and responsive at {dashboard_url('forge')}")
 
 
 def managed_forge(*, required=False):
@@ -2544,7 +2591,7 @@ def install_kata_service():
         executable=kata_service_command(),
     )
     json_write(STATE / "kata-service.json", {"unit": KATA_UNIT}, replace=True)
-    print(f"Kata user service enabled and responsive at {KATA_URL}/kata")
+    print(f"Kata user service enabled and responsive at {dashboard_url('kata')}")
 
 
 def managed_kata(*, required=False):
@@ -2574,7 +2621,7 @@ def managed_kata(*, required=False):
 
 
 def managed_services():
-    services = {name: globals()[f"managed_{name}"]() for name in ("agentsview", "roborev", "kata", "forge")
+    services = {name: globals()[f"managed_{name}"]() for name in SERVICES
                 if name in installed_services()}
     return {name: service for name, service in services.items() if service is not None}
 
@@ -2627,9 +2674,6 @@ def status():
             "projects": api("GET", "/projects") if forge else None}
 
 
-ACCEPT_SERVICES = ("kata", "agentsview", "roborev", "forge")
-ACCEPT_MCP_SERVERS = ("kata", "kenn-forge")
-DEV_TOOL_MCP_SERVERS = ACCEPT_MCP_SERVERS
 
 
 def accept_command_output(name):
@@ -2806,7 +2850,7 @@ def accept(home=None, repos=()):
     def mcp():
         servers = json.loads(private_read(STATE / "pi/mcp.json"))["mcpServers"]
         output = accept_command_output("mcp")
-        absent = [name for name in ACCEPT_MCP_SERVERS if name not in servers and dev_tools]
+        absent = [name for name in DEV_TOOL_MCP_SERVERS if name not in servers and dev_tools]
         if absent:
             raise RuntimeError(f"not configured: {', '.join(absent)}; rerun {command} setup")
         if not servers:
@@ -2827,7 +2871,7 @@ def accept(home=None, repos=()):
 
     def key():
         try:
-            validate_key(private_read(STATE / "secrets/usai-api-key"))
+            validate_key(private_read(usai_key_path()))
         except UnicodeError:
             raise RuntimeError("USAi key file must contain a UTF-8 token; its value was not logged") from None
         except FileNotFoundError:
@@ -2863,7 +2907,7 @@ def accept(home=None, repos=()):
         dev_tools = True
     checks = [("pi", pi), ("dev-tools-config", dev_tools_config), ("pi-extensions", extensions), ("binaries", binaries),
               ("submodules", submodules), *((("native-links", links),) if dev_tools else ()), ("mcp", mcp),
-              *((f"service:{name}", service(name)) for name in (ACCEPT_SERVICES if dev_tools
+              *((f"service:{name}", service(name)) for name in (SERVICES if dev_tools
                                                                    else ("agentsview",))),
               ("usai-provider", provider), ("usai-key", key),
               *((("github-login", github),) if dev_tools else ()),

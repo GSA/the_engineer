@@ -118,6 +118,17 @@ class PromptSurfaceTests(unittest.TestCase):
         self.assertFalse(same_family["allowed"])
         self.assertIn("distinct", same_family["reason"])
 
+    def test_roborev_review_surface_fails_closed_on_empty_model_names(self):
+        gates = load_module()
+        for coding, review in (("", "gemini-4-argon"), ("claude-opus-5.5", ""), ("", "")):
+            with self.subTest(coding=coding, review=review):
+                result = gates.evaluate_prompt_surface("roborev_review", coding_model=coding, review_model=review)
+                self.assertFalse(result["allowed"])
+
+    def test_roborev_review_surface_defaults_only_unnamed_models(self):
+        gates = load_module()
+        self.assertTrue(gates.evaluate_prompt_surface("roborev_review")["allowed"])
+
     def test_prompt_probe_stubs_fetch_and_never_calls_live_forge(self):
         gates = load_module()
         result = gates.evaluate_prompt_surface("forge_workspace")

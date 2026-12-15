@@ -206,6 +206,51 @@ class PortOffsetTests(unittest.TestCase):
             self.assertEqual(local_env.resolve_port_offset({"ENGINEER_PORT_OFFSET": ""}, path), 2000)
 
 
+class SingleHomeTests(unittest.TestCase):
+    """Each service, port, model, MCP and key name has one home in local_env (the_engineer#bf8d)."""
+
+    def test_service_table_orders_units_ports_and_pages_in_one_place(self):
+        self.assertEqual(tuple(local_env.SERVICES), ("kata", "agentsview", "roborev", "forge"))
+        self.assertEqual(local_env.UNITS, {name: f"engineer-{name}.service" for name in local_env.SERVICES})
+        self.assertEqual(local_env.SERVICE_PORTS["roborev"], (local_env.ROBOREV_PORT, local_env.ROBOREV_WEB_PORT))
+        self.assertEqual(
+            [(key, name) for key, name, _ in local_env.dashboard_links()],
+            [("forge", "Forge"), ("kata", "Kata"), ("roborev", "roborev"), ("agentsview", "AgentsView")])
+        self.assertEqual(local_env.dashboard_links(local_env.BASIC_SERVICES),
+                         [("agentsview", "AgentsView", f"http://127.0.0.1:{local_env.AGENTSVIEW_PORT}/")])
+
+    def test_pi_and_copilot_share_each_dev_tool_mcp_server(self):
+        servers = local_env.dev_tool_mcp_servers({"kata": {"exposure": "direct"}, "kenn-forge": {"tools": ["*"]}})
+        self.assertEqual(tuple(servers), local_env.DEV_TOOL_MCP_SERVERS)
+        self.assertEqual(servers["kata"]["env"], {"KATA_SERVER": local_env.KATA_URL})
+        self.assertEqual(servers["kenn-forge"]["url"], f"http://127.0.0.1:{local_env.FORGE_MCP_PORT}/mcp")
+        self.assertEqual(servers["kata"]["exposure"], "direct")
+        self.assertEqual(servers["kenn-forge"]["tools"], ["*"])
+
+    def test_one_usai_key_path_and_writer(self):
+        with tempfile.TemporaryDirectory(dir=local_state.state_parent()) as directory:
+            with patch.object(local_env, "STATE", Path(directory) / "environment"):
+                local_env.private_dir(local_env.STATE)
+                local_env.save_key("test-only-token")
+                path = local_env.usai_key_path()
+                self.assertEqual(path, local_env.STATE / "secrets/usai-api-key")
+                self.assertEqual(path.read_text(), "test-only-token\n")
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(local_env.load_usai_key(), "test-only-token")
+
+    def test_default_models_and_url_have_one_home(self):
+        self.assertEqual(local_env.USAI_BASE_URL, "https://api.gsa.usai.gov/api/v1")
+        with tempfile.TemporaryDirectory(dir=local_state.state_parent()) as directory:
+            state = Path(directory) / "environment"
+            with patch.object(local_env, "STATE", state):
+                local_env.private_dir(state)
+                self.assertEqual(local_env.forge_profile_model({"model": None}), local_env.DEFAULT_CODER_MODEL)
+                local_env.json_write(state / "usai.json", {"model": "saved-model"})
+                self.assertEqual(local_env.forge_profile_model({"model": None}), "saved-model")
+        self.assertEqual({profile["model"] for profile in local_env.FORGE_PI_PROFILES} - {None},
+                         {local_env.ARGON_MODEL})
+
+
 class IdentityTests(unittest.TestCase):
     def test_saved_environment_must_record_the_engineer_unit_prefix(self):
         with tempfile.TemporaryDirectory(dir=local_state.state_parent()) as directory:
@@ -401,7 +446,7 @@ class LocalEnvironmentTests(unittest.TestCase):
             self.assertEqual(set(json.loads((state / "pi/mcp.json").read_text())["mcpServers"]),
                              {"kata", "kenn-forge"})
             self.assertTrue((state / "pi/extensions/forge-workspace/index.ts").is_file())
-            self.assertEqual(local_env.installed_services(), local_env.ACCEPT_SERVICES)
+            self.assertEqual(local_env.installed_services(), local_env.SERVICES)
 
     def test_setup_removing_dev_tools_keeps_librarian_and_drops_their_pi_settings(self):
         patch.object(local_env, "RUNTIME_ROOT", local_env.ROOT).start()

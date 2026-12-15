@@ -14,6 +14,13 @@ URLs are in `README.md` ("Everyday commands"); API and MCP ports in
 | AgentsView (`v0.50.0-89-g39cd4083d`) | `engineer-agentsview.service` | `agentsview/data/sessions.db` |
 | Forge (`v0.11.0`) | `engineer-forge.service` | `forge/config.toml`, `forge/forge.db` |
 
+`scripts/local_env.py` is the one home of each service, port, model and key name:
+`SERVICES` (start order), `UNITS`, `DASHBOARDS`/`dashboard_links()`, `USAI_BASE_URL`,
+`DEFAULT_CODER_MODEL`, `DEFAULT_REVIEWER_MODEL`, `ARGON_MODEL`, `dev_tool_mcp_servers()`
+(the Kata and Forge MCP blocks Pi and Copilot share) and `usai_key_path()`/`save_key()`.
+Other scripts import them. The Forge extension cannot import Python, so it keeps
+`pi-extensions/forge-workspace/constants.ts`, which `scripts/test_drift.py` checks against them.
+
 All ports derive from `DEFAULT_PORTS` in `scripts/local_env.py` plus
 `ENGINEER_PORT_OFFSET` (default `0`). `setup` saves a nonzero offset as
 `port_offset` in `environment.json`; every writer (Forge/roborev/Kata configs,
