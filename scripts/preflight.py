@@ -1,7 +1,7 @@
 """Read-only delivery preflight: one report on whether a workspace is ready to push and open a PR.
 
 Combines the checks agents otherwise run by hand (git state, temporary plans,
-change classification and PR evidence, roborev coverage, Kata and Forge
+change classification and PR evidence, shared-doc conflict guard, roborev coverage, Kata and Forge
 linkage). Nothing is enqueued, claimed, registered or written, and no model is
 called. Reached through `scripts/workflow-gates.py preflight` and
 `./engineer preflight`.
@@ -16,6 +16,7 @@ import sys
 import urllib.parse
 
 import local_env
+import shared_docs
 from script_loader import load_script
 
 HERE = Path(__file__).resolve().parent
@@ -157,6 +158,16 @@ def check_pre_push_hook(repo):
                  "Install the guards: python3 scripts/local_env.py init-repo PATH (or ./engineer add-repo PATH).")
 
 
+def check_shared_docs(repo, base, in_workspace):
+    status, detail, step = shared_docs.check_shared_docs(_git, repo, base, in_workspace)
+    return check("shared-docs", status, detail, step)
+
+
+def check_rebase_needed(repo, base):
+    status, detail, step = shared_docs.check_rebase_needed(_git, repo, base)
+    return check("rebase-needed", status, detail, step)
+
+
 def check_plans(repo, base, plans_check):
     try:
         result = plans_check(repo, base_ref=base or "HEAD")
@@ -294,6 +305,11 @@ def fetch_task(ref, repo, probes):
 WORKSPACE_ID_RE = re.compile(r"Workspace ID:\s*([0-9a-f]+)")
 
 
+def in_forge_workspace(repo, environ):
+    """True inside a Forge workspace, whether or not its ID can be read from the override file."""
+    return (Path(repo) / "AGENTS.override.md").is_file() or bool(environ.get("KENN_FORGE_RUNTIME_SESSION_KEY"))
+
+
 def detect_workspace(repo, environ):
     override = Path(repo) / "AGENTS.override.md"
     try:
@@ -358,6 +374,8 @@ def run_preflight(repo=".", base="origin/main", workspace="", kata_ref="", *, pl
         check_upstream(top, branch),
         check_pre_push_hook(top),
         check_plans(top, base_ref, plans_check),
+        check_shared_docs(top, base_ref, explicit or in_forge_workspace(top, environ)),
+        check_rebase_needed(top, base_ref),
         check_evidence(top, base_ref, task, ref),
         check_review(top, branch, head, probes),
         check_kata_health(top, probes),
