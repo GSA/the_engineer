@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import forgeWorkspaceExtension, { humanOnlyPublication } from "./index.ts";
-import { ownForgeTargetKey, ownForgeTargetKeys } from "./forge-api.ts";
+import { forgeApiBaseUrl, ownForgeTargetKey, ownForgeTargetKeys } from "./forge-api.ts";
 import { REVIEW_LOOP_PROMPT } from "./roborev-budget.ts";
 import { FINISHING_BRANCH_OVERRIDE, FORGE_WORKSPACE_SECTION } from "./prompts.ts";
 
@@ -1189,6 +1189,15 @@ test("an unreadable Forge is reported as unverified and never throws", async () 
     expect(text).toContain("NOT verified");
     expect(text).toContain("could not be read");
     expect(text).toContain("HTTP 500");
+});
+
+test("an unset Forge API URL is reported as not configured instead of guessing a port", async () => {
+    delete process.env.KENN_FORGE_API_URL;
+    expect(forgeApiBaseUrl()).toBeNull();
+    const text = await associationText(load(FORGE_TOOLS));
+    expect(text).toContain("NOT verified");
+    expect(text).toContain("KENN_FORGE_API_URL is not configured");
+    expect(workspaceTargets.reads ?? 0).toBe(0);
 });
 
 test("the read-back retries until Forge links the branch PR", async () => {

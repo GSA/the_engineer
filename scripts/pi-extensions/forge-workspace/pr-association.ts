@@ -22,11 +22,13 @@ function sameTarget(item: any, pr: PrRef): boolean {
 
 /** Reads the workspace targets Forge reports and looks for this PR. Never throws. */
 export async function readAssociation(workspaceId: string, pr: PrRef, tries = 3, delayMs = readBackDelayMs()): Promise<Association> {
+	const baseUrl = forgeApiBaseUrl();
+	if (!baseUrl) return { state: "unreadable", reason: "KENN_FORGE_API_URL is not configured" };
 	let outcome: Association = { state: "unreadable", reason: "not attempted" };
 	for (let attempt = 0; attempt < tries; attempt++) {
 		if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
 		try {
-			const response = await fetch(`${forgeApiBaseUrl()}/api/v1/workspaces/${encodeURIComponent(workspaceId)}/targets`, {
+			const response = await fetch(`${baseUrl}/api/v1/workspaces/${encodeURIComponent(workspaceId)}/targets`, {
 				signal: AbortSignal.timeout(READ_TIMEOUT_MS),
 			});
 			if (!response.ok) {

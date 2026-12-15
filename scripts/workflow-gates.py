@@ -17,7 +17,6 @@ import textwrap
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 FORGE_EXTENSION_PATH = HERE / "pi-extensions" / "forge-workspace" / "index.ts"
-LOCAL_ENV_PATH = HERE / "local_env.py"
 
 TEMPORARY_PLAN_PREFIXES = (
     ".local/plans/",
@@ -58,23 +57,20 @@ class GateError(ValueError):
     pass
 
 
-def _load_local_env():
-    spec = importlib.util.spec_from_file_location("local_env", LOCAL_ENV_PATH)
+def _load_script(name):
+    spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
+def _load_local_env():
+    return _load_script("local_env")
+
+
 def _node_executable() -> str:
-    local_env = _load_local_env()
-    try:
-        node_bin = local_env.node_bin_dir()
-        candidate = node_bin / "node"
-        if candidate.is_file():
-            return str(candidate)
-    except Exception:
-        pass
-    return "node"
+    candidate = _load_script("host_setup").prefix() / "node/bin/node"
+    return str(candidate) if candidate.is_file() else "node"
 
 
 def _probe_forge_extension(surface: str) -> dict:

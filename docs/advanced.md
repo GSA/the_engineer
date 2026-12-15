@@ -223,7 +223,8 @@ python3 scripts/local_env.py configure-librarian --librarian-root /abs/path/to/l
 - `python3 scripts/decision-trail.py` assembles a read-only retrospective in
   `.local/decision-trail/NAME.md` linking the approved ticket, Librarian audit
   hashes/locators, Kata task, Forge workspace, commit reviews, and PR decision
-  without copying corpus prose.
+  without copying corpus prose. Its roborev and Forge URLs follow
+  `ENGINEER_PORT_OFFSET`; `--roborev-url` and `--forge-url` override them.
 
 ## Optional: task-bound business evidence and seams
 

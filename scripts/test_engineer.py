@@ -416,8 +416,11 @@ class PocketEngineerTests(EngineerTestCase):
             engineer.check_pocket_host(version=(3, 12, 3))
         engineer.check_pocket_host(version=(3, 14, 0))
 
-    def test_a_home_without_pocket_engineer_gets_no_extra_python_check(self):
-        engineer.check_pocket_host(version=(3, 12, 3))
+    def test_an_older_python_without_pocket_engineer_gets_a_plain_requirement(self):
+        with self.assertRaisesRegex(RuntimeError, r"needs Python 3\.14\+.*3\.13") as raised:
+            engineer.check_pocket_host(version=(3, 13, 1))
+        self.assertNotIn("Pocket", str(raised.exception))
+        engineer.check_pocket_host(version=(3, 14, 0))
 
     def test_install_offers_the_pocket_key_after_the_build_and_skips_the_blank_prompt(self):
         self.make_pocket()
