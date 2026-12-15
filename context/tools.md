@@ -137,6 +137,7 @@ there, copy it here, update the pin.
   preserving existing `<instance>-librarian` bindings); unmanaged bindings are
   reported, not edited. Flags apply when a client restarts its MCP process;
   `scripts/verify-audit-binding.mjs` checks a fresh Pi client against the audit log.
+  Both verify scripts start that client through `scripts/pi-headless.mjs` (`withPiSession`, `pollUntil`).
 - `engineer_context.librarian.child_environment()`: the task-bound evidence
   consumer starts `librarian-mcp` with the MCP SDK's safe defaults plus locale,
   home and virtualenv variables only; tokens and keys in the host environment
