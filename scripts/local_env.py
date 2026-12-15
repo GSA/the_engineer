@@ -2740,15 +2740,29 @@ def init_repo(path, *, project=None, skip_kata=False, remove_guard=False):
                                         skip_kata=skip_kata, remove_guard_only=remove_guard)
 
 
+def native_links(home):
+    """The (link, target) pairs setup creates in the home directory."""
+    return ((home / ".local/bin/kata", RUNTIME_ROOT / "kata/kata"),
+            (home / ".local/bin/roborev", RUNTIME_ROOT / "roborev/bin/roborev"),
+            (home / ".roborev", STATE / "roborev"))
+
+
+def github_signed_in():
+    """True when the private GitHub CLI state records a github.com login; a missing file is False."""
+    try:
+        hosts = private_read(STATE / "gh/hosts.yml")
+    except FileNotFoundError:
+        return False
+    return any(line.rstrip() == "github.com:" for line in hosts.splitlines())
+
+
 def accept(home=None, repos=()):
     """Read-only fresh-host acceptance: report each check, never print secret values."""
     home = Path.home() if home is None else Path(home)
     command = f"{sys.executable} {RUNTIME_ROOT / 'scripts/local_env.py'}"
 
     def links():
-        for link, target in ((home / ".local/bin/kata", RUNTIME_ROOT / "kata/kata"),
-                             (home / ".local/bin/roborev", RUNTIME_ROOT / "roborev/bin/roborev"),
-                             (home / ".roborev", STATE / "roborev")):
+        for link, target in native_links(home):
             if not link.is_symlink() or link.resolve() != target.resolve():
                 raise RuntimeError(f"{link} must link to {target}; rerun dist/install.sh")
 
@@ -2803,11 +2817,7 @@ def accept(home=None, repos=()):
             raise RuntimeError(f"no private key; run {command} set-key") from None
 
     def github():
-        try:
-            hosts = private_read(STATE / "gh/hosts.yml")
-        except FileNotFoundError:
-            hosts = ""
-        if not any(line.rstrip() == "github.com:" for line in hosts.splitlines()):
+        if not github_signed_in():
             raise RuntimeError(f"no GitHub login; run {RUNTIME_ROOT / 'scripts/gh-local.py'} auth login "
                                "--hostname github.com --web --git-protocol https --insecure-storage")
 

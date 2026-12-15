@@ -56,6 +56,22 @@ def init_temp_repo(root: Path) -> Path:
     return repo
 
 
+class NodeExecutableTests(unittest.TestCase):
+    def test_uses_the_node_that_engineer_installed_for_the_user(self):
+        gates = load_module()
+        with tempfile.TemporaryDirectory() as home:
+            node = Path(home) / ".local/engineer/node/bin/node"
+            node.parent.mkdir(parents=True)
+            node.write_text("#!/bin/sh\n")
+            with unittest.mock.patch.dict("os.environ", {"HOME": home}):
+                self.assertEqual(gates._node_executable(), str(node))
+
+    def test_falls_back_to_node_on_path_without_an_installed_node(self):
+        gates = load_module()
+        with tempfile.TemporaryDirectory() as home, unittest.mock.patch.dict("os.environ", {"HOME": home}):
+            self.assertEqual(gates._node_executable(), "node")
+
+
 class PromptSurfaceTests(unittest.TestCase):
     def test_private_pi_surface_loads_repo_policy_without_forge_override(self):
         gates = load_module()

@@ -7,14 +7,14 @@ No shortcut holds a key or any other secret; the key is only typed at the hidden
 """
 
 import json
-import os
 from pathlib import Path
-import platform
 import shutil
 import socket
 import subprocess
 import tempfile
 from urllib.parse import urlsplit
+
+from host_setup import is_wsl
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = "windows/shortcuts.ps1"
@@ -71,10 +71,6 @@ def plan(*, distro, launcher, links, copilot, previous=()):
     known = [shortcut_name(label) for _, label, _, _ in FIXED + ASSISTANTS]
     known += [shortcut_name(f"Open {name}") for _, name in ALL_LINKS]
     return {"add": add, "remove": sorted((set(known) | set(previous)) - wanted)}
-
-
-def is_wsl():
-    return bool(os.environ.get("WSL_DISTRO_NAME")) and "microsoft" in platform.release().lower()
 
 
 def is_file(path):

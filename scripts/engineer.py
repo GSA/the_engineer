@@ -180,13 +180,18 @@ def detect_pocket_engineer():
 
 
 def check_pocket_host(version=None):
-    """Explain the upgrade when Pocket Engineer's older Ubuntu and Python cannot run Engineer."""
+    """Refuse Python older than MIN_PYTHON; explain the upgrade when Pocket Engineer set up this host."""
     version = tuple(sys.version_info[:3]) if version is None else tuple(version)
-    if version >= MIN_PYTHON or detect_pocket_engineer() is None:
+    if version >= MIN_PYTHON:
         return
+    found = ".".join(map(str, version[:2]))
+    needed = ".".join(map(str, MIN_PYTHON))
+    if detect_pocket_engineer() is None:
+        raise RuntimeError(f"Engineer needs Python {needed}+ (this is Python {found}). "
+                           "Install it, for example on Ubuntu 26.04: sudo apt-get install -y python3")
     raise RuntimeError(
-        "Pocket Engineer set up this Ubuntu with Python " + ".".join(map(str, version[:2])) + ", "
-        "but Engineer needs Ubuntu 26.04 or newer with Python " + ".".join(map(str, MIN_PYTHON)) + "+. "
+        "Pocket Engineer set up this Ubuntu with Python " + found + ", "
+        "but Engineer needs Ubuntu 26.04 or newer with Python " + needed + "+. "
         "Pocket Engineer is not changed. To keep both, create a second Ubuntu 26.04 distro and run "
         f"./engineer install there (steps: {WSL_GUIDE}).")
 
@@ -337,10 +342,9 @@ def install(args):
 
 def github_signed_in():
     try:
-        hosts = local_env.private_read(local_env.STATE / "gh/hosts.yml")
-    except (FileNotFoundError, RuntimeError):
+        return local_env.github_signed_in()
+    except RuntimeError:  # unreadable (not private) sign-in state counts as signed out
         return False
-    return any(line.rstrip() == "github.com:" for line in hosts.splitlines())
 
 
 def login():
@@ -762,9 +766,8 @@ def uninstall(ask, *, purge):
             repo_init.remove_guard(Path(entry["path"]))
         if entry.get("hooks_added"):
             run([str(local_env.RUNTIME_ROOT / "roborev/bin/roborev"), "hook", "uninstall"], cwd=entry["path"])
-    remove_link(HOME / ".local/bin/kata", local_env.RUNTIME_ROOT / "kata/kata")
-    remove_link(HOME / ".local/bin/roborev", local_env.RUNTIME_ROOT / "roborev/bin/roborev")
-    remove_link(HOME / ".roborev", local_env.STATE / "roborev")
+    for link, target in local_env.native_links(HOME):
+        remove_link(link, target)
     kata_config = HOME / ".kata/config.toml"
     if not record.get("kata_config_existed") and kata_config.is_file():
         kata_config.unlink()

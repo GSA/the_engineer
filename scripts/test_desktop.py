@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import desktop
+import host_setup
 
 LINKS = [("forge", "Forge", "http://127.0.0.1:18091/"), ("kata", "Kata", "http://127.0.0.1:17777/kata"),
          ("roborev", "roborev", "http://127.0.0.1:17374/reviews"),
@@ -68,6 +69,11 @@ class PlanTests(unittest.TestCase):
         text = json.dumps(make_plan())
         for word in ("key=", "token", "secret", "password"):
             self.assertNotIn(word, text.lower())
+
+
+class WslDetectionTests(unittest.TestCase):
+    def test_desktop_uses_the_one_wsl_check_that_reads_the_kernel_not_the_environment(self):
+        self.assertIs(desktop.is_wsl, host_setup.is_wsl)
 
 
 class SyncTests(unittest.TestCase):

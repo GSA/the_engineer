@@ -40,8 +40,9 @@ export function ownForgeTargetKeys(): string[] {
 	return key === DEFAULT_FORGE_TARGET_KEY ? [key, LEGACY_FORGE_PI_TARGET_KEY] : [key];
 }
 
-export function forgeApiBaseUrl(): string {
-	return (process.env.KENN_FORGE_API_URL || "http://127.0.0.1:18091").replace(/\/+$/, "");
+// The launcher always sets KENN_FORGE_API_URL from the saved port offset; there is no default port to guess.
+export function forgeApiBaseUrl(): string | null {
+	return process.env.KENN_FORGE_API_URL?.replace(/\/+$/, "") || null;
 }
 
 export function readOverrideFile(cwd: string): { path: string; content: string } | null {

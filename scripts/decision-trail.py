@@ -27,6 +27,8 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
+import local_env
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LOCAL = REPO_ROOT / ".local"
 AUDIT_SCHEMA = "librarian-mcp-audit-v1"
@@ -444,8 +446,8 @@ def main(argv=None):
     parser.add_argument("--approved-at")
     parser.add_argument("--qualifier-model", help="Librarian qualifier model, if known from another record")
     parser.add_argument("--name", required=True, help="report name under .local/decision-trail/")
-    parser.add_argument("--roborev-url", default=os.environ.get("ROBOREV_API_URL", "http://127.0.0.1:17373/api"))
-    parser.add_argument("--forge-url", default=os.environ.get("FORGE_API_URL", "http://127.0.0.1:18091/api/v1"))
+    parser.add_argument("--roborev-url", default=os.environ.get("ROBOREV_API_URL", f"http://127.0.0.1:{local_env.ROBOREV_PORT}/api"))
+    parser.add_argument("--forge-url", default=os.environ.get("FORGE_API_URL", f"http://127.0.0.1:{local_env.FORGE_PORT}/api/v1"))
     options = parser.parse_args(argv)
     approval = {"approved_by": options.approved_by, "approved_at": options.approved_at} \
         if options.approved_by and options.approved_at else None
