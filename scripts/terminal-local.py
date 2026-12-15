@@ -2,10 +2,9 @@
 """Open persistent standalone terminals without touching Forge's tmux server."""
 
 import argparse
-import os
 import sys
 
-from local_env import terminal_launch
+from local_env import exec_launcher, terminal_launch
 
 
 def main():
@@ -19,13 +18,7 @@ def main():
     args = parser.parse_args(sys.argv[1:] or ["open"])
     if args.action == "open" and not (sys.stdin.isatty() and sys.stdout.isatty()):
         parser.error("open requires an interactive terminal")
-    try:
-        os.umask(0o077)
-        command, environment = terminal_launch(args.action, getattr(args, "name", "engineer"))
-        os.execve(command[0], command, environment)
-    except (OSError, ValueError, KeyError, RuntimeError) as error:
-        print(f"ERROR: {error}", file=sys.stderr)
-        return 1
+    exec_launcher(terminal_launch, args.action, getattr(args, "name", "engineer"))
 
 
 if __name__ == "__main__":

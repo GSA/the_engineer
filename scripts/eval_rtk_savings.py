@@ -41,7 +41,6 @@ COMMAND_TIMEOUT = 180
 REWRITE_EXITS = (0, 3)
 DEFAULT_SKIPPED_PATH_PARTS = ("cui", "restricted", "corpus", "librarian", "collector", "\x66\x61\x6c\x63\x6f\x6e")
 SKIPPED_PATH_PART = DEFAULT_SKIPPED_PATH_PARTS[0]
-SHA = "e24a74d05cc66fe7e4eaa31421198314bbb68ad434570141808c58ee2bf4035a"
 
 
 def estimate_tokens(size):
