@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from types import SimpleNamespace
 import tomllib
 import unittest
 from unittest.mock import MagicMock, patch
@@ -18,6 +17,7 @@ import urllib.error
 
 import local_env
 import local_state
+import test_support
 
 
 class RuntimeRootTests(unittest.TestCase):
@@ -230,16 +230,11 @@ class IdentityTests(unittest.TestCase):
 
 class LocalEnvironmentTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="local-env-test-", dir=local_state.state_parent())
-        self.addCleanup(self.temporary.cleanup)
+        private = test_support.private_environment(self, prefix="local-env-test-", home="real-home")
         cwd = Path.cwd()
         self.addCleanup(os.chdir, cwd)
-        self.root = Path(self.temporary.name)
-        self.state = self.root / "environment"
+        self.root, self.state, self.home = private.root, private.state, private.home
         self.addCleanup(patch.stopall)
-        patch.object(local_env, "STATE", self.state).start()
-        patch.object(local_env.pwd, "getpwuid",
-                     return_value=SimpleNamespace(pw_dir=str(self.root / "real-home"))).start()
         self.global_pi = self.root / "global-pi"
         self.global_pi.mkdir()
         patch.object(local_env, "GLOBAL_PI", self.global_pi).start()
@@ -1734,7 +1729,7 @@ class LocalEnvironmentTests(unittest.TestCase):
                 self.assertEqual(saved.read_bytes(), before)
 
     def direct_api_dirs(self):
-        return [str(self.root / "real-home/.agentsview/direct-api"),
+        return [str(self.home / ".agentsview/direct-api"),
                 str(self.state / "home/.agentsview/direct-api")]
 
     def tracking_sources(self):
@@ -3150,21 +3145,19 @@ class HandoffTests(unittest.TestCase):
     """verify-handoff joins Forge, Kata, AgentsView and roborev records read-only."""
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
+        private = test_support.private_environment(self)
+        root = private.root
         self.addCleanup(patch.stopall)
-        root = Path(self.temporary.name)
         self.worktree = root / "worktree"
         subprocess.run(["git", "init", "-q", "-b", "kenn-forge/kata/t1", str(self.worktree)], check=True)
         subprocess.run(["git", "-C", str(self.worktree), "-c", "user.name=t", "-c", "user.email=t@t",
                         "commit", "-q", "--allow-empty", "-m", "c"], check=True)
         self.sha = subprocess.run(["git", "-C", str(self.worktree), "rev-parse", "HEAD"],
                                   text=True, capture_output=True, check=True).stdout.strip()
-        self.state = root / "environment"
+        self.state = private.state
         sessions = self.state / "pi/sessions/--worktree--"
         sessions.mkdir(parents=True)
         (sessions / "2026-11-01T00-00-00-000Z_sess-1.jsonl").touch()
-        patch.object(local_env, "STATE", self.state).start()
         kata = {"daemon_id": "local", "project_uid": "P1", "issue_uid": "I1",
                 "qualified_id": "proj#t1", "title": "Task one"}
         self.data = {
