@@ -41,11 +41,8 @@ UPGRADE_DIR = ROOT / ".local/upgrade"
 KEEP_SNAPSHOTS = 3
 SMOKE_PORT_OFFSET = "3000"
 SUBMODULES = ("agentsview", "forge", "kata", "roborev", "superpowers")
-# Start order; stop runs in reverse so Forge never outlives Kata/roborev.
-SERVICES = ("kata", "roborev", "agentsview", "forge")
-UNITS = {"kata": local_env.KATA_UNIT, "roborev": local_env.ROBOREV_UNIT,
-         "agentsview": local_env.AGENTSVIEW_UNIT, "forge": local_env.FORGE_UNIT}
-SERVICE_SOURCES = {"kata": "kata", "roborev": "roborev", "agentsview": "agentsview", "forge": "forge"}
+SERVICES = local_env.SERVICES
+UNITS = local_env.UNITS
 DATABASES = ("kata/kata.db", "roborev/reviews.db", "roborev/reviews.search.db",
              "agentsview/sessions.db", "forge/forge.db")
 CONFIGS = ("environment.json", "usai.json", "pi/settings.json", "pi/models.json",
@@ -234,6 +231,10 @@ def prepare_tree():
 
 def tree_heads():
     return {name: git(tree() / name, "rev-parse", "HEAD") for name in SUBMODULES}
+
+
+# Order of ``shipped`` paths; each name is also its source submodule.
+SHIPPED_ORDER = ("kata", "roborev", "agentsview", "forge")
 
 
 def shipped(config):
@@ -445,8 +446,8 @@ def gate(timeout=180, interval=5):
             problems.append(f"accept: {'; '.join(failed) or error}")
         else:
             versions = running_versions()
-            for name, source in SERVICE_SOURCES.items():
-                repo = ROOT / source
+            for name in SERVICES:
+                repo = ROOT / name
                 entry = versions[name]
                 reported = entry.get("version", "")
                 if not matches_source(repo, reported, entry.get("revision", "")):
@@ -616,9 +617,9 @@ def verify(*, build=True, smoke=True):
 
 def check_candidate(config, smoke):
     path = tree()
-    for name, binary in zip(SERVICE_SOURCES, shipped(config)):
+    for name, binary in zip(SHIPPED_ORDER, shipped(config)):
         candidate = in_tree(binary)
-        repo = path / SERVICE_SOURCES[name]
+        repo = path / name
         reported = sh([candidate, "version"], capture=True, timeout=30)
         if not matches_source(repo, reported):
             head = git(repo, "rev-parse", "HEAD")

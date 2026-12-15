@@ -240,7 +240,7 @@ class InstallRecordTests(EngineerTestCase):
         with patch.object(engineer.host_setup, "prepare", return_value={}), \
                 contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "build"):
             engineer.install(engineer.build_parser().parse_args(["install", "--yes", "--copilot", "no"]))
-        self.assertEqual(seen, [[f"engineer-{name}.service" for name in engineer.SERVICES]])
+        self.assertEqual(seen, [[f"engineer-{name}.service" for name in local_env.SERVICES]])
 
     def install_without_dev_tools(self, record=None):
         if record is not None:
@@ -271,7 +271,7 @@ class InstallRecordTests(EngineerTestCase):
         self.assertEqual(engineer.units(), ["engineer-agentsview.service"])
 
     def test_dropping_dev_tools_disables_only_their_units(self):
-        all_units = [f"engineer-{name}.service" for name in engineer.SERVICES]
+        all_units = [f"engineer-{name}.service" for name in local_env.SERVICES]
         self.install_without_dev_tools({"units": all_units, "repos": [], "choices": {
             "copilot": False, "copilot_command": False, "dev_tools": True, "pi_command": True}})
         disabled = [command[-1] for command in self.commands if command[:3] == ["systemctl", "--user", "disable"]]

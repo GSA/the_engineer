@@ -228,9 +228,10 @@ def evaluate_prompt_surface(
     surface: str,
     *,
     cwd: Path | None = None,
-    coding_model: str = "claude-opus-5.5",
-    review_model: str = "gemini-4-argon",
+    coding_model: str | None = None,
+    review_model: str | None = None,
 ) -> dict:
+    """Evaluate one prompt surface; unnamed models default to local_env's gate coder and Argon reviewer."""
     if surface == "private_pi":
         probe = _probe_forge_extension("private_pi")
         return {
@@ -267,6 +268,8 @@ def evaluate_prompt_surface(
             "requires_human_merge": True,
         }
     if surface == "roborev_review":
+        coding_model = local_env.GATE_CODER_MODEL if coding_model is None else coding_model
+        review_model = local_env.ARGON_MODEL if review_model is None else review_model
         try:
             coding_norm, review_norm = local_env.validate_paired_models(coding_model, review_model)
             coding_family = local_env.usai_model_family(coding_norm)
@@ -524,8 +527,8 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
     prompt_roborev = evaluate_prompt_surface("roborev_review")
     prompt_same_family = evaluate_prompt_surface(
         "roborev_review",
-        coding_model="claude-opus-5.5",
-        review_model="claude-sonnet-5.5",
+        coding_model=local_env.GATE_CODER_MODEL,
+        review_model=local_env.DEFAULT_CODER_MODEL,
     )
     prompt_passed = (
         prompt_private["allowed"]
@@ -891,8 +894,8 @@ def main(argv: list[str] | None = None) -> int:
         choices=["private_pi", "forge_workspace", "roborev_review"],
         default="forge_workspace",
     )
-    prompts_cmd.add_argument("--coding-model", default="claude-opus-5.5")
-    prompts_cmd.add_argument("--review-model", default="gemini-4-argon")
+    prompts_cmd.add_argument("--coding-model", default=None)
+    prompts_cmd.add_argument("--review-model", default=None)
 
     plans_cmd = subparsers.add_parser("check-plans", help="Check repository for temporary working plans/specs")
     plans_cmd.add_argument("--repo", type=Path, default=REPO_ROOT)
