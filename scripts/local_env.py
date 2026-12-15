@@ -190,6 +190,8 @@ JQ_VERSION = "1.7.1"
 JQ_BINARY = RUNTIME_ROOT / f".local/tools/jq-{JQ_VERSION}/bin/jq"
 RTK_VERSION = "1.3.0"  # Apache-2.0 "rtk-oss" edition; pinned by scripts/bootstrap-toolchains.sh
 RTK_BINARY = RUNTIME_ROOT / f".local/tools/rtk-{RTK_VERSION}/bin/rtk"
+RUFF_VERSION = "0.17.5"  # pinned by scripts/bootstrap-toolchains.sh; matches repositories' required-version
+RUFF_BINARY = RUNTIME_ROOT / f".local/tools/ruff-{RUFF_VERSION}/bin/ruff"
 PYDEPS_DIR = RUNTIME_ROOT / ".local/tools/pydeps"
 DEFAULT_PORTS = {"roborev": 17373, "roborev_web": 17374, "kata": 17777,
                  "agentsview": 18080, "forge": 18091, "forge_mcp": 18092}
@@ -485,7 +487,7 @@ def base_environment(roborev_executable=None):
     env = {
         "PATH": os.pathsep.join([str(GH_BINARY.parent), str(roborev_executable.parent),
                                 str(RUNTIME_ROOT / "kata"), str(RUNTIME_ROOT / "agentsview"),
-                                str(JQ_BINARY.parent), str(RTK_BINARY.parent),
+                                str(JQ_BINARY.parent), str(RTK_BINARY.parent), str(RUFF_BINARY.parent),
                                 str(PYDEPS_DIR / "bin"), os.environ["PATH"], str(Path.home() / ".local/bin")]),
         "ENGINEER_RUNTIME_ROOT": str(RUNTIME_ROOT),
         "HOME": str(home),
@@ -518,6 +520,8 @@ def base_environment(roborev_executable=None):
     }
     if os.environ.get("ENGINEER_DISABLE_RTK", "").strip() == "1":
         env["ENGINEER_DISABLE_RTK"] = "1"  # the caller's opt-out reaches Pi
+    if os.environ.get("ENGINEER_DISABLE_RUFF_GATE", "").strip() == "1":
+        env["ENGINEER_DISABLE_RUFF_GATE"] = "1"  # the caller's opt-out reaches Pi
     env.update(network_environment())
     if PYDEPS_DIR.is_dir():
         existing_py = os.environ.get("PYTHONPATH", "").strip()

@@ -1201,3 +1201,101 @@ test("the finishing prompt verifies the PR link and reports an unverified one wi
     }
     expect(FINISHING_BRANCH_OVERRIDE).toContain("do not republish");
 });
+
+// Repositories that configure ruff gate CI on `ruff check`; Pi runs it before `git push` so a
+// lint failure is fixed locally instead of burning a CI run and the tokens to read its log.
+function ruffFixture({ exit = 1, output = "tools/x.py:1:1: F401 `os` imported but unused\n", config = "ruff.toml" } = {}) {
+    const bin = join(cwd, "ruffbin");
+    mkdirSync(bin, { recursive: true });
+    const log = join(cwd, "ruff-calls.log");
+    writeFileSync(join(bin, "ruff"), `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }) + "\\n");
+process.stdout.write(${JSON.stringify(output)});
+process.exit(${exit});
+`, { mode: 0o700 });
+    process.env.PATH = `${bin}:${saved.PATH}`;
+    if (config) writeFileSync(join(cwd, config), 'select = ["F"]\n');
+    return () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+}
+
+test("git push is blocked with ruff's findings when the repository's ruff check fails", async () => {
+    const calls = ruffFixture();
+    const { outcome } = await bashCall(load(), "git push -u origin HEAD");
+    expect(outcome.block).toBe(true);
+    expect(outcome.reason).toContain("F401");
+    expect(outcome.reason).toContain("ruff check");
+    expect(calls()).toHaveLength(1);
+    expect(calls()[0].args).toEqual(expect.arrayContaining(["check", "--no-cache"]));
+});
+
+test("git push runs when ruff passes, is not configured, or is not installed", async () => {
+    const calls = ruffFixture({ exit: 0, output: "All checks passed!\n" });
+    expect((await bashCall(load(), "git push -u origin HEAD")).outcome).toBeUndefined();
+    expect(calls()).toHaveLength(1);
+    rmSync(join(cwd, "ruff.toml"));
+    expect((await bashCall(load(), "git push")).outcome).toBeUndefined();
+    expect(calls()).toHaveLength(1);
+    ruffFixture({ exit: 1, config: null });
+    writeFileSync(join(cwd, "pyproject.toml"), "[tool.ruff.lint]\nselect = ['F']\n");
+    expect((await bashCall(load(), "git push")).outcome.block).toBe(true);
+    process.env.PATH = "/usr/bin:/bin";
+    expect((await bashCall(load(), "git push")).outcome).toBeUndefined();
+});
+
+test("a ruff configuration or runtime error (exit 2) does not block the push", async () => {
+    ruffFixture({ exit: 2, output: "ruff failed\n" });
+    expect((await bashCall(load(), "git push")).outcome).toBeUndefined();
+});
+
+test("only real git push commands are checked, through git options, wrappers and bash -c", async () => {
+    const calls = ruffFixture();
+    mkdirSync(join(cwd, "sub"));
+    for (const command of ["git status", "echo git push", "git log --grep push", "git commit -m 'git push'"]) {
+        expect((await bashCall(load(), command)).outcome).toBeUndefined();
+    }
+    expect(calls()).toHaveLength(0);
+    for (const command of ["git -c core.x=1 push origin HEAD", "cd sub && git push", "bash -c 'git push'", "timeout 60 git push"]) {
+        expect((await bashCall(load(), command)).outcome?.block).toBe(true);
+    }
+});
+
+test("git -C points the ruff check at that repository", async () => {
+    const other = join(cwd, "other");
+    mkdirSync(other);
+    execFileSync("git", ["init", "-q", "-b", "feature-b", other]);
+    const calls = ruffFixture({ config: null });
+    writeFileSync(join(other, "ruff.toml"), 'select = ["F"]\n');
+    expect((await bashCall(load(), "git -C other push")).outcome.block).toBe(true);
+    expect(calls()[0].cwd).toContain("other");
+});
+
+test("every repository a command pushes is checked, not just the first", async () => {
+    const first = join(cwd, "repo-a");
+    const second = join(cwd, "repo-b");
+    for (const dir of [first, second]) {
+        mkdirSync(dir);
+        execFileSync("git", ["init", "-q", "-b", "feature-b", dir]);
+        writeFileSync(join(dir, "ruff.toml"), 'select = ["F"]\n');
+    }
+    // ruff fails only where a marker file exists
+    const bin = join(cwd, "ruffbin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "ruff"), `#!${process.execPath}
+import { existsSync } from "node:fs";
+if (existsSync("bad")) { console.log("F401 in " + process.cwd()); process.exit(1); }
+`, { mode: 0o700 });
+    process.env.PATH = `${bin}:${saved.PATH}`;
+    writeFileSync(join(second, "bad"), "");
+    const { outcome } = await bashCall(load(), "git -C repo-a push && git -C repo-b push");
+    expect(outcome.block).toBe(true);
+    expect(outcome.reason).toContain("repo-b");
+    expect((await bashCall(load(), "git -C repo-a push")).outcome).toBeUndefined();
+});
+
+test("ENGINEER_DISABLE_RUFF_GATE=1 lets a failing push run", async () => {
+    const calls = ruffFixture();
+    process.env.ENGINEER_DISABLE_RUFF_GATE = "1";
+    expect((await bashCall(load(), "git push")).outcome).toBeUndefined();
+    expect(calls()).toHaveLength(0);
+});

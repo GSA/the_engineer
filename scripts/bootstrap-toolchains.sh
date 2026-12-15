@@ -81,6 +81,30 @@ if [[ "$(RTK_TELEMETRY_DISABLED=1 "$rtk_binary" --version)" != "rtk $rtk_version
     exit 1
 fi
 
+# ruff: repositories such as the_librarian gate CI on `ruff check`. Pi runs the
+# same check before `git push` (forge-workspace/ruff-gate.ts), so a lint error is
+# fixed locally rather than discovered in a failed CI run. Keep the version in
+# step with the repositories' `required-version`.
+ruff_version=0.17.5
+ruff_binary=".local/tools/ruff-$ruff_version/bin/ruff"
+if [[ ! -x "$ruff_binary" ]]; then
+    archive=".local/downloads/ruff-${ruff_version}-x86_64-unknown-linux-musl.tar.gz"
+    curl --fail --location --silent --show-error --max-time 180 \
+        "https://github.com/astral-sh/ruff/releases/download/$ruff_version/ruff-x86_64-unknown-linux-musl.tar.gz" \
+        -o "$archive"
+    printf '%s\n' \
+        "dc94b7e225b8910fb6f55298ada32d00e356dbd195a5ffb647847f388cb54f84  $archive" \
+        | sha256sum --check
+    mkdir -p ".local/tools/ruff-$ruff_version/bin"
+    tar -xzf "$archive" -C ".local/tools/ruff-$ruff_version/bin" --strip-components=1 \
+        ruff-x86_64-unknown-linux-musl/ruff
+    chmod 755 "$ruff_binary"
+fi
+if [[ "$("$ruff_binary" --version)" != "ruff $ruff_version" ]]; then
+    echo "ruff version mismatch in $ruff_binary." >&2
+    exit 1
+fi
+
 export npm_config_cache="$PWD/.local/cache/npm"
 mkdir -p .local/downloads .local/tools/go-1.27.4
 if [[ ! -x .local/tools/go-1.27.4/bin/go ]]; then

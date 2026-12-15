@@ -226,6 +226,7 @@ adversarial pairing via `--review-model`:
   - Filters parent repo `AGENTS.md` files from child worktrees under `.local/environment/forge/worktrees/`.
   - Overrides `superpowers:brainstorming`, `superpowers:writing-plans`, and `superpowers:finishing-a-development-branch` so workspace agents execute autonomously without mid-task approval stops, share the bounded delivery review policy in `context/engineering-workflow.md`, format PR descriptions via `gemini-4-argon` (recording body-free token usage as an AgentsView Direct API session file in `$AGENTSVIEW_DIRECT_API_DIR`, default `~/.agentsview/direct-api`), and register PR/Kata targets with Forge. Coder, finishing and formatter prompts share content-led guidance: no size tiers or paragraph/bullet quotas, concise prose for focused changes, optional lists/sections for independent concerns, and retained task references and actionable caveats.
   - Compresses allowed `bash` calls with RTK (`rtk.ts`): after the publication guard and roborev budget judge the original command, `rtk rewrite -- <cmd>` (exit 0 or 3) swaps in the compact form. PR create/edit and `roborev` commands are left alone, and the rewrite is skipped when `rtk` is absent, `RTK_TELEMETRY_DISABLED` is not `1`, `RTK_DB_PATH` is unset, or `ENGINEER_DISABLE_RTK=1`.
+  - Runs `ruff check --no-cache` before an agent `git push` (`ruff-gate.ts`) in any repository that configures ruff (`ruff.toml`, `.ruff.toml` or `[tool.ruff]` in `pyproject.toml`), preferring the repository's `.venv/bin/ruff`, then the pinned `.local/tools/ruff-0.17.5/bin/ruff` on `PATH`. Findings block the push with the ruff output so the lint failure is fixed locally instead of in CI; a missing ruff, a ruff error (exit 2) or `ENGINEER_DISABLE_RUFF_GATE=1` lets the push run. Repositories that pin another version must keep `required-version` in step with `RUFF_VERSION` in `scripts/local_env.py`.
   - Seeds `.local/environment/home/.gitconfig` and `.config/git/ignore`, and exposes `jq` (`.local/tools/jq-1.7.1/bin`) and shared Python test dependencies (`.local/tools/pydeps`) on `PATH`/`PYTHONPATH`.
 
 ## Task-bound evidence consumer and seam scanner
@@ -295,7 +296,7 @@ evidence.
 
 ## Build and test commands
 
-- Toolchain bootstrap and submodule builds (`Go 1.27.4`, `Bun 1.3.14 / 1.4.4`, `gh 2.102.0`, `jq 1.7.1`, `rtk-oss 1.3.0`):
+- Toolchain bootstrap and submodule builds (`Go 1.27.4`, `Bun 1.3.14 / 1.4.4`, `gh 2.102.0`, `jq 1.7.1`, `rtk-oss 1.3.0`, `ruff 0.17.5`):
   ```sh
   bash scripts/bootstrap-toolchains.sh
   bash scripts/build.sh agentsview kata

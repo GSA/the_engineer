@@ -124,6 +124,23 @@ class NetworkEnvironmentTests(unittest.TestCase):
         self.assertEqual(wildcard["NO_PROXY"], "*")
         self.assertEqual(wildcard["no_proxy"], "*")
 
+    def test_base_environment_exposes_the_pinned_ruff(self):
+        env = local_env.base_environment(roborev_executable=self.root / "bin/roborev")
+        self.assertIn(str(local_env.RUFF_BINARY.parent), env["PATH"].split(os.pathsep))
+        self.assertEqual(local_env.RUFF_BINARY.name, "ruff")
+        self.assertIn(f"ruff-{local_env.RUFF_VERSION}", str(local_env.RUFF_BINARY))
+        script = (Path(local_env.__file__).resolve().parent / "bootstrap-toolchains.sh").read_text()
+        self.assertIn(f"ruff_version={local_env.RUFF_VERSION}\n", script)
+
+    def test_ruff_gate_opt_out_reaches_pi(self):
+        with patch.dict(os.environ, {"ENGINEER_DISABLE_RUFF_GATE": "1"}):
+            env = local_env.base_environment(roborev_executable=self.root / "bin/roborev")
+        self.assertEqual(env["ENGINEER_DISABLE_RUFF_GATE"], "1")
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("ENGINEER_DISABLE_RUFF_GATE", None)
+            env = local_env.base_environment(roborev_executable=self.root / "bin/roborev")
+        self.assertNotIn("ENGINEER_DISABLE_RUFF_GATE", env)
+
     def test_only_ca_node_options_pass_through(self):
         env = self.network({"NODE_OPTIONS": "--max-old-space-size=64 --use-openssl-ca --inspect"})
         self.assertEqual(env["NODE_OPTIONS"], "--use-openssl-ca")
