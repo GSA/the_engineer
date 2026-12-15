@@ -165,7 +165,7 @@ def check_plans(repo, base, plans_check):
     if result["allowed"]:
         return check("temporary-plans", "pass", "no temporary plans or specs")
     return check("temporary-plans", "fail", "temporary plans present: " + ", ".join(result["violations"]),
-                 "Move shipped usage into README.md or context/, then remove the plan files and commit the removal.")
+                 "Move shipped usage into a new doc file named for the capability (or the few lines of README.md or context/ it makes wrong), then remove the plan files and commit the removal.")
 
 
 def kata_wants_evidence(task):
