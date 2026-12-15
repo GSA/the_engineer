@@ -275,7 +275,7 @@ def resolve_node(missing, explicit=None):
     node = explicit or shutil.which("node")
     if node is None:
         raise RuntimeError(missing)
-    return Path(node).resolve()
+    return Path(node).expanduser().resolve()
 
 
 def check_unit_prefix(config_path=None):

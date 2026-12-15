@@ -3040,6 +3040,8 @@ class SharedHelperTests(unittest.TestCase):
         self.assertEqual(local_env.resolve_node("no node", explicit), explicit.resolve())
         with patch.object(local_env.shutil, "which", return_value=str(explicit)):
             self.assertEqual(local_env.resolve_node("no node"), explicit.resolve())
+        with patch.dict(os.environ, {"HOME": str(self.root)}):
+            self.assertEqual(local_env.resolve_node("no node", Path("~/node")), explicit.resolve())
         with patch.object(local_env.shutil, "which", return_value=None), \
                 self.assertRaisesRegex(RuntimeError, "no node here"):
             local_env.resolve_node("no node here")
