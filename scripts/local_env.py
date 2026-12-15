@@ -1257,11 +1257,6 @@ def fetch_usai_catalog(base_url, key):
     return {"models": sorted(set(ids)), "model_limits": dict(sorted(limits.items()))}
 
 
-def fetch_usai_models(base_url, key):
-    """Return the sorted model IDs USAi advertises for ``key``."""
-    return fetch_usai_catalog(base_url, key)["models"]
-
-
 def save_usai_catalog(base_url, ids, limits=None):
     json_write(STATE / "usai-models.json", {
         "base_url": validate_base_url(base_url), "fetched_at": datetime.now(timezone.utc).isoformat(),
@@ -1910,6 +1905,17 @@ def github_cli_launch(args):
     return [str(GH_BINARY), *args], env
 
 
+def exec_launcher(launch, *args):
+    """Replace this process with ``launch(*args)``'s ``(command, environment)``, or exit 1 with ``ERROR:``."""
+    try:
+        os.umask(0o077)
+        command, environment = launch(*args)
+        os.execve(command[0], command, environment)
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        sys.exit(1)
+
+
 def terminal_launch(action, name="engineer"):
     if action not in ("open", "list", "stop"):
         raise RuntimeError("terminal action must be open, list or stop")
@@ -2095,7 +2101,6 @@ USAI_PRICE_AS = {
     "gpt_5_4_default_v2": "gpt-5.4",
     "gpt_5_5_default_v2": "gpt-5.5",
 }
-GUARDED_SOL_PRICE_AS = USAI_PRICE_AS
 
 
 def configure_agentsview_pricing():

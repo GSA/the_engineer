@@ -1249,6 +1249,24 @@ class LocalEnvironmentTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "owned tmux socket"):
             local_env.terminal_launch("list")
 
+    def test_exec_launcher_executes_the_launch_with_a_private_umask(self):
+        launch = MagicMock(return_value=(["/x/tool", "a"], {"K": "v"}))
+        with patch.object(os, "umask") as umask, patch.object(os, "execve") as execute:
+            local_env.exec_launcher(launch, "a", "b")
+        launch.assert_called_once_with("a", "b")
+        umask.assert_called_once_with(0o077)
+        execute.assert_called_once_with("/x/tool", ["/x/tool", "a"], {"K": "v"})
+
+    def test_exec_launcher_reports_launch_errors_and_exits_1(self):
+        for error in (RuntimeError("no key"), OSError("denied"), subprocess.SubprocessError("boom")):
+            stderr = io.StringIO()
+            with patch.object(os, "execve") as execute, contextlib.redirect_stderr(stderr), \
+                    self.assertRaises(SystemExit) as result:
+                local_env.exec_launcher(MagicMock(side_effect=error))
+            self.assertEqual(result.exception.code, 1)
+            self.assertEqual(stderr.getvalue(), f"ERROR: {error}\n")
+            execute.assert_not_called()
+
     def test_terminal_entrypoint_executes_scoped_command(self):
         with patch.object(sys, "argv", ["terminal-local.py", "list"]), \
                 patch.object(os, "execve") as execute, \

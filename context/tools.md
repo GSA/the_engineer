@@ -24,8 +24,7 @@ All ports derive from `DEFAULT_PORTS` in `scripts/local_env.py` plus
 AgentsView prices guarded and underscore USAi deployments through
 `custom_model_pricing.<model>.price_as` in `agentsview/config.toml`.
 `local_env.py configure-agentsview-pricing` (run by `dist/install.py`)
-appends the `USAI_PRICE_AS` mappings (`GUARDED_SOL_PRICE_AS` alias retained)
-and refuses conflicting entries.
+appends the `USAI_PRICE_AS` mappings and refuses conflicting entries.
 
 AgentsView tracks Direct API sessions (`[agents.direct-api]` in
 `agentsview/config.toml`) from `~/.agentsview/direct-api` in the real home and
@@ -137,6 +136,7 @@ there, copy it here, update the pin.
   preserving existing `<instance>-librarian` bindings); unmanaged bindings are
   reported, not edited. Flags apply when a client restarts its MCP process;
   `scripts/verify-audit-binding.mjs` checks a fresh Pi client against the audit log.
+  Both verify scripts start that client through `scripts/pi-headless.mjs` (`withPiSession`, `pollUntil`).
 - `engineer_context.librarian.child_environment()`: the task-bound evidence
   consumer starts `librarian-mcp` with the MCP SDK's safe defaults plus locale,
   home and virtualenv variables only; tokens and keys in the host environment
@@ -235,6 +235,7 @@ adversarial pairing via `--review-model`:
 MCP `engineer-context-mcp`) is optional and needs a bound Librarian. It composes `engineer.task-context/v2` packets from the
 Librarian MCP server, routed explicitly per `engineer.context-config/v2`. The
 consumer never discovers providers, writes provider state, or mutates a task.
+Shared helpers: `storage.read_bounded` (every budgeted read), `revalidate.build_collect_request` / `merge_hint` / `index_by_scope` (collect requests and reread hints for `reread_plan` and `check_upstream_changes`), and `superseded_validation` in `tests/test_context_packet.py` (superseded-receipt test fixture).
 The same package ships the stdlib-only cross-repository seam scanner
 (`src/engineer_context/seams.py`, CLI `engineer-seams` / `engineer-context
 seams`, MCP tool `seams`) for UI, API Gateway, CDK, Lambda, async and

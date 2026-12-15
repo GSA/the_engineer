@@ -526,6 +526,17 @@ def _run_cmd(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedP
     )
 
 
+def _run_unittest(repo: Path) -> subprocess.CompletedProcess:
+    return _run_cmd(repo, sys.executable, "-m", "unittest", "test_synthetic_counter.py", "-v", check=False)
+
+
+def _commit(repo: Path, message: str, *paths: str) -> str:
+    """Stage paths, commit, and return the short SHA of the new commit."""
+    _run_cmd(repo, "git", "add", *paths)
+    _run_cmd(repo, "git", "commit", "-m", message)
+    return _run_cmd(repo, "git", "rev-parse", "--short", "HEAD").stdout.strip()
+
+
 def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
     """Execute the synthetic local task through prompt, TDD, refactor, review, plan, and publication gates."""
     prompt_private = evaluate_prompt_surface("private_pi")
@@ -587,10 +598,9 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
             ),
             encoding="utf-8",
         )
-        _run_cmd(
+        _commit(
             repo,
-            "git",
-            "add",
+            "Seed synthetic task baseline",
             ".gitignore",
             "README.md",
             "context/status.md",
@@ -598,7 +608,6 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
             "synthetic_counter.py",
             "test_synthetic_counter.py",
         )
-        _run_cmd(repo, "git", "commit", "-m", "Seed synthetic task baseline")
         _run_cmd(repo, "git", "checkout", "-b", "kenn-forge/kata/mpew-synthetic")
 
         # Create a working plan in .local/plans/ during task execution
@@ -607,15 +616,7 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
         working_plan.write_text("# Working Plan: Synthetic Counter\n", encoding="utf-8")
 
         # Stage 2: RED — observe failing behavioral test
-        red_proc = _run_cmd(
-            repo,
-            sys.executable,
-            "-m",
-            "unittest",
-            "test_synthetic_counter.py",
-            "-v",
-            check=False,
-        )
+        red_proc = _run_unittest(repo)
 
         # Stage 3: GREEN — minimal passing implementation
         (repo / "synthetic_counter.py").write_text(
@@ -627,18 +628,8 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
             ),
             encoding="utf-8",
         )
-        green_proc = _run_cmd(
-            repo,
-            sys.executable,
-            "-m",
-            "unittest",
-            "test_synthetic_counter.py",
-            "-v",
-            check=False,
-        )
-        _run_cmd(repo, "git", "add", "synthetic_counter.py")
-        _run_cmd(repo, "git", "commit", "-m", "Implement bounded counter advancement (green)")
-        green_commit = _run_cmd(repo, "git", "rev-parse", "--short", "HEAD").stdout.strip()
+        green_proc = _run_unittest(repo)
+        green_commit = _commit(repo, "Implement bounded counter advancement (green)", "synthetic_counter.py")
 
         # Stage 4: REFACTOR — structural extraction without changing behavior
         (repo / "synthetic_counter.py").write_text(
@@ -654,18 +645,8 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
             ),
             encoding="utf-8",
         )
-        refactor_proc = _run_cmd(
-            repo,
-            sys.executable,
-            "-m",
-            "unittest",
-            "test_synthetic_counter.py",
-            "-v",
-            check=False,
-        )
-        _run_cmd(repo, "git", "add", "synthetic_counter.py")
-        _run_cmd(repo, "git", "commit", "-m", "Extract _clamp_to_ceiling helper (refactor)")
-        refactor_commit = _run_cmd(repo, "git", "rev-parse", "--short", "HEAD").stdout.strip()
+        refactor_proc = _run_unittest(repo)
+        refactor_commit = _commit(repo, "Extract _clamp_to_ceiling helper (refactor)", "synthetic_counter.py")
 
         # Stage 5: Review findings & additive fix discipline
         reviewed_commits = [green_commit, refactor_commit]
@@ -737,18 +718,13 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
             ),
             encoding="utf-8",
         )
-        fix_test_proc = _run_cmd(
+        fix_test_proc = _run_unittest(repo)
+        fix_commit = _commit(
             repo,
-            sys.executable,
-            "-m",
-            "unittest",
+            "Reject negative step in advance_counter (review fix)",
+            "synthetic_counter.py",
             "test_synthetic_counter.py",
-            "-v",
-            check=False,
         )
-        _run_cmd(repo, "git", "add", "synthetic_counter.py", "test_synthetic_counter.py")
-        _run_cmd(repo, "git", "commit", "-m", "Reject negative step in advance_counter (review fix)")
-        fix_commit = _run_cmd(repo, "git", "rev-parse", "--short", "HEAD").stdout.strip()
 
         resolved_findings = [
             {
@@ -771,8 +747,7 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
         tracked_plan = repo / "docs" / "superpowers" / "plans" / "2026-10-30-accidental.md"
         tracked_plan.parent.mkdir(parents=True, exist_ok=True)
         tracked_plan.write_text("# Accidental tracked plan\n", encoding="utf-8")
-        _run_cmd(repo, "git", "add", "docs/superpowers/plans/2026-10-30-accidental.md")
-        _run_cmd(repo, "git", "commit", "-m", "Accidental tracked plan commit")
+        _commit(repo, "Accidental tracked plan commit", "docs/superpowers/plans/2026-10-30-accidental.md")
 
         plan_before_cleanup = check_temporary_plans(repo, base_ref="main")
 
@@ -787,8 +762,7 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
             "# Status\n\n- Synthetic counter task verified through red/green/refactor/review/plan gates.\n",
             encoding="utf-8",
         )
-        _run_cmd(repo, "git", "add", "README.md", "context/status.md")
-        _run_cmd(repo, "git", "commit", "-m", "Distill durable docs and remove temporary plan")
+        _commit(repo, "Distill durable docs and remove temporary plan", "README.md", "context/status.md")
 
         plan_after_cleanup = check_temporary_plans(repo, base_ref="main")
         durable_preserved = (

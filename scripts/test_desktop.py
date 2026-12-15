@@ -149,7 +149,7 @@ class WindowsPathTests(unittest.TestCase):
         with patch.object(desktop.shutil, "which", return_value="/x/powershell.exe"):
             self.assertEqual(desktop.find_powershell(), "/x/powershell.exe")
         with patch.object(desktop.shutil, "which", return_value=None), \
-                patch.object(desktop, "is_file", return_value=False), \
+                patch.object(desktop, "POWERSHELL_FALLBACK", Path("/nonexistent/powershell.exe")), \
                 self.assertRaisesRegex(RuntimeError, "PowerShell"):
             desktop.find_powershell()
 

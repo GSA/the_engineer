@@ -7,8 +7,8 @@ import subprocess
 from .collect import now
 from .config import identity
 from .packet import canonical_bytes, validate_packet
-from .revalidate import reread_plan
-from .storage import _path, write_private_json
+from .revalidate import build_collect_request, index_by_scope, merge_hint, new_hint, reread_plan
+from .storage import _path, read_bounded, write_private_json
 
 UPSTREAM_STALENESS_SCHEMA = 'engineer.upstream-staleness/v1'
 CHANGE_SCHEMA = 'collector.change/v1'
@@ -83,11 +83,7 @@ def _read_changes_file(path, max_bytes=1048576):
         return []
     if not safe.is_file():
         raise ValueError('changes path must be a regular file')
-    with safe.open('rb') as stream:
-        raw = stream.read(max_bytes + 1)
-    if len(raw) > max_bytes:
-        raise ValueError('changes input exceeded budget')
-    text = raw.decode('utf-8').strip()
+    text = read_bounded(safe, max_bytes, 'changes input').decode('utf-8').strip()
     if not text:
         return []
     if text.startswith('[') or text.startswith('{'):
@@ -121,11 +117,7 @@ def load_consumer_cursor(bucket_path, consumer='engineer', max_bytes=1048576):
         }
     if not state_path.is_file():
         raise ValueError('invalid consumer state file')
-    with state_path.open('rb') as stream:
-        raw = stream.read(max_bytes + 1)
-    if len(raw) > max_bytes:
-        raise ValueError('consumer state exceeded budget')
-    data = json.loads(raw.decode('utf-8'))
+    data = json.loads(read_bounded(state_path, max_bytes, 'consumer state').decode('utf-8'))
     if not isinstance(data, dict) or data.get('schema') != CONSUMER_SCHEMA or data.get('consumer') != safe_consumer:
         raise ValueError('invalid consumer state payload')
     acked_seq = data.get('acked_seq', 0)
@@ -279,6 +271,186 @@ def _build_upstream_chains(all_events, active_events, *, material_only):
     return grouped_active
 
 
+def _load_events(bucket_path, changes_path, changes, since_seq, consumer, max_bytes):
+    """Return (all_events, floor_seq) from inline changes, a changes file, or a bucket cursor."""
+    floor_seq = since_seq if since_seq is not None else 0
+    if changes is not None:
+        if not isinstance(changes, list):
+            raise ValueError('changes must be a list')
+        return [validate_change_event(item) for item in changes], floor_seq
+    if changes_path is not None:
+        return _read_changes_file(changes_path, max_bytes=max_bytes), floor_seq
+    if bucket_path is None:
+        raise ValueError('specify bucket_path, changes_path, or changes')
+    root = _path(bucket_path)
+    if not root.is_dir():
+        raise ValueError('bucket_path must be a directory')
+    events = _read_changes_file(root / 'index' / 'changes.jsonl', max_bytes=max_bytes)
+    if since_seq is None:
+        floor_seq = load_consumer_cursor(root, consumer, max_bytes=max_bytes)['acked_seq']
+    return events, floor_seq
+
+
+def _update_hint(norm_locator_map, upd):
+    return (
+        norm_locator_map.get(upd['latest_receipt_id'])
+        or norm_locator_map.get(upd['origin']['upstream_id'])
+        or norm_locator_map.get(upd['origin']['locator'])
+    )
+
+
+def _packet_reread_hints(packets, reval_by_digest, norm_locator_map):
+    """Per task issue_uid, collect supersession hints from revalidations and the locator map."""
+    hints_by_uid = {}
+    for pkt in packets:
+        hints = hints_by_uid.setdefault(pkt['task']['issue_uid'], new_hint())
+        rev = reval_by_digest.get(pkt['digest'])
+        for chk in (rev.get('checks') or []) if rev is not None else []:
+            if isinstance(chk, dict) and chk.get('status') == 'superseded':
+                merge_hint(hints, chk.get('superseded_by_receipt'), chk.get('reread_locators') or [])
+        for entry in pkt['business']:
+            mapped = _resolve_locator_hint(entry['request']['locator'], norm_locator_map)
+            if mapped is not None:
+                merge_hint(hints, mapped['superseded_by_receipt'], mapped['reread_locators'])
+    return hints_by_uid
+
+
+def _affected_tasks(tasks, updates_by_key, norm_locator_map, task_reread_hints):
+    """Return (affected task entries, satisfied (uid, upstream_key) pairs)."""
+    affected = []
+    satisfied_task_keys = set()
+    for task in tasks or []:
+        if not isinstance(task, dict):
+            raise ValueError('invalid task record')
+        issue = task.get('issue') if isinstance(task.get('issue'), dict) else task
+        if issue.get('status', 'open') not in ('open', 'in_progress'):
+            continue
+        meta = issue.get('metadata') if isinstance(issue.get('metadata'), dict) else {}
+        jira_key = meta.get('jira.key')
+        task_receipt = meta.get('collector.receipt_id') or meta.get('context.receipt_id')
+        task_version = str(meta.get('jira.upstream_version') or '')
+        uid = str(issue.get('uid') or issue.get('issue_uid') or '')
+        ref = str(issue.get('qualified_id') or issue.get('qualified_ref') or issue.get('ref') or issue.get('short_id') or uid)
+
+        for upd in updates_by_key.values():
+            upstream_id = upd['origin']['upstream_id']
+            matches_key = bool(jira_key and jira_key == upstream_id)
+            matches_receipt = bool(
+                task_receipt
+                and (
+                    task_receipt in upd['ancestor_receipt_ids']
+                    or (matches_key and task_receipt not in upd['satisfied_receipt_ids'])
+                )
+            )
+            if not matches_key and not matches_receipt:
+                continue
+            if (
+                (task_receipt and task_receipt in upd['satisfied_receipt_ids'])
+                or (not task_receipt and task_version and task_version == upd['latest_upstream_version'])
+                or (upd['classification'] == 'initial' and upd['previous_receipt_id'] is None
+                    and not task_receipt and not task_version)
+            ):
+                if uid:
+                    satisfied_task_keys.add((uid, upd['upstream_key']))
+                continue
+
+            hint = _update_hint(norm_locator_map, upd) or task_reread_hints.get(uid) or new_hint()
+            affected.append({
+                'ref': ref,
+                'issue_uid': uid,
+                'status': 'needs-reread',
+                'upstream_id': upstream_id,
+                'previous_receipt_id': task_receipt or upd['previous_receipt_id'],
+                'latest_receipt_id': upd['latest_receipt_id'],
+                'latest_upstream_version': upd['latest_upstream_version'],
+                'classification': upd['classification'],
+                'changed_fields': list(upd['changed_fields']),
+                'changed_sections': list(upd['changed_sections']),
+                'superseded_by_receipt': hint['superseded_by_receipt'],
+                'reread_locators': list(hint['reread_locators']),
+            })
+            break
+    return affected, satisfied_task_keys
+
+
+def _affected_packet(pkt, rev, updates_by_key, norm_locator_map, satisfied_task_keys, task_match):
+    """Build the needs-reread entry for one packet, or None when nothing affects it."""
+    plan = reread_plan(pkt, rev) if rev is not None else None
+    rev_checks = index_by_scope(rev.get('checks')) if rev is not None else {}
+    uid = pkt['task']['issue_uid']
+    hint = new_hint()
+    matched_updates = []
+    entry_replacements = {}
+
+    def unchanged(index):
+        return rev_checks.get(index, {}).get('status') == 'unchanged'
+
+    def replace(index, mapped):
+        entry_replacements[index] = mapped['reread_locators']
+        merge_hint(hint, mapped['superseded_by_receipt'], mapped['reread_locators'])
+
+    if plan is not None and plan['needs_reread']:
+        hint['superseded_by_receipt'] = plan['superseded'][0]['superseded_by_receipt']
+        for sup in plan['superseded']:
+            merge_hint(hint, None, sup['reread_locators'])
+
+    for index, entry in enumerate(pkt['business']):
+        direct_hint = _resolve_locator_hint(entry['request']['locator'], norm_locator_map)
+        # Only apply locator_map replacement when revalidation has not proven this scope unchanged
+        if direct_hint is not None and direct_hint['reread_locators'] and not unchanged(index):
+            replace(index, direct_hint)
+
+    for upd in updates_by_key.values():
+        if (uid, upd['upstream_key']) in satisfied_task_keys:
+            continue
+        upd_hint = _update_hint(norm_locator_map, upd)
+        matched_scope = False
+        for index, entry in enumerate(pkt['business']):
+            if unchanged(index):
+                continue
+            if _locator_matches_upstream(entry['request']['locator'], upd['origin']['upstream_id'], upd['origin']['locator']):
+                matched_scope = True
+                if upd_hint and upd_hint['reread_locators']:
+                    replace(index, upd_hint)
+        if matched_scope and upd not in matched_updates:
+            matched_updates.append(upd)
+
+    # Attribute a task match to the packet only if revalidation has not proven the packet unchanged
+    if not matched_updates and task_match is not None and not (rev_checks and all(unchanged(i) for i in rev_checks)):
+        for upd in updates_by_key.values():
+            if upd['latest_receipt_id'] == task_match['latest_receipt_id']:
+                matched_updates.append(upd)
+                upd_hint = _update_hint(norm_locator_map, upd)
+                if upd_hint and not entry_replacements and len(pkt['business']) == 1 and upd_hint['reread_locators']:
+                    replace(0, upd_hint)
+                break
+
+    needs_plan = plan is not None and plan['needs_reread']
+    if not needs_plan and not matched_updates and not entry_replacements:
+        return None
+
+    pkt_entry = {
+        'packet_id': pkt['packet_id'],
+        'packet_digest': pkt['digest'],
+        'task': copy.deepcopy(pkt['task']),
+        'status': 'needs-reread',
+        'superseded_by_receipt': hint['superseded_by_receipt'],
+        'reread_locators': hint['reread_locators'],
+        'collect_request': plan['collect_request'] if needs_plan else build_collect_request(pkt, entry_replacements),
+    }
+    if matched_updates:
+        primary = matched_updates[-1]
+        pkt_entry.update(
+            upstream_id=primary['origin']['upstream_id'],
+            previous_receipt_id=primary['previous_receipt_id'],
+            latest_receipt_id=primary['latest_receipt_id'],
+            latest_upstream_version=primary['latest_upstream_version'],
+            changed_fields=list(dict.fromkeys(f for upd in matched_updates for f in upd['changed_fields'])),
+            changed_sections=list(dict.fromkeys(s for upd in matched_updates for s in upd['changed_sections'])),
+        )
+    return pkt_entry
+
+
 def check_upstream_changes(
     *,
     bucket_path=None,
@@ -297,271 +469,36 @@ def check_upstream_changes(
     if since_seq is not None and (type(since_seq) is not int or since_seq < 0):
         raise ValueError('since_seq must be a non-negative integer')
 
-    all_events = []
-    floor_seq = since_seq if since_seq is not None else 0
-    if changes is not None:
-        if not isinstance(changes, list):
-            raise ValueError('changes must be a list')
-        all_events = [validate_change_event(item) for item in changes]
-    elif changes_path is not None:
-        all_events = _read_changes_file(changes_path, max_bytes=max_bytes)
-    elif bucket_path is not None:
-        root = _path(bucket_path)
-        if not root.is_dir():
-            raise ValueError('bucket_path must be a directory')
-        all_events = _read_changes_file(root / 'index' / 'changes.jsonl', max_bytes=max_bytes)
-        if since_seq is None:
-            cursor = load_consumer_cursor(root, safe_consumer, max_bytes=max_bytes)
-            floor_seq = cursor['acked_seq']
-    else:
-        raise ValueError('specify bucket_path, changes_path, or changes')
-
+    all_events, floor_seq = _load_events(bucket_path, changes_path, changes, since_seq, safe_consumer, max_bytes)
     active_events = [ev for ev in all_events if ev['seq'] > floor_seq]
     max_seq = max((ev['seq'] for ev in all_events), default=floor_seq)
     updates_by_key = _build_upstream_chains(all_events, active_events, material_only=material_only)
 
     norm_locator_map = {}
     if isinstance(locator_map, dict):
-        for k, v in locator_map.items():
-            norm_locator_map[str(k)] = _normalize_locator_entry(v)
+        norm_locator_map = {str(k): _normalize_locator_entry(v) for k, v in locator_map.items()}
 
-    reval_by_digest = {}
-    for rev in revalidations or []:
-        if isinstance(rev, dict) and isinstance(rev.get('packet_digest'), str):
-            reval_by_digest[rev['packet_digest']] = rev
-
-    # Index packet supersessions by task issue_uid so affected tasks also surface reread_locators
-    task_reread_hints = {}
-    validated_packets = []
-    for pkt in packets or []:
+    reval_by_digest = {
+        rev['packet_digest']: rev
+        for rev in revalidations or []
+        if isinstance(rev, dict) and isinstance(rev.get('packet_digest'), str)
+    }
+    validated_packets = list(packets or [])
+    for pkt in validated_packets:
         validate_packet(pkt)
-        validated_packets.append(pkt)
-        issue_uid = pkt['task']['issue_uid']
-        rev = reval_by_digest.get(pkt['digest'])
-        if rev is not None:
-            hints = task_reread_hints.setdefault(issue_uid, {'superseded_by_receipt': None, 'reread_locators': []})
-            for chk in rev.get('checks') or []:
-                if isinstance(chk, dict) and chk.get('status') == 'superseded':
-                    if chk.get('superseded_by_receipt') and not hints['superseded_by_receipt']:
-                        hints['superseded_by_receipt'] = chk['superseded_by_receipt']
-                    for loc in chk.get('reread_locators') or []:
-                        if loc not in hints['reread_locators']:
-                            hints['reread_locators'].append(loc)
-        for entry in pkt['business']:
-            mapped = _resolve_locator_hint(entry['request']['locator'], norm_locator_map)
-            if mapped is not None:
-                hints = task_reread_hints.setdefault(issue_uid, {'superseded_by_receipt': None, 'reread_locators': []})
-                if mapped['superseded_by_receipt'] and not hints['superseded_by_receipt']:
-                    hints['superseded_by_receipt'] = mapped['superseded_by_receipt']
-                for loc in mapped['reread_locators']:
-                    if loc not in hints['reread_locators']:
-                        hints['reread_locators'].append(loc)
 
-    affected_tasks = []
-    affected_task_uids = {}
-    satisfied_task_keys = set()
-    for task in tasks or []:
-        if not isinstance(task, dict):
-            raise ValueError('invalid task record')
-        issue = task.get('issue') if isinstance(task.get('issue'), dict) else task
-        if issue.get('status', 'open') not in ('open', 'in_progress'):
-            continue
-        meta = issue.get('metadata') if isinstance(issue.get('metadata'), dict) else {}
-        jira_key = meta.get('jira.key')
-        task_receipt = meta.get('collector.receipt_id') or meta.get('context.receipt_id')
-        task_version = str(meta.get('jira.upstream_version') or '')
-        uid = str(issue.get('uid') or issue.get('issue_uid') or '')
-        ref = str(issue.get('qualified_id') or issue.get('qualified_ref') or issue.get('ref') or issue.get('short_id') or uid)
-
-        for upd in updates_by_key.values():
-            upstream_id = upd['origin']['upstream_id']
-            origin_loc = upd['origin']['locator']
-            matches_key = bool(jira_key and jira_key == upstream_id)
-            matches_receipt = bool(
-                task_receipt
-                and (
-                    task_receipt in upd['ancestor_receipt_ids']
-                    or (matches_key and task_receipt not in upd['satisfied_receipt_ids'])
-                )
-            )
-            if not matches_key and not matches_receipt:
-                continue
-            if task_receipt and task_receipt in upd['satisfied_receipt_ids']:
-                if uid:
-                    satisfied_task_keys.add((uid, upd['upstream_key']))
-                continue
-            if not task_receipt and task_version and task_version == upd['latest_upstream_version']:
-                if uid:
-                    satisfied_task_keys.add((uid, upd['upstream_key']))
-                continue
-            if upd['classification'] == 'initial' and upd['previous_receipt_id'] is None and not task_receipt and not task_version:
-                if uid:
-                    satisfied_task_keys.add((uid, upd['upstream_key']))
-                continue
-
-            hint = (
-                norm_locator_map.get(upd['latest_receipt_id'])
-                or norm_locator_map.get(upstream_id)
-                or norm_locator_map.get(origin_loc)
-                or task_reread_hints.get(uid)
-                or {'superseded_by_receipt': None, 'reread_locators': []}
-            )
-            prev_rcpt = task_receipt or upd['previous_receipt_id']
-            entry = {
-                'ref': ref,
-                'issue_uid': uid,
-                'status': 'needs-reread',
-                'upstream_id': upstream_id,
-                'previous_receipt_id': prev_rcpt,
-                'latest_receipt_id': upd['latest_receipt_id'],
-                'latest_upstream_version': upd['latest_upstream_version'],
-                'classification': upd['classification'],
-                'changed_fields': list(upd['changed_fields']),
-                'changed_sections': list(upd['changed_sections']),
-                'superseded_by_receipt': hint['superseded_by_receipt'],
-                'reread_locators': list(hint['reread_locators']),
-            }
-            affected_tasks.append(entry)
-            if uid:
-                affected_task_uids[uid] = entry
-            break
+    affected_tasks, satisfied_task_keys = _affected_tasks(
+        tasks, updates_by_key, norm_locator_map,
+        _packet_reread_hints(validated_packets, reval_by_digest, norm_locator_map))
+    affected_task_uids = {entry['issue_uid']: entry for entry in affected_tasks if entry['issue_uid']}
 
     affected_packets = []
     for pkt in validated_packets:
-        rev = reval_by_digest.get(pkt['digest'])
-        plan = None
-        rev_checks = {}
-        if rev is not None:
-            plan = reread_plan(pkt, rev)
-            for chk in rev.get('checks') or []:
-                if isinstance(chk, dict) and type(chk.get('scope')) is int:
-                    rev_checks[chk['scope']] = chk
-        uid = pkt['task']['issue_uid']
-        task_match = affected_task_uids.get(uid)
-
-        superseded_by_receipt = None
-        reread_locs = []
-        matched_updates = []
-
-        if plan is not None and plan['needs_reread']:
-            superseded_by_receipt = plan['superseded'][0]['superseded_by_receipt']
-            for sup in plan['superseded']:
-                for loc in sup['reread_locators']:
-                    if loc not in reread_locs:
-                        reread_locs.append(loc)
-
-        entry_replacements = {}
-        for index, entry in enumerate(pkt['business']):
-            req_loc = entry['request']['locator']
-            direct_hint = _resolve_locator_hint(req_loc, norm_locator_map)
-            if direct_hint is not None and direct_hint['reread_locators']:
-                # Only apply locator_map replacement when revalidation has not proven this scope unchanged
-                if rev_checks.get(index, {}).get('status') != 'unchanged':
-                    entry_replacements[index] = direct_hint['reread_locators']
-                    if direct_hint['superseded_by_receipt'] and not superseded_by_receipt:
-                        superseded_by_receipt = direct_hint['superseded_by_receipt']
-                    for loc in direct_hint['reread_locators']:
-                        if loc not in reread_locs:
-                            reread_locs.append(loc)
-
-        for upd in updates_by_key.values():
-            if (uid, upd['upstream_key']) in satisfied_task_keys:
-                continue
-            upstream_id = upd['origin']['upstream_id']
-            origin_loc = upd['origin']['locator']
-            upd_hint = (
-                norm_locator_map.get(upd['latest_receipt_id'])
-                or norm_locator_map.get(upstream_id)
-                or norm_locator_map.get(origin_loc)
-            )
-            upd_matched_scope = False
-            for index, entry in enumerate(pkt['business']):
-                if rev_checks.get(index, {}).get('status') == 'unchanged':
-                    continue
-                req_loc = entry['request']['locator']
-                if _locator_matches_upstream(req_loc, upstream_id, origin_loc):
-                    upd_matched_scope = True
-                    if upd_hint and upd_hint['reread_locators']:
-                        entry_replacements[index] = upd_hint['reread_locators']
-                        if upd_hint['superseded_by_receipt'] and not superseded_by_receipt:
-                            superseded_by_receipt = upd_hint['superseded_by_receipt']
-                        for loc in upd_hint['reread_locators']:
-                            if loc not in reread_locs:
-                                reread_locs.append(loc)
-            if upd_matched_scope and upd not in matched_updates:
-                matched_updates.append(upd)
-
-        if not matched_updates and task_match is not None:
-            # Only attribute task_match to the packet if revalidation has not proven the packet unchanged
-            all_unchanged = bool(rev_checks) and all(c.get('status') == 'unchanged' for c in rev_checks.values())
-            if not all_unchanged:
-                for upd in updates_by_key.values():
-                    if upd['latest_receipt_id'] == task_match['latest_receipt_id']:
-                        matched_updates.append(upd)
-                        upd_hint = (
-                            norm_locator_map.get(upd['latest_receipt_id'])
-                            or norm_locator_map.get(upd['origin']['upstream_id'])
-                            or norm_locator_map.get(upd['origin']['locator'])
-                        )
-                        if upd_hint and not entry_replacements and len(pkt['business']) == 1 and upd_hint['reread_locators']:
-                            entry_replacements[0] = upd_hint['reread_locators']
-                            if upd_hint['superseded_by_receipt'] and not superseded_by_receipt:
-                                superseded_by_receipt = upd_hint['superseded_by_receipt']
-                            for loc in upd_hint['reread_locators']:
-                                if loc not in reread_locs:
-                                    reread_locs.append(loc)
-                        break
-
-        if (plan is None or not plan['needs_reread']) and not matched_updates and not entry_replacements:
-            continue
-
-        if plan is not None and plan['needs_reread']:
-            collect_req = plan['collect_request']
-        else:
-            required_by_loc = {}
-            ordered_locs = []
-            for index, entry in enumerate(pkt['business']):
-                orig = entry['request']['locator']
-                req_flag = bool(entry['required'])
-                repls = entry_replacements.get(index) or [orig]
-                for loc in repls:
-                    if loc not in required_by_loc:
-                        ordered_locs.append(loc)
-                        required_by_loc[loc] = req_flag
-                    elif req_flag:
-                        required_by_loc[loc] = True
-            business_items = [{'locator': loc, 'required': required_by_loc[loc]} for loc in ordered_locs]
-            collect_req = {'task': copy.deepcopy(pkt['task']), 'business': business_items}
-            if pkt.get('run_ref') is not None:
-                collect_req['run_ref'] = pkt['run_ref']
-
-        pkt_entry = {
-            'packet_id': pkt['packet_id'],
-            'packet_digest': pkt['digest'],
-            'task': copy.deepcopy(pkt['task']),
-            'status': 'needs-reread',
-            'superseded_by_receipt': superseded_by_receipt,
-            'reread_locators': reread_locs,
-            'collect_request': collect_req,
-        }
-        if matched_updates:
-            primary_upd = matched_updates[-1]
-            pkt_entry['upstream_id'] = primary_upd['origin']['upstream_id']
-            pkt_entry['previous_receipt_id'] = primary_upd['previous_receipt_id']
-            pkt_entry['latest_receipt_id'] = primary_upd['latest_receipt_id']
-            pkt_entry['latest_upstream_version'] = primary_upd['latest_upstream_version']
-            changed_fields = []
-            changed_sections = []
-            for upd in matched_updates:
-                for f in upd['changed_fields']:
-                    if f not in changed_fields:
-                        changed_fields.append(f)
-                for s in upd['changed_sections']:
-                    if s not in changed_sections:
-                        changed_sections.append(s)
-            pkt_entry['changed_fields'] = changed_fields
-            pkt_entry['changed_sections'] = changed_sections
-        affected_packets.append(pkt_entry)
+        pkt_entry = _affected_packet(
+            pkt, reval_by_digest.get(pkt['digest']), updates_by_key, norm_locator_map,
+            satisfied_task_keys, affected_task_uids.get(pkt['task']['issue_uid']))
+        if pkt_entry is not None:
+            affected_packets.append(pkt_entry)
 
     material_events = [
         {
@@ -577,7 +514,6 @@ def check_upstream_changes(
         }
         for upd in updates_by_key.values()
     ]
-    needs_reread = bool(affected_tasks or affected_packets)
     result = {
         'schema': UPSTREAM_STALENESS_SCHEMA,
         'observed_at': now(),
@@ -585,7 +521,7 @@ def check_upstream_changes(
         'since_seq': floor_seq,
         'max_seq': max_seq,
         'material_only': bool(material_only),
-        'status': 'needs-reread' if needs_reread else 'ready',
+        'status': 'needs-reread' if affected_tasks or affected_packets else 'ready',
         'material_changes': material_events,
         'affected_tasks': affected_tasks,
         'affected_packets': affected_packets,

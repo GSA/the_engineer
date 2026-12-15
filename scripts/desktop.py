@@ -73,15 +73,11 @@ def plan(*, distro, launcher, links, copilot, previous=()):
     return {"add": add, "remove": sorted((set(known) | set(previous)) - wanted)}
 
 
-def is_file(path):
-    return Path(path).is_file()
-
-
 def find_powershell():
     found = shutil.which("powershell.exe")
     if found:
         return found
-    if is_file(POWERSHELL_FALLBACK):
+    if POWERSHELL_FALLBACK.is_file():
         return str(POWERSHELL_FALLBACK)
     raise RuntimeError("Windows PowerShell was not found from Ubuntu, so no desktop shortcuts were changed")
 
