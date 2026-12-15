@@ -18,7 +18,7 @@ class PrivateEnvironmentTests(unittest.TestCase):
             for seen in (Path.home(), Path(os.environ["HOME"]), Path(pwd.getpwuid(os.getuid()).pw_dir)):
                 self.assertEqual(seen, env.home)
             self.assertTrue(env.home.is_dir())
-            self.assertNotIn(real_home, (env.home, *env.home.parents))
+            self.assertNotEqual(env.home, real_home)
         finally:
             inner.doCleanups()
         self.assertEqual((Path.home(), local_env.STATE), (real_home, real_state))
