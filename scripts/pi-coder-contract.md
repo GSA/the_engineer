@@ -43,10 +43,11 @@ https://github.com/kenn-io/constitution).
   plans, PR evidence, review and Kata/Forge readiness with `next_steps`; exit 1
   means blocked (an open review never blocks a feature-branch push or draft PR).
 - Keep temporary specs and plans in ignored `.local/plans/` or Kata. Before
-  delivery, put shipped usage in `README.md` and reusable agent usage in
-  `context/`, then remove task-generated plans and confirm with
-  `python3 scripts/workflow-gates.py check-plans --repo . --base origin/main`
+  delivery, document shipped usage, then remove task-generated plans and confirm
+  with `python3 scripts/workflow-gates.py check-plans --repo . --base origin/main`
   where that script exists.
+- Document a new capability in a new file; edit shared docs only on lines the
+  change makes wrong, keeping other text byte-identical; keep status in Kata/PR.
 - Never commit to or push `main` in any checkout, and never ask to; deliver
   through a feature branch and PR, and leave every merge to a human. In a Forge
   workspace, edit only in the workspace worktree (or a feature branch of another

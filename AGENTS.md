@@ -1,9 +1,9 @@
 # Working agreements
 
 - Read `context/project.md`, `context/tools.md`, and `context/status.md` before
-  working. Update current state in place before a handoff, compaction, or the
-  end of a substantial task; keep `context/*.md` concise and affirmative rather
-  than prepending chronological logs or negative disclaimers.
+  working. Keep `context/*.md` concise and affirmative rather than prepending
+  chronological logs or negative disclaimers. The owner session updates
+  `context/status.md`; Forge workspaces report status in Kata and the PR.
 - Ask before consequential assumptions. Prefer simple code and a useful,
   maintainable result over extensive prose or fast delivery.
 - Work incrementally; verify actual behavior before claiming completion.
@@ -29,9 +29,10 @@
   commits; when approved, push a feature branch and open a PR rather than
   pushing `main`. Keep credentials and private assets out of Git.
 - Keep temporary specs/plans, including planning-skill output, in ignored
-  `.local/plans/` or Kata. Before delivery, document shipped user-facing usage
-  in `README.md` and reusable agent-facing usage in `context/`, then remove
-  task-generated working specs/plans.
+  `.local/plans/` or Kata. Before delivery, document shipped usage following
+  the conflict-free documentation rules in
+  `context/engineering-workflow.md#writing-context-and-instructions`, then
+  remove task-generated working specs/plans.
 - For Pi `subagent` dispatches, omit `model` or pass `model: "inherit"` (or an
   active `usai/*` model from `pi/models.json`), and omit `model` on
   `action: "resume"`. Use `reviewer` subagents only for Superpowers per-task

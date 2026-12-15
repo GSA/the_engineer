@@ -189,7 +189,20 @@ authorization.
 - Avoid negative-constraint lists (`"X is NOT Y"`, `"do NOT treat X as Y"`) that
   pollute LLM attention with out-of-scope concepts.
 - Update `context/project.md`, `context/tools.md`, and `context/status.md` in
-  place rather than prepending dated session logs.
+  place rather than prepending dated session logs. The owner session maintains
+  `context/status.md`; Forge workspaces report status in Kata and the PR.
+- Write documentation so that parallel Forge workspaces merge cleanly. Many
+  workspaces branch from the same `main`, and edits to the same lines of a
+  shared document are the most frequent cause of merge conflicts.
+  - Document a new capability in a new file named for it (`context/<topic>.md`,
+    `docs/<area>/<topic>.md`), and add at most a one-line link to it in an
+    index, in sorted position.
+  - Edit an existing shared document only where the change makes its text
+    wrong, and change only those lines. Keep all other text byte-identical:
+    same wording, order, wrapping and table layout.
+  - Keep progress, history and measurements in Kata comments and PR text.
+  - The installed coder contract (`scripts/pi-coder-contract.md`) carries the
+    same rules for every Forge-launched Pi agent.
 
 ## Kata to Forge pickup
 
