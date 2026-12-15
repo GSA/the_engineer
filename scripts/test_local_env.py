@@ -280,6 +280,26 @@ class LocalEnvironmentTests(unittest.TestCase):
             self.assertNotIn(source_wrapper, (self.state / "forge/config.toml").read_text())
             self.assertNotIn(source_wrapper, (self.state / "roborev/config.toml").read_text())
 
+    def test_setup_writes_roborev_defaults_in_the_first_config_without_a_rewrite(self):
+        path = self.state / "roborev/config.toml"
+        path.unlink()
+        writes = []
+        real_write = local_env.private_write
+
+        def record(target, text, **options):
+            if target == path:
+                writes.append(text)
+            return real_write(target, text, **options)
+
+        with patch.object(local_env, "private_write", record), contextlib.redirect_stdout(io.StringIO()):
+            local_env.setup(self.corpus, self.binary)
+        self.assertEqual(len(writes), 1)
+        config = tomllib.loads(path.read_text())
+        for workflow in ("review", "refine", "fix"):
+            self.assertEqual(config[f"{workflow}_min_severity"], "medium")
+        self.assertTrue(config["auto_close_passing_reviews"])
+        self.assertEqual(config["default_agent"], "pi")
+
     def test_setup_installs_missing_roborev_defaults_in_existing_config(self):
         path = self.state / "roborev/config.toml"
         original = (
@@ -628,6 +648,21 @@ class LocalEnvironmentTests(unittest.TestCase):
         executable.chmod(0o755)
         with self.assertRaisesRegex(RuntimeError, "runtime/dependencies unavailable.*missing dependency"):
             local_env.setup(self.corpus, self.binary, executable, reader, toolkit, selection)
+
+    def test_configure_librarian_and_setup_share_one_binding_check(self):
+        executable, reader, selection = self.explicit_librarian()
+        toolkit = executable.parents[2]
+        executable.chmod(0o644)
+        with self.assertRaisesRegex(RuntimeError, "not executable"):
+            local_env.configure_librarian(toolkit, executable, reader, selection)
+        executable.write_text("#!/bin/sh\necho missing dependency >&2\nexit 1\n")
+        executable.chmod(0o755)
+        with self.assertRaisesRegex(RuntimeError, "runtime/dependencies unavailable.*missing dependency"):
+            local_env.configure_librarian(toolkit, executable, reader, selection)
+        with patch.object(local_env, "check_librarian_binding", side_effect=RuntimeError("shared check")) as check, \
+                self.assertRaisesRegex(RuntimeError, "shared check"):
+            local_env.configure_librarian(toolkit, executable, reader, selection)
+        check.assert_called_once()
 
     def test_explicit_librarian_selection_outside_root_is_rejected_without_writes(self):
         executable, reader, _ = self.explicit_librarian()

@@ -671,7 +671,11 @@ def detect_librarian_mcp_name(saved_config=None, saved_mcp_servers=None, explici
 
 
 def check_librarian_binding(corpus, executable=None, reader=None, root=None, selection=None):
-    """Resolve and verify an optional Librarian binding before any configuration is written."""
+    """Resolve and verify an optional Librarian binding before any configuration is written.
+
+    Returns ``(server, reader, root, selection, help_output)``; ``help_output`` is what
+    ``server --help`` printed, so callers can look for optional flags.
+    """
     server, reader, root, selection = librarian_binding(corpus, executable, reader, root, selection)
     for path in (server,) + ((reader,) if reader is not None else ()):
         if not path.is_file() or not os.access(path, os.R_OK):
@@ -683,12 +687,12 @@ def check_librarian_binding(corpus, executable=None, reader=None, root=None, sel
     if selection is not None and (not selection.is_file() or not os.access(selection, os.R_OK)):
         raise RuntimeError(f"missing readable Librarian selection: {selection}")
     try:
-        subprocess.run([str(server), "--help"], text=True, capture_output=True,
-                       check=True, timeout=30)
+        help_result = subprocess.run([str(server), "--help"], text=True, capture_output=True,
+                                     check=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as error:
         detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) else str(error)
         raise RuntimeError(f"Librarian runtime/dependencies unavailable: {detail}") from error
-    return server, reader, root, selection
+    return server, reader, root, selection, help_result.stdout + help_result.stderr
 
 
 def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None,
@@ -727,7 +731,7 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
         server = reader = root = selection = None
     else:
         corpus = corpus.expanduser().resolve() if corpus is not None else None
-        server, reader, root, selection = check_librarian_binding(
+        server, reader, root, selection, _ = check_librarian_binding(
             corpus, librarian_executable, librarian_reader, librarian_root, librarian_selection)
     config_path = STATE / "environment.json"
     saved = json.loads(private_read(config_path)) if config_path.exists() else None
@@ -801,18 +805,20 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
         + forge_agents_toml(wrapper),
     )
     roborev_path = STATE / "roborev/config.toml"
-    private_write(
-        roborev_path,
-        f'server_addr = "127.0.0.1:{ROBOREV_PORT}"\nmax_workers = 1\ndefault_agent = "pi"\n'
-        f'pi_cmd = {json.dumps(str(wrapper))}\n'
-        f'[web]\nlisten = "127.0.0.1:{ROBOREV_WEB_PORT}"\n',
-    )
     roborev_defaults = {
         "review_min_severity": "medium",
         "refine_min_severity": "medium",
         "fix_min_severity": "medium",
         "auto_close_passing_reviews": True,
     }
+    defaults_toml = "".join(f"{key} = {json.dumps(value)}\n" for key, value in roborev_defaults.items())
+    private_write(
+        roborev_path,
+        f'server_addr = "127.0.0.1:{ROBOREV_PORT}"\nmax_workers = 1\ndefault_agent = "pi"\n'
+        f'pi_cmd = {json.dumps(str(wrapper))}\n{defaults_toml}'
+        f'[web]\nlisten = "127.0.0.1:{ROBOREV_WEB_PORT}"\n',
+    )
+    # An existing file keeps its own values; only the missing defaults are added.
     raw = private_read(roborev_path)
     existing = tomllib.loads(raw)
     missing = "".join(f"{key} = {json.dumps(value)}\n"
@@ -967,25 +973,9 @@ def configure_librarian(librarian_root, librarian_executable=None,
     selection = librarian_selection
     if selection is None and (root / "config/selection.local.json").is_file():
         selection = root / "config/selection.local.json"
-    server, reader, root, selection = librarian_binding(
-        None, executable, librarian_reader, root, selection,
-    )
-    for path in (server,) + ((reader,) if reader is not None else ()):
-        if not path.is_file() or not os.access(path, os.R_OK):
-            raise RuntimeError(f"missing readable prerequisite: {path}")
-    if not os.access(server, os.X_OK):
-        raise RuntimeError(f"Librarian executable is not executable: {server}")
-    if not root.is_dir() or not os.access(root, os.R_OK | os.X_OK):
-        raise RuntimeError(f"missing readable and searchable Librarian root: {root}")
-    if selection is not None and (not selection.is_file() or not os.access(selection, os.R_OK)):
-        raise RuntimeError(f"missing readable Librarian selection: {selection}")
-    try:
-        help_result = subprocess.run([str(server), "--help"], text=True, capture_output=True,
-                                     check=True, timeout=30)
-    except (OSError, subprocess.SubprocessError) as error:
-        detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) else str(error)
-        raise RuntimeError(f"Librarian runtime/dependencies unavailable: {detail}") from error
-    can_audit = librarian_supports_audit(help_result.stdout + help_result.stderr)
+    server, reader, root, selection, help_output = check_librarian_binding(
+        None, executable, librarian_reader, root, selection)
+    can_audit = librarian_supports_audit(help_output)
     if audit and not can_audit:
         raise RuntimeError(
             f"installed {server} lacks {' and '.join(AUDIT_FLAGS)}; reinstall the Librarian MCP "
