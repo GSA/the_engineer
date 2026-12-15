@@ -277,8 +277,8 @@ def evaluate_prompt_surface(
         }
     if surface == "roborev_review":
         local_env = _load_local_env()
-        coding_model = coding_model or local_env.GATE_CODER_MODEL
-        review_model = review_model or local_env.ARGON_MODEL
+        coding_model = local_env.GATE_CODER_MODEL if coding_model is None else coding_model
+        review_model = local_env.ARGON_MODEL if review_model is None else review_model
         try:
             coding_norm, review_norm = local_env.validate_paired_models(coding_model, review_model)
             coding_family = local_env.usai_model_family(coding_norm)
