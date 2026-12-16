@@ -1124,6 +1124,42 @@ class LocalEnvironmentTests(unittest.TestCase):
             _, env = local_env.pi_launch([])
             self.assertNotIn("KATA_REF", env)
 
+    def test_forge_workspaces_get_private_scratch_directories(self):
+        self.provider()
+        self.key()
+        envs = {}
+        for workspace in ("aaaa1111", "bbbb2222"):
+            with patch.dict(os.environ, {"KENN_FORGE_RUNTIME_SESSION_KEY": f"{workspace}_session"}):
+                _, envs[workspace] = local_env.pi_launch([])
+        first, second = (envs[name] for name in ("aaaa1111", "bbbb2222"))
+        for env in envs.values():
+            self.assertEqual(env["TMPDIR"], env["TMP"])
+            self.assertEqual(env["TMPDIR"], env["TEMP"])
+            self.assertEqual(Path(env["TMPDIR"]).parent, self.state / "tmp")
+            self.assertEqual(Path(env["TMPDIR"]).stat().st_mode & 0o077, 0)
+        self.assertNotEqual(first["TMPDIR"], second["TMPDIR"])
+        (Path(first["TMPDIR"]) / "pr.md").write_text("synthetic body A")
+        (Path(second["TMPDIR"]) / "pr.md").write_text("synthetic body B")
+        self.assertEqual((Path(first["TMPDIR"]) / "pr.md").read_text(), "synthetic body A")
+        # A later session of the same workspace keeps its scratch directory.
+        with patch.dict(os.environ, {"KENN_FORGE_RUNTIME_SESSION_KEY": "aaaa1111_other"}):
+            _, again = local_env.pi_launch([])
+        self.assertEqual(again["TMPDIR"], first["TMPDIR"])
+
+    def test_launch_outside_a_forge_workspace_keeps_the_shared_private_tmp(self):
+        self.provider()
+        self.key()
+        with patch.dict(os.environ):
+            os.environ.pop("KENN_FORGE_RUNTIME_SESSION_KEY", None)
+            _, env = local_env.pi_launch([])
+        self.assertEqual(env["TMPDIR"], str(self.state / "tmp"))
+        self.assertNotIn("TMP", env)
+
+    def test_workspace_tmp_ignores_keys_that_cannot_name_a_directory(self):
+        for key in ("", "  ", "../escape", "/abs"):
+            with self.subTest(key=key):
+                self.assertEqual(local_env.workspace_tmp_environment(self.state / "tmp", key), {})
+
     def test_missing_usai_fails_without_fallback(self):
         with self.assertRaisesRegex(RuntimeError, "no provider fallback"):
             local_env.pi_launch([])
@@ -1230,6 +1266,7 @@ class LocalEnvironmentTests(unittest.TestCase):
             self.assertIn(duty, text)
         self.assertNotIn("gh pr create", text)  # Forge delivery lives in the forge-workspace extension
         self.assertLess(len(text), 4096)
+        self.assertIn("`mktemp`", text)
         self.assertNotIn("repeat until", text)
 
     def test_agents_md_matches_enforced_review_budget(self):

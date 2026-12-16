@@ -1218,6 +1218,12 @@ test("the association note is skipped outside a workspace, for other commands an
     expect(await prCreatedRaw(load(FORGE_TOOLS))).toBeUndefined();
 });
 
+test("the workspace policy tells agents to use mktemp and the gh api body fallback", () => {
+    expect(FORGE_WORKSPACE_SECTION).toContain("`mktemp`");
+    expect(FORGE_WORKSPACE_SECTION).toContain("/tmp/pr.md");
+    expect(FORGE_WORKSPACE_SECTION).toContain("gh api -X PATCH repos/OWNER/REPO/pulls/N -F body=@FILE");
+});
+
 test("the finishing prompt verifies the PR link and reports an unverified one without republishing", () => {
     for (const text of [FORGE_WORKSPACE_SECTION, FINISHING_BRANCH_OVERRIDE]) {
         expect(text).toContain("kenn_forge_list_workspace_targets");
