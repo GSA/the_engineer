@@ -234,6 +234,48 @@ AGENTSVIEW_UNIT, ROBOREV_UNIT, FORGE_UNIT, KATA_UNIT = (UNITS[name] for name in
                                                         ("agentsview", "roborev", "forge", "kata"))
 TMUX_LABEL = f"{UNIT_PREFIX}-local"
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+LOOPBACK = "127.0.0.1"
+
+
+def loopback(port, path=""):
+    """The http URL of ``path`` on a loopback ``port``."""
+    return f"http://{LOOPBACK}:{port}{path}"
+
+
+def loopback_address(port):
+    return f"{LOOPBACK}:{port}"
+
+
+def is_executable_file(path):
+    return path.is_file() and os.access(path, os.X_OK)
+
+
+def require_executable(path, message):
+    """Return ``path`` when it is an executable regular file; else raise ``RuntimeError(message)``."""
+    if not is_executable_file(path):
+        raise RuntimeError(message)
+    return path
+
+
+def get_json(url, timeout=3):
+    with HTTP.open(url, timeout=timeout) as response:
+        return json.load(response)
+
+
+def require_html(url, message, timeout=3):
+    """Raise ``RuntimeError(message)`` unless ``url`` answers 200 with an HTML page."""
+    request = urllib.request.Request(url, headers={"Accept": "text/html"})
+    with HTTP.open(request, timeout=timeout) as response:
+        if response.status != 200 or "text/html" not in response.headers.get("Content-Type", ""):
+            raise RuntimeError(message)
+
+
+def resolve_node(missing, explicit=None):
+    """The explicit Node path, else the one on PATH; ``RuntimeError(missing)`` when neither exists."""
+    node = explicit or shutil.which("node")
+    if node is None:
+        raise RuntimeError(missing)
+    return Path(node).expanduser().resolve()
 
 
 def check_unit_prefix(config_path=None):
@@ -293,7 +335,7 @@ def configure_ports(offset):
     AGENTSVIEW_PORT = DEFAULT_PORTS["agentsview"] + PORT_OFFSET
     FORGE_PORT = DEFAULT_PORTS["forge"] + PORT_OFFSET
     FORGE_MCP_PORT = DEFAULT_PORTS["forge_mcp"] + PORT_OFFSET
-    KATA_URL = f"http://127.0.0.1:{KATA_PORT}"
+    KATA_URL = loopback(KATA_PORT)
     PORTS = (ROBOREV_PORT, ROBOREV_WEB_PORT, KATA_PORT, AGENTSVIEW_PORT, FORGE_PORT)
     SERVICE_PORTS = {"agentsview": (AGENTSVIEW_PORT,), "roborev": (ROBOREV_PORT, ROBOREV_WEB_PORT),
                      "kata": (KATA_PORT,), "forge": (FORGE_PORT,)}
@@ -304,9 +346,9 @@ check_unit_prefix()
 
 
 def dashboard_url(key):
-    return {"forge": f"http://127.0.0.1:{FORGE_PORT}/", "kata": f"{KATA_URL}/kata",
-            "roborev": f"http://127.0.0.1:{ROBOREV_WEB_PORT}/reviews",
-            "agentsview": f"http://127.0.0.1:{AGENTSVIEW_PORT}/"}[key]
+    return {"forge": loopback(FORGE_PORT, "/"), "kata": f"{KATA_URL}/kata",
+            "roborev": loopback(ROBOREV_WEB_PORT, "/reviews"),
+            "agentsview": loopback(AGENTSVIEW_PORT, "/")}[key]
 
 
 def dashboard_links(services=SERVICES):
@@ -492,7 +534,7 @@ CA_BUNDLE_DEFAULTS = ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "PIP_CERT", "NODE_E
 PROXY_VARIABLES = tuple(name for base in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY")
                         for name in (base, base.lower()))
 NODE_CA_OPTIONS = ("--use-openssl-ca", "--use-system-ca", "--use-bundled-ca")
-LOOPBACK_NO_PROXY = ("127.0.0.1", "localhost", "::1")
+LOOPBACK_NO_PROXY = (LOOPBACK, "localhost", "::1")
 
 
 def network_environment(source=None):
@@ -549,7 +591,7 @@ def base_environment(roborev_executable=None):
         "ROBOREV_DATA_DIR": str(STATE / "roborev"),
         "KATA_HOME": str(STATE / "kata"),
         "KATA_SERVER": KATA_URL,
-        "KENN_FORGE_API_URL": f"http://127.0.0.1:{FORGE_PORT}",
+        "KENN_FORGE_API_URL": loopback(FORGE_PORT),
         "KENN_FORGE_HOME": str(STATE / "forge"),
         "AGENTSVIEW_DATA_DIR": str(STATE / "agentsview"),
         "AGENTSVIEW_NO_DAEMON": "1",
@@ -714,7 +756,11 @@ def detect_librarian_mcp_name(saved_config=None, saved_mcp_servers=None, explici
 
 
 def check_librarian_binding(corpus, executable=None, reader=None, root=None, selection=None):
-    """Resolve and verify an optional Librarian binding before any configuration is written."""
+    """Resolve and verify an optional Librarian binding before any configuration is written.
+
+    Returns ``(server, reader, root, selection, help_output)``; ``help_output`` is what
+    ``server --help`` printed, so callers can look for optional flags.
+    """
     server, reader, root, selection = librarian_binding(corpus, executable, reader, root, selection)
     for path in (server,) + ((reader,) if reader is not None else ()):
         if not path.is_file() or not os.access(path, os.R_OK):
@@ -726,12 +772,12 @@ def check_librarian_binding(corpus, executable=None, reader=None, root=None, sel
     if selection is not None and (not selection.is_file() or not os.access(selection, os.R_OK)):
         raise RuntimeError(f"missing readable Librarian selection: {selection}")
     try:
-        subprocess.run([str(server), "--help"], text=True, capture_output=True,
-                       check=True, timeout=30)
+        help_result = subprocess.run([str(server), "--help"], text=True, capture_output=True,
+                                     check=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as error:
         detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) else str(error)
         raise RuntimeError(f"Librarian runtime/dependencies unavailable: {detail}") from error
-    return server, reader, root, selection
+    return server, reader, root, selection, help_result.stdout + help_result.stderr
 
 
 DEV_TOOL_MCP_SERVERS = (KATA_MCP_SERVER, FORGE_MCP_SERVER) = ("kata", "kenn-forge")
@@ -747,7 +793,7 @@ def dev_tool_mcp_servers(extras):
     core = {
         KATA_MCP_SERVER: {"command": str(RUNTIME_ROOT / "kata/kata"), "args": ["mcp", "serve"],
                           "env": {"KATA_SERVER": KATA_URL}},
-        FORGE_MCP_SERVER: {"type": "http", "url": f"http://127.0.0.1:{FORGE_MCP_PORT}/mcp"},
+        FORGE_MCP_SERVER: {"type": "http", "url": loopback(FORGE_MCP_PORT, "/mcp")},
     }
     merged = {name: {**block, **extras.get(name, {})} for name, block in core.items()}
     return {name: {key: block[key] for key in MCP_FIELD_ORDER if key in block} for name, block in merged.items()}
@@ -789,7 +835,7 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
         server = reader = root = selection = None
     else:
         corpus = corpus.expanduser().resolve() if corpus is not None else None
-        server, reader, root, selection = check_librarian_binding(
+        server, reader, root, selection, _ = check_librarian_binding(
             corpus, librarian_executable, librarian_reader, librarian_root, librarian_selection)
     config_path = STATE / "environment.json"
     saved = json.loads(private_read(config_path)) if config_path.exists() else None
@@ -856,25 +902,27 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
     wrapper = RUNTIME_ROOT / "scripts/pi-local.py"
     private_write(
         STATE / "forge/config.toml",
-        f'host = "127.0.0.1"\nport = {FORGE_PORT}\n'
-        f'[roborev]\nendpoint = "http://127.0.0.1:{ROBOREV_PORT}"\ninit_managed_clones = false\n'
+        f'host = "{LOOPBACK}"\nport = {FORGE_PORT}\n'
+        f'[roborev]\nendpoint = "{loopback(ROBOREV_PORT)}"\ninit_managed_clones = false\n'
         f'[tmux]\ncommand = ["tmux", "-L", "{TMUX_LABEL}"]\n'
-        f'[mcp]\nenabled = true\nhost = "127.0.0.1"\nport = {FORGE_MCP_PORT}\n'
+        f'[mcp]\nenabled = true\nhost = "{LOOPBACK}"\nport = {FORGE_MCP_PORT}\n'
         + forge_agents_toml(wrapper),
     )
     roborev_path = STATE / "roborev/config.toml"
-    private_write(
-        roborev_path,
-        f'server_addr = "127.0.0.1:{ROBOREV_PORT}"\nmax_workers = 1\ndefault_agent = "pi"\n'
-        f'pi_cmd = {json.dumps(str(wrapper))}\n'
-        f'[web]\nlisten = "127.0.0.1:{ROBOREV_WEB_PORT}"\n',
-    )
     roborev_defaults = {
         "review_min_severity": "medium",
         "refine_min_severity": "medium",
         "fix_min_severity": "medium",
         "auto_close_passing_reviews": True,
     }
+    defaults_toml = "".join(f"{key} = {json.dumps(value)}\n" for key, value in roborev_defaults.items())
+    private_write(
+        roborev_path,
+        f'server_addr = "{loopback_address(ROBOREV_PORT)}"\nmax_workers = 1\ndefault_agent = "pi"\n'
+        f'pi_cmd = {json.dumps(str(wrapper))}\n{defaults_toml}'
+        f'[web]\nlisten = "{loopback_address(ROBOREV_WEB_PORT)}"\n',
+    )
+    # An existing file keeps its own values; only the missing defaults are added.
     raw = private_read(roborev_path)
     existing = tomllib.loads(raw)
     missing = "".join(f"{key} = {json.dumps(value)}\n"
@@ -886,7 +934,7 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
     migrate_forge_agents(STATE / "forge/config.toml", wrapper)
     private_write(
         STATE / "kata/config.toml",
-        f'listen = "127.0.0.1:{KATA_PORT}"\nactive_daemon = "local"\n'
+        f'listen = "{loopback_address(KATA_PORT)}"\nactive_daemon = "local"\n'
         f'[[daemon]]\nname = "local"\nurl = "{KATA_URL}"\n',
     )
     json_write(
@@ -1017,25 +1065,9 @@ def configure_librarian(librarian_root, librarian_executable=None,
     selection = librarian_selection
     if selection is None and (root / "config/selection.local.json").is_file():
         selection = root / "config/selection.local.json"
-    server, reader, root, selection = librarian_binding(
-        None, executable, librarian_reader, root, selection,
-    )
-    for path in (server,) + ((reader,) if reader is not None else ()):
-        if not path.is_file() or not os.access(path, os.R_OK):
-            raise RuntimeError(f"missing readable prerequisite: {path}")
-    if not os.access(server, os.X_OK):
-        raise RuntimeError(f"Librarian executable is not executable: {server}")
-    if not root.is_dir() or not os.access(root, os.R_OK | os.X_OK):
-        raise RuntimeError(f"missing readable and searchable Librarian root: {root}")
-    if selection is not None and (not selection.is_file() or not os.access(selection, os.R_OK)):
-        raise RuntimeError(f"missing readable Librarian selection: {selection}")
-    try:
-        help_result = subprocess.run([str(server), "--help"], text=True, capture_output=True,
-                                     check=True, timeout=30)
-    except (OSError, subprocess.SubprocessError) as error:
-        detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) else str(error)
-        raise RuntimeError(f"Librarian runtime/dependencies unavailable: {detail}") from error
-    can_audit = librarian_supports_audit(help_result.stdout + help_result.stderr)
+    server, reader, root, selection, help_output = check_librarian_binding(
+        None, executable, librarian_reader, root, selection)
+    can_audit = librarian_supports_audit(help_output)
     if audit and not can_audit:
         raise RuntimeError(
             f"installed {server} lacks {' and '.join(AUDIT_FLAGS)}; reinstall the Librarian MCP "
@@ -1691,17 +1723,25 @@ def configure_provider(base_url, model, api, *, review_model=None):
     print("USAi provider configured without storing a key in model settings. No model call was made.")
 
 
-def forge_kata_ref(cwd):
-    """Return the tracked Kata ref from a Forge Kata workspace's override file."""
+def forge_override(cwd):
+    """Read a Forge workspace's ``AGENTS.override.md``: its workspace ID and, for a Kata task, its ref."""
+    facts = {"workspace": "", "kata_ref": ""}
     try:
         text = (Path(cwd) / "AGENTS.override.md").read_text()
     except OSError:
-        return ""
+        return facts
+    match = re.search(r"Workspace ID:\s*([0-9a-f]+)", text)
+    facts["workspace"] = match.group(1) if match else ""
     section = text.partition("## Source Item\n")[2].partition("\n## ")[0]
-    if "\n- Source kind: Kata task\n" not in "\n" + section:
-        return ""
-    match = re.search(r"^- Qualified ID: ([A-Za-z0-9][A-Za-z0-9_.-]*#[A-Za-z0-9]+)$", section, re.M)
-    return match.group(1) if match else ""
+    if "\n- Source kind: Kata task\n" in "\n" + section:
+        match = re.search(r"^- Qualified ID: ([A-Za-z0-9][A-Za-z0-9_.-]*#[A-Za-z0-9]+)$", section, re.M)
+        facts["kata_ref"] = match.group(1) if match else ""
+    return facts
+
+
+def forge_kata_ref(cwd):
+    """Return the tracked Kata ref from a Forge Kata workspace's override file."""
+    return forge_override(cwd)["kata_ref"]
 
 
 def launch_model_limits(model, environ):
@@ -1912,7 +1952,7 @@ def install_pi_extensions():
 def roborev_warnings(*, proc_root=Path("/proc")):
     """Read-only diagnostics: never start or signal another daemon."""
     warnings = []
-    for host, family in (("127.0.0.1", socket.AF_INET), ("::1", socket.AF_INET6)):
+    for host, family in ((LOOPBACK, socket.AF_INET), ("::1", socket.AF_INET6)):
         try:
             with socket.socket(family, socket.SOCK_STREAM) as probe:
                 probe.settimeout(0.2)
@@ -1946,8 +1986,7 @@ def roborev_warnings(*, proc_root=Path("/proc")):
 def github_cli_launch(args):
     settings()
     private_dir(STATE / "gh")
-    if not GH_BINARY.is_file() or not os.access(GH_BINARY, os.X_OK):
-        raise RuntimeError("GitHub CLI is missing; run scripts/bootstrap-toolchains.sh")
+    require_executable(GH_BINARY, "GitHub CLI is missing; run scripts/bootstrap-toolchains.sh")
     env = base_environment()
     env.pop("GH_PROMPT_DISABLED")
     return [str(GH_BINARY), *args], env
@@ -2008,7 +2047,7 @@ def terminal_launch(action, name="engineer"):
 
 def api(method, path, body=None):
     data = json.dumps(body).encode() if body is not None else None
-    request = urllib.request.Request(f"http://127.0.0.1:{FORGE_PORT}/api/v1" + path, data=data,
+    request = urllib.request.Request(loopback(FORGE_PORT, "/api/v1") + path, data=data,
                                      method=method, headers={"Content-Type": "application/json"})
     with HTTP.open(request, timeout=15) as response:
         return json.load(response) if response.status != 204 else None
@@ -2053,14 +2092,32 @@ def supervisor():
 
 def check_ports(ports=None):
     for port in PORTS if ports is None else ports:
-        with socket.socket() as probe:
-            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            probe.bind(("127.0.0.1", port))
+        bind_probe(port)
+
+
+def bind_probe(port):
+    """Bind ``port`` on loopback as the services do (TIME_WAIT is no conflict); raise ``OSError`` if taken."""
+    with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        probe.bind((LOOPBACK, port))
+
+
+def stop_process(process, timeout=15):
+    """Terminate ``process``, kill it if it outlives ``timeout``; return True when SIGKILL was needed."""
+    if process.poll() is None:
+        process.terminate()
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+        return True
+    return False
 
 
 def agentsview_request(method, path, body=None, timeout=30):
     data = json.dumps(body).encode() if body is not None else None
-    base = f"http://127.0.0.1:{AGENTSVIEW_PORT}/api"
+    base = loopback(AGENTSVIEW_PORT, "/api")
     url = base + "/ping" if path == "/ping" else base + "/v1" + path
     request = urllib.request.Request(
         url, data=data, method=method,
@@ -2071,7 +2128,7 @@ def agentsview_request(method, path, body=None, timeout=30):
 
 
 def agentsview_command():
-    args = [str(RUNTIME_ROOT / "agentsview/agentsview"), "serve", "--host", "127.0.0.1",
+    args = [str(RUNTIME_ROOT / "agentsview/agentsview"), "serve", "--host", LOOPBACK,
             "--port", str(AGENTSVIEW_PORT), "--no-browser", "--no-update-check"]
     if not (STATE / "agentsview-tracking.json").exists():
         args.append("--no-sync")
@@ -2325,8 +2382,8 @@ def agentsview_run():
 
 def validate_roborev_config():
     config = tomllib.loads(private_read(STATE / "roborev/config.toml"))
-    if (config.get("server_addr") != f"127.0.0.1:{ROBOREV_PORT}"
-            or config.get("web", {}).get("listen") != f"127.0.0.1:{ROBOREV_WEB_PORT}"):
+    if (config.get("server_addr") != loopback_address(ROBOREV_PORT)
+            or config.get("web", {}).get("listen") != loopback_address(ROBOREV_WEB_PORT)):
         raise RuntimeError("roborev must retain the documented loopback API and UI ports")
     usai_path = STATE / "usai.json"
     if usai_path.exists():
@@ -2349,8 +2406,7 @@ def validate_roborev_config():
 
 def node_environment(node_executable, *, roborev_executable=None):
     node = node_executable.expanduser().resolve()
-    if not node.is_file() or not os.access(node, os.X_OK):
-        raise RuntimeError(f"missing executable Node runtime for Pi agents: {node}")
+    require_executable(node, f"missing executable Node runtime for Pi agents: {node}")
     env = base_environment(roborev_executable)
     env["PATH"] = str(node.parent) + os.pathsep + env["PATH"]
     return env
@@ -2370,19 +2426,15 @@ def roborev_binary():
 
 def roborev_command(binary=None):
     binary = roborev_binary() if binary is None else binary
-    if not binary.is_file() or not os.access(binary, os.X_OK):
-        raise RuntimeError(f"missing executable roborev binary: {binary}")
+    require_executable(binary, f"missing executable roborev binary: {binary}")
     return [str(binary), "daemon", "run",
-            "--addr", f"127.0.0.1:{ROBOREV_PORT}", "--config", str(STATE / "roborev/config.toml")]
+            "--addr", loopback_address(ROBOREV_PORT), "--config", str(STATE / "roborev/config.toml")]
 
 
 def install_roborev_service(binary=None):
     config = settings()
     validate_roborev_config()
-    node = shutil.which("node")
-    if node is None:
-        raise RuntimeError("Node must be on this shell's PATH before installing roborev")
-    node = Path(node).resolve()
+    node = resolve_node("Node must be on this shell's PATH before installing roborev")
     previous_binary = roborev_binary()
     binary = previous_binary if binary is None else binary.expanduser().resolve()
     command = roborev_command(binary)
@@ -2404,22 +2456,16 @@ def managed_roborev(*, required=False, binary=None):
         return None
     pid = user_service_pid(ROBOREV_UNIT)
     # Ping first: until the unit's wrapper execs roborev, MainPID is still Python.
-    with HTTP.open(f"http://127.0.0.1:{ROBOREV_PORT}/api/ping", timeout=3) as response:
-        health = json.load(response)
+    health = get_json(loopback(ROBOREV_PORT, "/api/ping"))
     if health.get("pid") != pid or health.get("ok") is not True or not health.get("version"):
         raise RuntimeError("roborev health does not match the managed user service")
     if binary is not None and not os.path.samefile(f"/proc/{pid}/exe", binary):
         raise RuntimeError("running roborev executable differs from the requested binary; "
                            "finish reviews, stop the service and reinstall before restarting")
-    with HTTP.open(f"http://127.0.0.1:{ROBOREV_PORT}/api/status", timeout=3) as response:
-        status = json.load(response)
+    status = get_json(loopback(ROBOREV_PORT, "/api/status"))
     if status.get("version") != health["version"]:
         raise RuntimeError("roborev database status does not match its health version")
-    request = urllib.request.Request(f"http://127.0.0.1:{ROBOREV_WEB_PORT}/reviews",
-                                     headers={"Accept": "text/html"})
-    with HTTP.open(request, timeout=3) as response:
-        if response.status != 200 or "text/html" not in response.headers.get("Content-Type", ""):
-            raise RuntimeError("roborev review dashboard is not healthy")
+    require_html(loopback(ROBOREV_WEB_PORT, "/reviews"), "roborev review dashboard is not healthy")
     return {"unit": ROBOREV_UNIT, "pid": pid, "version": health["version"]}
 
 
@@ -2436,18 +2482,17 @@ def roborev_run(node_executable):
 
 def validate_forge_config():
     config = tomllib.loads(private_read(STATE / "forge/config.toml"))
-    if config.get("host") != "127.0.0.1" or config.get("port") != FORGE_PORT:
+    if config.get("host") != LOOPBACK or config.get("port") != FORGE_PORT:
         raise RuntimeError("Forge must retain the documented loopback port")
     return config
 
 
 def forge_command(config):
     binary = Path(config["forge_binary"])
-    if not binary.is_file() or not os.access(binary, os.X_OK):
-        raise RuntimeError(f"missing executable Forge binary: {binary}")
+    require_executable(binary, f"missing executable Forge binary: {binary}")
     forge_config = validate_forge_config()
     command = [str(binary), "serve", "--config", str(STATE / "forge/config.toml"),
-               "--host", "127.0.0.1", "--port", str(FORGE_PORT)]
+               "--host", LOOPBACK, "--port", str(FORGE_PORT)]
     if not forge_config.get("repos"):
         command.append("--disable-sync")
     return command
@@ -2456,8 +2501,7 @@ def forge_command(config):
 def forge_probe():
     """Report an unmanaged Forge; managed service health is checked separately."""
     try:
-        with HTTP.open(f"http://127.0.0.1:{FORGE_PORT}/healthz", timeout=3) as response:
-            health = json.load(response)
+        health = get_json(loopback(FORGE_PORT, "/healthz"))
     except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError):
         return None
     if health.get("status") != "ok" or not health.get("version"):
@@ -2469,10 +2513,7 @@ def forge_probe():
 def install_forge_service():
     config = settings()
     validate_forge_config()
-    node = shutil.which("node")
-    if node is None:
-        raise RuntimeError("Node must be on this shell's PATH before installing Forge")
-    node = Path(node).resolve()
+    node = resolve_node("Node must be on this shell's PATH before installing Forge")
     verify_pi(config, env=node_environment(node))
     forge_command(config)
     private_dir(STATE / "gh")
@@ -2500,18 +2541,15 @@ def managed_forge(*, required=False):
             raise RuntimeError(f"expected owned, non-writable-by-others Forge runtime metadata: {path}")
         runtime = json.load(stream)
     if (runtime.get("pid") != pid or runtime.get("service") != "kenn-forge"
-            or runtime.get("address") != f"127.0.0.1:{FORGE_PORT}"
+            or runtime.get("address") != loopback_address(FORGE_PORT)
             or runtime.get("metadata", {}).get("data_dir") != str(STATE / "forge")
             or runtime.get("metadata", {}).get("config_path") != str(STATE / "forge/config.toml")):
         raise RuntimeError("Forge runtime identity does not match the managed user service")
-    with HTTP.open(f"http://127.0.0.1:{FORGE_PORT}/healthz", timeout=3) as response:
-        health = json.load(response)
+    health = get_json(loopback(FORGE_PORT, "/healthz"))
     if (health.get("status") != "ok" or not health.get("version")
             or health["version"] != runtime.get("version") or not health.get("revision")):
         raise RuntimeError("Forge database health does not match its runtime identity")
-    with HTTP.open(f"http://127.0.0.1:{FORGE_PORT}/", timeout=3) as response:
-        if response.status != 200 or "text/html" not in response.headers.get("Content-Type", ""):
-            raise RuntimeError("Forge dashboard is not healthy")
+    require_html(loopback(FORGE_PORT, "/"), "Forge dashboard is not healthy")
     return {"unit": FORGE_UNIT, "pid": pid, "version": health["version"],
             "revision": health["revision"]}
 
@@ -2519,11 +2557,8 @@ def managed_forge(*, required=False):
 def forge_run(node_executable=None):
     config = settings()
     validate_forge_config()
-    if node_executable is None:
-        node = shutil.which("node")
-        if node is None:
-            raise RuntimeError("Node must be on this shell's PATH or passed with --node-executable")
-        node_executable = Path(node).resolve()
+    node_executable = resolve_node("Node must be on this shell's PATH or passed with --node-executable",
+                                   node_executable)
     env = node_environment(node_executable)
     verify_pi(config, env=env)
     check_ports(SERVICE_PORTS["forge"])
@@ -2535,16 +2570,15 @@ def forge_run(node_executable=None):
 
 def validate_kata_config():
     config = tomllib.loads(private_read(STATE / "kata/config.toml"))
-    if config.get("listen") != f"127.0.0.1:{KATA_PORT}" or config.get("web", {}).get("listen"):
+    if config.get("listen") != loopback_address(KATA_PORT) or config.get("web", {}).get("listen"):
         raise RuntimeError("Kata must retain the documented loopback API and shared UI port")
 
 
 def kata_command():
     binary = RUNTIME_ROOT / "kata/kata"
-    if not binary.is_file() or not os.access(binary, os.X_OK):
-        raise RuntimeError("missing executable Kata binary; build it before starting the service")
+    require_executable(binary, "missing executable Kata binary; build it before starting the service")
     return [str(binary), "daemon", "start", "--foreground", "--no-auto-token",
-            "--listen", f"127.0.0.1:{KATA_PORT}"]
+            "--listen", loopback_address(KATA_PORT)]
 
 
 def kata_environment():
@@ -2562,8 +2596,7 @@ def kata_environment():
 
 def kata_service_command():
     env = Path("/usr/bin/env")
-    if not env.is_file() or not os.access(env, os.X_OK):
-        raise RuntimeError("missing /usr/bin/env required to isolate the Kata service environment")
+    require_executable(env, "missing /usr/bin/env required to isolate the Kata service environment")
     environment = [f"{key}={value}" for key, value in kata_environment().items()]
     return [str(env), "-i", *environment, *kata_command()]
 
@@ -2584,30 +2617,33 @@ def managed_kata(*, required=False):
     if not required and not (STATE / "kata-service.json").exists():
         return None
     pid = user_service_pid(KATA_UNIT)
-    with HTTP.open(f"{KATA_URL}/api/v1/ping", timeout=3) as response:
-        ping = json.load(response)
+    ping = get_json(f"{KATA_URL}/api/v1/ping")
     if (ping.get("pid") != pid or ping.get("service") != "kata"
             or ping.get("ok") is not True or not ping.get("version")):
         raise RuntimeError("Kata health does not match the managed user service")
-    with HTTP.open(f"{KATA_URL}/api/v1/health", timeout=3) as response:
-        health = json.load(response)
+    health = get_json(f"{KATA_URL}/api/v1/health")
     if (health.get("ok") is not True or health.get("version") != ping["version"]
             or health.get("db_path") != str(STATE / "kata/kata.db")
             or type(health.get("schema_version")) is not int or health["schema_version"] <= 0
             or not health.get("api_schema_version")):
         raise RuntimeError("Kata database health does not match its private profile")
-    request = urllib.request.Request(f"{KATA_URL}/kata",
-                                     headers={"Accept": "text/html"})
-    with HTTP.open(request, timeout=3) as response:
-        if response.status != 200 or "text/html" not in response.headers.get("Content-Type", ""):
-            raise RuntimeError("Kata task dashboard is not healthy")
+    require_html(f"{KATA_URL}/kata", "Kata task dashboard is not healthy")
     return {"unit": KATA_UNIT, "pid": pid, "version": ping["version"],
             "schema_version": health["schema_version"],
             "api_schema_version": health["api_schema_version"]}
 
 
+MANAGED_SERVICES = {"kata": lambda **kw: managed_kata(**kw), "agentsview": lambda **kw: managed_agentsview(**kw),
+                    "roborev": lambda **kw: managed_roborev(**kw), "forge": lambda **kw: managed_forge(**kw)}
+
+
+def managed_service(name, **kwargs):
+    """Check one installed service with its ``managed_<name>`` function (looked up on each call)."""
+    return MANAGED_SERVICES[name](**kwargs)
+
+
 def managed_services():
-    services = {name: globals()[f"managed_{name}"]() for name in SERVICES
+    services = {name: managed_service(name) for name in SERVICES
                 if name in installed_services()}
     return {name: service for name, service in services.items() if service is not None}
 
@@ -2678,7 +2714,7 @@ def accept_binaries():
     if dev_tools_installed(config):
         binaries = (RUNTIME_ROOT / "kata/kata", RUNTIME_ROOT / "roborev/bin/roborev",
                     RUNTIME_ROOT / "agentsview/agentsview", Path(config["forge_binary"]), GH_BINARY)
-    return [str(path) for path in binaries if not (path.is_file() and os.access(path, os.X_OK))]
+    return [str(path) for path in binaries if not is_executable_file(path)]
 
 
 def accept_repo(repo):
@@ -2732,7 +2768,7 @@ def init_repo_services():
     def forge_up():
         try:
             if forge_probe() is None:
-                raise module.ServiceUnavailable(f"Forge is not answering on 127.0.0.1:{FORGE_PORT}")
+                raise module.ServiceUnavailable(f"Forge is not answering on {loopback_address(FORGE_PORT)}")
         except urllib.error.URLError as error:
             raise module.ServiceUnavailable(f"Forge is unreachable: {error}") from error
 
@@ -2750,8 +2786,7 @@ def init_repo_services():
 
     def roborev_init(repo):
         binary = roborev_binary()
-        if not (binary.is_file() and os.access(binary, os.X_OK)):
-            raise RuntimeError(f"missing executable roborev binary: {binary}")
+        require_executable(binary, f"missing executable roborev binary: {binary}")
         run_native([str(binary), "init", "--no-daemon", "--binary", str(binary)], repo, "roborev init")
 
     def kata_init(repo, project):
@@ -2875,7 +2910,7 @@ def accept(home=None, repos=()):
             raise RuntimeError(f"saved pi_version differs from {PI_VERSION}; rerun setup")
 
     def service(name):
-        return lambda: globals()[f"managed_{name}"](required=True)
+        return lambda: managed_service(name, required=True)
 
     def dev_tools_config():
         if dev_tools_installed(settings(create=False)):
@@ -2991,9 +3026,9 @@ def verify_pi_policy(cwd):
     return failures
 
 
-HANDOFF_BASES = {"forge": lambda: f"http://127.0.0.1:{FORGE_PORT}/api/v1",
-                 "roborev": lambda: f"http://127.0.0.1:{ROBOREV_PORT}/api",
-                 "agentsview": lambda: f"http://127.0.0.1:{AGENTSVIEW_PORT}/api/v1"}
+HANDOFF_BASES = {"forge": lambda: loopback(FORGE_PORT, "/api/v1"),
+                 "roborev": lambda: loopback(ROBOREV_PORT, "/api"),
+                 "agentsview": lambda: loopback(AGENTSVIEW_PORT, "/api/v1")}
 
 
 def handoff_get(service, path, headers=None):
@@ -3002,6 +3037,17 @@ def handoff_get(service, path, headers=None):
                                      headers={"Accept": "application/json", **(headers or {})})
     with HTTP.open(request, timeout=15) as response:
         return json.load(response)
+
+
+def roborev_jobs(**query):
+    """Yield the jobs the running roborev daemon lists for ``query``, following its pages lazily."""
+    query = {**query, "limit": 200}
+    while True:
+        page = handoff_get("roborev", f"/jobs?{urllib.parse.urlencode(query)}")
+        yield from page.get("jobs") or []
+        if not page.get("has_more") or not page.get("next_cursor"):
+            return
+        query["cursor"] = page["next_cursor"]
 
 
 def verify_handoff(workspace_id, commit=None):
@@ -3090,18 +3136,11 @@ def verify_handoff(workspace_id, commit=None):
 
     def review_job():
         sha = git("rev-parse", commit or "HEAD")
-        query = {"branch": workspace["git_head_ref"], "status": "done",
-                 "exclude_job_type": "fix", "limit": 200}
-        job = None
-        while job is None:
-            page = handoff_get("roborev", f"/jobs?{urllib.parse.urlencode(query)}")
-            job = next((job for job in page["jobs"]
-                        if job["git_ref"].split("..")[-1] == sha and job["status"] == "done"
-                        and job.get("job_type") != "fix"
-                        and Path(job["worktree_path"]).resolve() == facts["worktree"]), None)
-            if not page.get("has_more") or not page.get("next_cursor"):
-                break
-            query["cursor"] = page["next_cursor"]
+        job = next((job for job in roborev_jobs(branch=workspace["git_head_ref"], status="done",
+                                                exclude_job_type="fix")
+                    if job["git_ref"].split("..")[-1] == sha and job["status"] == "done"
+                    and job.get("job_type") != "fix"
+                    and Path(job["worktree_path"]).resolve() == facts["worktree"]), None)
         if job is None:
             raise RuntimeError(f"no finished roborev job in this worktree ends at {sha[:12]}")
         facts["job"] = job
@@ -3153,7 +3192,7 @@ def serve():
         owned_ports = supervised_ports(external)
         check_ports(owned_ports)
         agentsview = ("agentsview", RUNTIME_ROOT / "agentsview/agentsview", agentsview_command()[1:],
-                      f"http://127.0.0.1:{AGENTSVIEW_PORT}/api/ping")
+                      loopback(AGENTSVIEW_PORT, "/api/ping"))
         services = [agentsview]
         if dev_tools_installed(config):
             validate_roborev_config()
@@ -3162,11 +3201,11 @@ def serve():
             roborev = roborev_command()
             services = [
                 ("roborev", Path(roborev[0]), roborev[1:],
-                 f"http://127.0.0.1:{ROBOREV_PORT}/api/status"),
+                 loopback(ROBOREV_PORT, "/api/status")),
                 ("kata", RUNTIME_ROOT / "kata/kata", kata_command()[1:],
                  f"{KATA_URL}/api/v1/health"),
                 agentsview,
-                ("forge", Path(forge[0]), forge[1:], f"http://127.0.0.1:{FORGE_PORT}/healthz"),
+                ("forge", Path(forge[0]), forge[1:], loopback(FORGE_PORT, "/healthz")),
             ]
         services = [service for service in services if service[0] not in external]
         for name, service in external.items():
@@ -3217,8 +3256,8 @@ def serve():
                  "external_services": external}
         json_write(STATE / "runtime/supervisor.json", saved, replace=True)
         saved_supervisor = True
-        print("Local environment ready; " + (f"Forge: http://127.0.0.1:{FORGE_PORT}/" if dev_tools_installed(config)
-              else f"AgentsView: http://127.0.0.1:{AGENTSVIEW_PORT}/"), flush=True)
+        print("Local environment ready; " + (f"Forge: {loopback(FORGE_PORT, '/')}" if dev_tools_installed(config)
+              else f"AgentsView: {loopback(AGENTSVIEW_PORT, '/')}"), flush=True)
         print("Ctrl+C or `python3 scripts/local_env.py stop` stops owned services, not saved data.", flush=True)
         while True:
             for name, process in children:
@@ -3228,13 +3267,7 @@ def serve():
     finally:
         failures = []
         for name, process in reversed(children):
-            if process.poll() is None:
-                process.terminate()
-            try:
-                process.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
+            if stop_process(process):
                 failures.append(f"{name} required SIGKILL")
             print(f"{name} stopped", flush=True)
         if children or saved_supervisor:
@@ -3273,159 +3306,195 @@ def stop():
         print(f"{name} is managed separately by {service['unit']}; this command did not stop it.")
 
 
+def librarian_options(parser, default_help, *, root_first=False):
+    """The Librarian binding options of ``setup`` (root after the reader) and ``configure-librarian``."""
+    def root():
+        parser.add_argument("--librarian-root", type=Path, required=root_first)
+
+    if root_first:
+        root()
+    parser.add_argument("--librarian-executable", type=Path)
+    parser.add_argument("--librarian-reader", type=Path)
+    if not root_first:
+        root()
+    parser.add_argument("--librarian-selection", type=Path)
+    parser.add_argument("--librarian-mcp-name", help=default_help)
+
+
+def setup_options(parser):
+    parser.add_argument("--librarian-corpus", "--corpus", dest="corpus", type=Path,
+                        help="optional legacy Librarian corpus checkout; omit to install without Librarian")
+    parser.add_argument("--forge-binary", type=Path,
+                        help="Forge executable; omitted, a rerun keeps the saved one and a fresh install "
+                             "has no Forge, Kata or roborev")
+    parser.add_argument("--without-dev-tools", action="store_true",
+                        help="remove Forge, Kata and roborev from Pi's settings and the saved environment")
+    librarian_options(parser, f"Librarian MCP server name (default: {DEFAULT_LIBRARIAN_MCP_SERVER}, "
+                              "or preserve existing)")
+
+
+def accept_options(parser):
+    parser.add_argument("--repo", type=Path, action="append", default=[],
+                        help="also require Forge registration and roborev hooks (repeatable)")
+
+
+def policy_options(parser):
+    parser.add_argument("--cwd", type=Path, default=Path.cwd())
+
+
+def handoff_options(parser):
+    parser.add_argument("workspace", help="Forge workspace ID")
+    parser.add_argument("--commit", help="commit whose review to check (default: worktree HEAD)")
+
+
+def key_options(parser):
+    parser.add_argument("--private-only", action="store_true",
+                        help="do not link/change existing global Pi credentials")
+
+
+def tracking_options(parser):
+    parser.add_argument("--copilot-dir", type=Path, required=True)
+    parser.add_argument("--pi-dir", type=Path, action="append", required=True)
+    parser.add_argument("--archive-content", choices=("usage", "transcripts", "full"), required=True)
+
+
+def roborev_install_options(parser):
+    parser.add_argument("--binary", type=Path, help="select an existing native roborev executable")
+
+
+def roborev_run_options(parser):
+    parser.add_argument("--node-executable", type=Path, required=True)
+
+
+def forge_run_options(parser):
+    parser.add_argument("--node-executable", type=Path)
+
+
+def catalog_options(parser):
+    parser.add_argument("--base-url", required=True)
+
+
+def provider_options(parser):
+    parser.add_argument("--base-url", required=True)
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--review-model", help="optional opposite-family USAi model for roborev reviews")
+    parser.add_argument("--api", required=True,
+                        choices=("openai-completions", "openai-responses", "anthropic-messages"))
+
+
+def path_options(parser):
+    parser.add_argument("path", type=Path)
+
+
+def init_repo_options(parser):
+    parser.add_argument("path", type=Path)
+    parser.add_argument("--project", help="Kata project name (default: the repository directory name)")
+    parser.add_argument("--skip-kata", action="store_true", help="do not create .kata.toml")
+    parser.add_argument("--remove-guard", action="store_true",
+                        help="only remove the protected-branch push guard")
+
+
+def librarian_rebind_options(parser):
+    librarian_options(parser, f"Librarian MCP server name (default: preserve existing or "
+                              f"{DEFAULT_LIBRARIAN_MCP_SERVER})", root_first=True)
+    parser.add_argument("--audit", action="store_true",
+                        help="opt in to the Librarian's private full-text audit log for managed bindings")
+    parser.add_argument("--copilot-config", type=Path,
+                        help="also bind this Copilot MCP config's Librarian server (never implicit)")
+
+
+def run_setup(args):
+    setup(args.corpus, args.forge_binary, args.librarian_executable,
+          args.librarian_reader, args.librarian_root, args.librarian_selection,
+          librarian_mcp_name=args.librarian_mcp_name, without_dev_tools=args.without_dev_tools)
+
+
+def run_configure_librarian(args):
+    configure_librarian(args.librarian_root, args.librarian_executable,
+                        args.librarian_reader, args.librarian_selection,
+                        audit=args.audit, copilot_config=args.copilot_config,
+                        librarian_mcp_name=args.librarian_mcp_name)
+
+
+def run_register(args):
+    settings()
+    if forge_probe() is None:
+        raise RuntimeError("start the Forge service or `forge-run` before registering a project")
+    register_project(args.path)
+
+
+# (name, help, argument setup, handler). Handlers look the target up when they run, so tests can
+# patch it; a handler returns an integer exit status, and any other result means success.
+COMMANDS = (
+    ("setup", "create missing private settings without overwriting existing ones", setup_options,
+     run_setup),
+    ("run", "run supervised services; retain independent services and saved state", None,
+     lambda args: serve()),
+    ("stop", "signal only the verified local supervisor", None, lambda args: stop()),
+    ("status", "show the verified supervisor and persistent project registry", None,
+     lambda args: print(json.dumps(status(), indent=2))),
+    ("accept", "read-only fresh-host acceptance of toolchains, Pi, MCP, services and credentials",
+     accept_options, lambda args: int(bool(accept(repos=args.repo)))),
+    ("verify-pi-policy", "show and check the policy coder and roborev review Pi load (no model call)",
+     policy_options, lambda args: int(bool(verify_pi_policy(args.cwd)))),
+    ("verify-handoff", "check a Forge Kata workspace's task, Pi, AgentsView and roborev linkage",
+     handoff_options, lambda args: int(bool(verify_handoff(args.workspace, args.commit)))),
+    ("set-key", "read the USAi key from a hidden terminal prompt or stdin; never supply it on the "
+     "command line", key_options, lambda args: set_key(private_only=args.private_only)),
+    ("configure-agentsview-pricing", "price guarded USAi Sol deployments as their catalog models", None,
+     lambda args: configure_agentsview_pricing()),
+    ("configure-private-pi-tracking",
+     "configure fresh AgentsView for private Pi usage only, without starting it", None,
+     lambda args: configure_private_pi_tracking()),
+    ("configure-tracking", "configure explicit Copilot/Pi archive sources", tracking_options,
+     lambda args: configure_tracking(args.copilot_dir, args.pi_dir, args.archive_content)),
+    ("install-agentsview-service", "enable the configured AgentsView user service", None,
+     lambda args: install_agentsview_service()),
+    ("agentsview-run", "run the standalone configured AgentsView service", None,
+     lambda args: agentsview_run()),
+    ("install-roborev-service", "enable the configured native roborev user service",
+     roborev_install_options, lambda args: install_roborev_service(args.binary)),
+    ("install-pi-extensions", "install pinned extensions in private Pi only", None,
+     lambda args: install_pi_extensions()),
+    ("roborev-run", "run the standalone configured roborev service", roborev_run_options,
+     lambda args: roborev_run(args.node_executable)),
+    ("install-forge-service", "enable the configured Forge user service", None,
+     lambda args: install_forge_service()),
+    ("forge-run", "run the configured Forge service in the foreground", forge_run_options,
+     lambda args: forge_run(args.node_executable)),
+    ("install-kata-service", "enable the configured Kata user service", None,
+     lambda args: install_kata_service()),
+    ("list-models", "refresh advertised USAi model IDs using the private key", catalog_options,
+     lambda args: list_models(args.base_url)),
+    ("configure-provider", "set non-secret USAi connection details", provider_options,
+     lambda args: configure_provider(args.base_url, args.model, args.api, review_model=args.review_model)),
+    ("register", "register an existing local Git project without editing it", path_options,
+     run_register),
+    ("init-repo", "initialize Forge, roborev, Kata and the protected-branch push guard in another Git repo",
+     init_repo_options, lambda args: init_repo(args.path, project=args.project, skip_kata=args.skip_kata,
+                                               remove_guard=args.remove_guard)),
+    ("configure-librarian", "rebind the private Librarian MCP server to an isolated Librarian instance",
+     librarian_rebind_options, run_configure_librarian),
+)
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    init = commands.add_parser("setup", help="create missing private settings without overwriting existing ones")
-    init.add_argument("--librarian-corpus", "--corpus", dest="corpus", type=Path,
-                      help="optional legacy Librarian corpus checkout; omit to install without Librarian")
-    init.add_argument("--forge-binary", type=Path,
-                      help="Forge executable; omitted, a rerun keeps the saved one and a fresh install "
-                           "has no Forge, Kata or roborev")
-    init.add_argument("--without-dev-tools", action="store_true",
-                      help="remove Forge, Kata and roborev from Pi's settings and the saved environment")
-    init.add_argument("--librarian-executable", type=Path)
-    init.add_argument("--librarian-reader", type=Path)
-    init.add_argument("--librarian-root", type=Path)
-    init.add_argument("--librarian-selection", type=Path)
-    init.add_argument("--librarian-mcp-name",
-                      help=f"Librarian MCP server name (default: {DEFAULT_LIBRARIAN_MCP_SERVER}, or preserve existing)")
-    commands.add_parser("run", help="run supervised services; retain independent services and saved state")
-    commands.add_parser("stop", help="signal only the verified local supervisor")
-    commands.add_parser("status", help="show the verified supervisor and persistent project registry")
-    acceptance = commands.add_parser(
-        "accept", help="read-only fresh-host acceptance of toolchains, Pi, MCP, services and credentials")
-    acceptance.add_argument("--repo", type=Path, action="append", default=[],
-                            help="also require Forge registration and roborev hooks (repeatable)")
-    policy = commands.add_parser(
-        "verify-pi-policy", help="show and check the policy coder and roborev review Pi load (no model call)")
-    policy.add_argument("--cwd", type=Path, default=Path.cwd())
-    handoff = commands.add_parser(
-        "verify-handoff", help="check a Forge Kata workspace's task, Pi, AgentsView and roborev linkage")
-    handoff.add_argument("workspace", help="Forge workspace ID")
-    handoff.add_argument("--commit", help="commit whose review to check (default: worktree HEAD)")
-    key = commands.add_parser(
-        "set-key",
-        help="read the USAi key from a hidden terminal prompt or stdin; never supply it on the command line",
-    )
-    key.add_argument("--private-only", action="store_true", help="do not link/change existing global Pi credentials")
-    commands.add_parser("configure-agentsview-pricing",
-                        help="price guarded USAi Sol deployments as their catalog models")
-    commands.add_parser("configure-private-pi-tracking",
-                        help="configure fresh AgentsView for private Pi usage only, without starting it")
-    tracking = commands.add_parser("configure-tracking", help="configure explicit Copilot/Pi archive sources")
-    tracking.add_argument("--copilot-dir", type=Path, required=True)
-    tracking.add_argument("--pi-dir", type=Path, action="append", required=True)
-    tracking.add_argument("--archive-content", choices=("usage", "transcripts", "full"), required=True)
-    commands.add_parser("install-agentsview-service", help="enable the configured AgentsView user service")
-    commands.add_parser("agentsview-run", help="run the standalone configured AgentsView service")
-    review_install = commands.add_parser("install-roborev-service",
-                                        help="enable the configured native roborev user service")
-    review_install.add_argument("--binary", type=Path, help="select an existing native roborev executable")
-    commands.add_parser("install-pi-extensions", help="install pinned extensions in private Pi only")
-    review_service = commands.add_parser("roborev-run", help="run the standalone configured roborev service")
-    review_service.add_argument("--node-executable", type=Path, required=True)
-    commands.add_parser("install-forge-service", help="enable the configured Forge user service")
-    forge_service = commands.add_parser("forge-run", help="run the configured Forge service in the foreground")
-    forge_service.add_argument("--node-executable", type=Path)
-    commands.add_parser("install-kata-service", help="enable the configured Kata user service")
-    catalog = commands.add_parser("list-models", help="refresh advertised USAi model IDs using the private key")
-    catalog.add_argument("--base-url", required=True)
-    provider = commands.add_parser("configure-provider", help="set non-secret USAi connection details")
-    provider.add_argument("--base-url", required=True)
-    provider.add_argument("--model", required=True)
-    provider.add_argument("--review-model", help="optional opposite-family USAi model for roborev reviews")
-    provider.add_argument("--api", required=True,
-                          choices=("openai-completions", "openai-responses", "anthropic-messages"))
-    register = commands.add_parser("register", help="register an existing local Git project without editing it")
-    register.add_argument("path", type=Path)
-    init_repo_parser = commands.add_parser(
-        "init-repo", help="initialize Forge, roborev, Kata and the protected-branch push guard in another Git repo")
-    init_repo_parser.add_argument("path", type=Path)
-    init_repo_parser.add_argument("--project", help="Kata project name (default: the repository directory name)")
-    init_repo_parser.add_argument("--skip-kata", action="store_true", help="do not create .kata.toml")
-    init_repo_parser.add_argument("--remove-guard", action="store_true",
-                                  help="only remove the protected-branch push guard")
-    lib_cfg = commands.add_parser("configure-librarian",
-                                  help="rebind the private Librarian MCP server to an isolated Librarian instance")
-    lib_cfg.add_argument("--librarian-root", type=Path, required=True)
-    lib_cfg.add_argument("--librarian-executable", type=Path)
-    lib_cfg.add_argument("--librarian-reader", type=Path)
-    lib_cfg.add_argument("--librarian-selection", type=Path)
-    lib_cfg.add_argument("--librarian-mcp-name",
-                         help=f"Librarian MCP server name (default: preserve existing or {DEFAULT_LIBRARIAN_MCP_SERVER})")
-    lib_cfg.add_argument("--audit", action="store_true",
-                         help="opt in to the Librarian's private full-text audit log for managed bindings")
-    lib_cfg.add_argument("--copilot-config", type=Path,
-                         help="also bind this Copilot MCP config's Librarian server (never implicit)")
+    handlers = {}
+    for name, help_text, options, handler in COMMANDS:
+        subparser = commands.add_parser(name, help=help_text)
+        if options:
+            options(subparser)
+        handlers[name] = handler
     args = parser.parse_args()
     try:
-        if args.command == "setup":
-            setup(args.corpus, args.forge_binary, args.librarian_executable,
-                  args.librarian_reader, args.librarian_root, args.librarian_selection,
-                  librarian_mcp_name=args.librarian_mcp_name,
-                  without_dev_tools=args.without_dev_tools)
-        elif args.command == "configure-librarian":
-            configure_librarian(args.librarian_root, args.librarian_executable,
-                                args.librarian_reader, args.librarian_selection,
-                                audit=args.audit, copilot_config=args.copilot_config,
-                                librarian_mcp_name=args.librarian_mcp_name)
-        elif args.command == "run":
-            serve()
-        elif args.command == "stop":
-            stop()
-        elif args.command == "status":
-            print(json.dumps(status(), indent=2))
-        elif args.command == "accept":
-            if accept(repos=args.repo):
-                return 1
-        elif args.command == "verify-pi-policy":
-            if verify_pi_policy(args.cwd):
-                return 1
-        elif args.command == "verify-handoff":
-            if verify_handoff(args.workspace, args.commit):
-                return 1
-        elif args.command == "set-key":
-            set_key(private_only=args.private_only)
-        elif args.command == "configure-agentsview-pricing":
-            configure_agentsview_pricing()
-        elif args.command == "configure-private-pi-tracking":
-            configure_private_pi_tracking()
-        elif args.command == "configure-tracking":
-            configure_tracking(args.copilot_dir, args.pi_dir, args.archive_content)
-        elif args.command == "install-agentsview-service":
-            install_agentsview_service()
-        elif args.command == "agentsview-run":
-            agentsview_run()
-        elif args.command == "install-roborev-service":
-            install_roborev_service(args.binary)
-        elif args.command == "install-pi-extensions":
-            install_pi_extensions()
-        elif args.command == "roborev-run":
-            roborev_run(args.node_executable)
-        elif args.command == "forge-run":
-            forge_run(args.node_executable)
-        elif args.command == "install-forge-service":
-            install_forge_service()
-        elif args.command == "install-kata-service":
-            install_kata_service()
-        elif args.command == "configure-provider":
-            configure_provider(args.base_url, args.model, args.api, review_model=args.review_model)
-        elif args.command == "list-models":
-            list_models(args.base_url)
-        elif args.command == "register":
-            settings()
-            if forge_probe() is None:
-                raise RuntimeError("start the Forge service or `forge-run` before registering a project")
-            register_project(args.path)
-        elif args.command == "init-repo":
-            return init_repo(args.path, project=args.project, skip_kata=args.skip_kata,
-                             remove_guard=args.remove_guard)
+        status = handlers[args.command](args)
+        return status if isinstance(status, int) else 0
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
-    return 0
 
 
 if __name__ == "__main__":

@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import signal
-import socket
 import subprocess
 import tempfile
 import time
@@ -15,7 +14,8 @@ import urllib.parse
 import urllib.request
 
 from local_env import (AGENTSVIEW_PORT, FORGE_PORT, KATA_PORT, KATA_URL, ROBOREV_PORT,
-                       ROBOREV_WEB_PORT)
+                       ROBOREV_WEB_PORT, LOOPBACK, bind_probe, check_ports, loopback, loopback_address,
+                       stop_process)
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -69,12 +69,12 @@ ENV = {
 for name in ("roborev", "kata", "forge", "agentsview"):
     (RUN / name).mkdir()
 (RUN / "roborev/config.toml").write_text(
-    f'server_addr = "127.0.0.1:{ROBOREV_PORT}"\nmax_workers = 1\n'
-    f'default_agent = "pi"\n[web]\nlisten = "127.0.0.1:{ROBOREV_WEB_PORT}"\n'
+    f'server_addr = "{loopback_address(ROBOREV_PORT)}"\nmax_workers = 1\n'
+    f'default_agent = "pi"\n[web]\nlisten = "{loopback_address(ROBOREV_WEB_PORT)}"\n'
 )
 (RUN / "forge/config.toml").write_text(
-    f'host = "127.0.0.1"\nport = {FORGE_PORT}\n'
-    f'[roborev]\nendpoint = "http://127.0.0.1:{ROBOREV_PORT}"\n'
+    f'host = "{LOOPBACK}"\nport = {FORGE_PORT}\n'
+    f'[roborev]\nendpoint = "{loopback(ROBOREV_PORT)}"\n'
     'init_managed_clones = false\n'
 )
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -140,11 +140,7 @@ def start(name, binary, args, listener_ports, health, ui):
         record(name, "BLOCKED", f"missing binary: {binary}; see build log")
         return False
     try:
-        for port in listener_ports:
-            with socket.socket() as probe:
-                # Match the services' own bind: TIME_WAIT from an earlier run is not a conflict.
-                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                probe.bind(("127.0.0.1", port))
+        check_ports(listener_ports)
         log = open(RUN / f"{name}.log", "w")
         try:
             process = subprocess.Popen(
@@ -209,20 +205,20 @@ try:
     kata_ready = False
     if not options.only_forge:
         start("roborev", "roborev/bin/roborev", ["daemon", "run"],
-              [ROBOREV_PORT, ROBOREV_WEB_PORT], f"http://127.0.0.1:{ROBOREV_PORT}/api/status",
-              f"http://127.0.0.1:{ROBOREV_WEB_PORT}/reviews")
+              [ROBOREV_PORT, ROBOREV_WEB_PORT], loopback(ROBOREV_PORT, "/api/status"),
+              loopback(ROBOREV_WEB_PORT, "/reviews"))
         kata_ready = start(
             "kata", "kata/kata",
-            ["daemon", "start", "--foreground", "--no-auto-token", "--listen", f"127.0.0.1:{KATA_PORT}"],
+            ["daemon", "start", "--foreground", "--no-auto-token", "--listen", loopback_address(KATA_PORT)],
             [KATA_PORT], f"{KATA_URL}/api/v1/health", f"{KATA_URL}/kata",
         )
         start("agentsview", "agentsview/agentsview",
-              ["serve", "--host", "127.0.0.1", "--port", str(AGENTSVIEW_PORT),
+              ["serve", "--host", LOOPBACK, "--port", str(AGENTSVIEW_PORT),
                "--no-browser", "--no-sync", "--no-update-check"],
-              [AGENTSVIEW_PORT], f"http://127.0.0.1:{AGENTSVIEW_PORT}/api/ping",
-              f"http://127.0.0.1:{AGENTSVIEW_PORT}/")
+              [AGENTSVIEW_PORT], loopback(AGENTSVIEW_PORT, "/api/ping"),
+              loopback(AGENTSVIEW_PORT, "/"))
     start("forge", FORGE_BINARY, ["serve", "--disable-sync"],
-          [FORGE_PORT], f"http://127.0.0.1:{FORGE_PORT}/healthz", f"http://127.0.0.1:{FORGE_PORT}/")
+          [FORGE_PORT], loopback(FORGE_PORT, "/healthz"), loopback(FORGE_PORT, "/"))
 
     if kata_ready:
         try:
@@ -272,25 +268,17 @@ try:
                 break
 finally:
     for name, process in reversed(children):
-        if process.poll() is None:
-            process.terminate()
-        try:
-            process.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=5)
+        if stop_process(process):
             record(f"{name} shutdown", "FAIL", "required SIGKILL after 15 seconds")
         else:
             record(f"{name} shutdown", "PASS", f"PID {process.pid} exited")
     open_ports = []
     for port in ports:
-        with socket.socket() as probe:
-            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            try:
-                probe.bind(("127.0.0.1", port))
-            except OSError as error:
-                open_ports.append(port)
-                record("shutdown listeners", "FAIL", f"port {port} unavailable after shutdown: {error}")
+        try:
+            bind_probe(port)
+        except OSError as error:
+            open_ports.append(port)
+            record("shutdown listeners", "FAIL", f"port {port} unavailable after shutdown: {error}")
     if not open_ports:
         record("shutdown listeners", "PASS", f"all {len(ports)} checked ports are available to bind")
     (RUN / "results.json").write_text(json.dumps(results, indent=2) + "\n")

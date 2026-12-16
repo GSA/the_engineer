@@ -10,12 +10,12 @@ called. Reached through `scripts/workflow-gates.py preflight` and
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import urllib.parse
 
 import local_env
+import repo_init
 import shared_docs
 from script_loader import load_script
 
@@ -58,15 +58,8 @@ class Probes:
         Reads the running daemon's jobs API directly: the roborev CLI starts or
         restarts a daemon when none answers, which a read-only check must not do.
         """
-        query = {"branch": branch, "limit": 200}
-        jobs = []
-        while True:
-            page = local_env.handoff_get("roborev", f"/jobs?{urllib.parse.urlencode(query)}")
-            jobs += [job for job in page.get("jobs") or []
-                     if Path(job.get("worktree_path") or repo).resolve() == Path(repo).resolve()]
-            if not page.get("has_more") or not page.get("next_cursor"):
-                return jobs
-            query["cursor"] = page["next_cursor"]
+        return [job for job in local_env.roborev_jobs(branch=branch)
+                if Path(job.get("worktree_path") or repo).resolve() == Path(repo).resolve()]
 
     def kata_show(self, ref, repo):
         code, out, err = _run(["kata", "show", ref, "--json"], repo)
@@ -144,14 +137,7 @@ def check_upstream(repo, branch):
 
 
 def check_pre_push_hook(repo):
-    code, out, _ = _git(repo, "config", "--get", "core.hooksPath")
-    if code == 0 and out.strip():
-        hooks = Path(out.strip()).expanduser()
-        if not hooks.is_absolute():
-            hooks = Path(_git(repo, "rev-parse", "--show-toplevel")[1].strip()) / hooks
-    else:
-        hooks = Path(_git(repo, "rev-parse", "--path-format=absolute", "--git-path", "hooks")[1].strip())
-    hook = hooks / "pre-push"
+    hook = repo_init.hook_path(repo)
     if hook.is_file() and os.access(hook, os.X_OK):
         return check("pre-push-hook", "pass", str(hook))
     return check("pre-push-hook", "warn", "no executable pre-push hook",
@@ -302,22 +288,15 @@ def fetch_task(ref, repo, probes):
     return task, check("kata-task", "pass", f"{ref} open, owner {issue['owner']}")
 
 
-WORKSPACE_ID_RE = re.compile(r"Workspace ID:\s*([0-9a-f]+)")
-
-
 def in_forge_workspace(repo, environ):
     """True inside a Forge workspace, whether or not its ID can be read from the override file."""
     return (Path(repo) / "AGENTS.override.md").is_file() or bool(environ.get("KENN_FORGE_RUNTIME_SESSION_KEY"))
 
 
 def detect_workspace(repo, environ):
-    override = Path(repo) / "AGENTS.override.md"
-    try:
-        match = WORKSPACE_ID_RE.search(override.read_text())
-    except OSError:
-        match = None
-    if match:
-        return match.group(1)
+    workspace = local_env.forge_override(repo)["workspace"]
+    if workspace:
+        return workspace
     key = environ.get("KENN_FORGE_RUNTIME_SESSION_KEY", "")
     return key.split("_")[0] if "_" in key else ""
 
