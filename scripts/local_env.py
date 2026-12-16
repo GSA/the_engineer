@@ -1733,6 +1733,21 @@ def launch_model_limits(model, environ):
     return merged
 
 
+def workspace_tmp_environment(shared_tmp, runtime_session_key):
+    """Return ``TMPDIR``/``TMP``/``TEMP`` for a private scratch directory of one Forge workspace.
+
+    Forge's runtime session key is ``<workspace id>_<session id>``; the directory is named for the
+    workspace id so every session of a workspace shares scratch and no other workspace does
+    (the_engineer#2g7x). An unusable key yields no override.
+    """
+    workspace = re.match(r"[A-Za-z0-9]+", runtime_session_key.strip())
+    if not workspace:
+        return {}
+    directory = Path(shared_tmp) / f"workspace-{workspace.group(0)[:64]}"
+    private_dir(directory)
+    return {name: str(directory) for name in ("TMPDIR", "TMP", "TEMP")}
+
+
 def pi_launch(args):
     config = settings()
     seed_isolated_gitconfig(STATE / "home")
@@ -1742,6 +1757,8 @@ def pi_launch(args):
         value = os.environ.get(forge_var, "").strip()
         if value:
             env[forge_var] = value
+    if env.get("KENN_FORGE_RUNTIME_SESSION_KEY"):
+        env.update(workspace_tmp_environment(STATE / "tmp", env["KENN_FORGE_RUNTIME_SESSION_KEY"]))
     # Kata's native Pi attention adapter tracks the issue named by KATA_REF.
     kata_ref = os.environ.get("KATA_REF", "").strip() or forge_kata_ref(Path.cwd())
     if kata_ref:

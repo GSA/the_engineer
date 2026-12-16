@@ -17,6 +17,8 @@ https://github.com/kenn-io/constitution).
   tests meaningful rather than weakening them to reach green.
 - Commit each coherent, verified checkpoint locally. Make review corrections as
   new additive commits; amend or rewrite a commit only on explicit owner request.
+- Make scratch files with `mktemp` (under `$TMPDIR`), never fixed `/tmp` names:
+  other workspaces share `/tmp`.
 - Preserve existing work from the owner and other agents; inspect state before
   any destructive step and stop mutating state when corrected.
 - Before delivery, inspect existing roborev evidence (`roborev list`,
