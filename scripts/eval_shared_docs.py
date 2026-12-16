@@ -35,10 +35,21 @@ def gh_json(*args):
     return json.loads(proc.stdout or "null")
 
 
-def fetch_prs(repo, since):
-    """Merged PRs since `since` as dicts with created, merged, entries and merge_commits."""
-    listing = gh_json("pr", "list", "--repo", repo, "--state", "merged", "--limit", "500",
+PR_LIMIT = 500
+
+
+def fetch_prs(repo, since, limit=None):
+    """Merged PRs since `since` as dicts with created, merged, entries and merge_commits.
+
+    `gh pr list` silently truncates at `--limit`; a listing that fills it may be
+    incomplete, so raise rather than return undercounted totals.
+    """
+    limit = PR_LIMIT if limit is None else limit
+    listing = gh_json("pr", "list", "--repo", repo, "--state", "merged", "--limit", str(limit),
                       "--search", f"merged:>={since:%Y-%m-%d}", "--json", "number,createdAt,mergedAt")
+    if len(listing) >= limit:
+        raise RuntimeError(f"incomplete results for {repo}: {len(listing)} merged PRs reaches the {limit} listing cap; "
+                           "use a shorter --days window")
     prs = []
     for item in listing:
         number = item["number"]

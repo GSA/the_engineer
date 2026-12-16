@@ -2,6 +2,7 @@
 """Tests for the shared-docs replay eval aggregation (the_engineer#a96f)."""
 
 import unittest
+from unittest import mock
 
 import eval_shared_docs
 
@@ -43,6 +44,40 @@ class ReplayTests(unittest.TestCase):
     def test_merge_totals_sums_every_key(self):
         self.assertEqual(eval_shared_docs.merge_totals([{"prs": 1, "warn": 0}, {"prs": 2, "warn": 1}]),
                          {"prs": 3, "warn": 1})
+
+
+class FetchPrsTests(unittest.TestCase):
+    """The merged-PR listing is capped; a full page must fail rather than undercount."""
+
+    SINCE = __import__("datetime").datetime(2026, 1, 1)
+
+    def fake_gh(self, listing):
+        def gh_json(*args):
+            if args[:2] == ("pr", "list"):
+                self.assertEqual(args[args.index("--limit") + 1], "3")
+                return listing
+            return [[]]
+        return gh_json
+
+    def listing(self, count):
+        return [{"number": n, "createdAt": "2026-01-01T00:00:00Z", "mergedAt": "2026-01-02T00:00:00Z"}
+                for n in range(1, count + 1)]
+
+    def test_listing_below_the_cap_is_complete(self):
+        with mock.patch.object(eval_shared_docs, "gh_json", self.fake_gh(self.listing(2))):
+            self.assertEqual(len(eval_shared_docs.fetch_prs("o/r", self.SINCE, limit=3)), 2)
+
+    def test_listing_that_reaches_the_cap_is_an_explicit_error(self):
+        with mock.patch.object(eval_shared_docs, "gh_json", self.fake_gh(self.listing(3))):
+            with self.assertRaisesRegex(RuntimeError, "incomplete.*3"):
+                eval_shared_docs.fetch_prs("o/r", self.SINCE, limit=3)
+
+    def test_main_exits_nonzero_without_printing_totals_when_truncated(self):
+        with mock.patch.object(eval_shared_docs, "gh_json", self.fake_gh(self.listing(3))), \
+                mock.patch.object(eval_shared_docs, "PR_LIMIT", 3), \
+                mock.patch("sys.stdout") as out, mock.patch("sys.stderr"):
+            self.assertEqual(eval_shared_docs.main(["o/r"]), 1)
+        out.write.assert_not_called()
 
 
 if __name__ == "__main__":
