@@ -43,4 +43,6 @@ PRs (read-only `gh`) through the same thresholds, with every PR treated as run
 in a Forge workspace. It prints aggregate counts only. GitHub keeps no conflict
 history, so "conflicted during review" is approximated by a merge commit from
 the base branch on the PR (`updated_from_base`) and by another PR merging into
-the same shared doc while this one was open (`overlapped`).
+the same shared doc while this one was open (`overlapped`). The merged-PR
+listing is capped at 500; when either window reaches the cap the eval exits 1
+with an "incomplete results" error and no totals, so use a shorter `--days`.
