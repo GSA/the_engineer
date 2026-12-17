@@ -3,7 +3,9 @@
 ## Scope
 
 The 1.0 scope is Engineer (`GSA/the_engineer`, Ubuntu 26.04 LTS, Python `>=3.14`)
-alongside optional Librarian (`GSA/the_librarian`). Knowitall is archived. Librarian is owner-only and
+alongside optional Librarian (`GSA/the_librarian`), with Engineer's stdlib-only
+cross-repository seam scanner (`engineer-context seams`) for code that crosses
+repository boundaries. Knowitall is archived. Librarian is owner-only and
 optional (`context/project.md`).
 
 ## Current priorities (`the_engineer`)
@@ -27,6 +29,10 @@ shortcuts on WSL (see `README.md`, "Windows desktop shortcuts").
   `docs/upstream/forge-kata-closure-proposal.md`. The owner set the gate: PR
   merge and a closed workspace. Nothing is implemented or filed upstream until
   the owner answers the remaining open questions.
+- `8s8d` (P3): extract `engineer_context/seams.py` to `the_explorer`. The
+  Medallion boundary docs are shipped. Once `the_explorer#p0yt` lands, mark the
+  `seams` CLI/MCP surface an archived shim for one release, then remove it. Any Explorer
+  binding stays optional, like Librarian.
 - `64mb` (P3, blocked, deferred): host Forge, Kata and roborev on an always-on
   machine with stable networking.
 - `jmga` (P3, deferred): plan approved private hosting for Engineer and a
