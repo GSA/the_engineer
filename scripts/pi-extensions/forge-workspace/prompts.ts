@@ -1,4 +1,8 @@
 
+import { join } from "node:path";
+
+import { REVIEW_LOOP_PROMPT } from "./roborev-budget.ts";
+
 export const PR_DESCRIPTION_GUIDANCE = [
 	"Choose PR description length and structure from the meaningful changes and reviewer needs, not file or line counts.",
 	"A focused fix or mechanical change can be a short paragraph, even across many files.",
@@ -59,3 +63,67 @@ export const FINISHING_BRANCH_OVERRIDE = [
 	"3. Register PRs and Kata tasks as the Forge workspace policy describes (use the `Workspace ID` and `Repository` from the Kenn Forge Workspace Context). Confirm with `mcp__kenn_forge__kenn_forge_list_workspace_targets`. Report the handoff complete only after the `Forge PR association` note says Verified (or your read-back lists the PR); otherwise report the PR URL and the unverified link and do not republish.",
 	"4. Do not remove the Forge workspace worktree; Forge manages workspace worktree lifecycle.",
 ].join("\n");
+
+function pruneExternalAgentsMd(contextFiles: any[], cwd: string): void {
+	const piDir = process.env.PI_CODING_AGENT_DIR?.trim() || "";
+	for (let idx = contextFiles.length - 1; idx >= 0; idx -= 1) {
+		const itemPath = String(contextFiles[idx]?.path ?? "");
+		if (
+			itemPath.endsWith("/AGENTS.md") &&
+			!itemPath.startsWith(`${cwd}/`) &&
+			(!piDir || !itemPath.startsWith(`${piDir}/`))
+		) {
+			contextFiles.splice(idx, 1);
+		}
+	}
+}
+
+function injectWorkspaceContextFile(
+	contextFiles: any[],
+	cwd: string,
+	overrideFile: { path: string; content: string } | null,
+	sessionStartContext: string | null,
+): void {
+	if (overrideFile) {
+		const agentsMdPath = join(cwd, "AGENTS.md");
+		const existingOverrideIdx = contextFiles.findIndex((item: any) => item?.path === overrideFile.path);
+		const agentsMdIdx = contextFiles.findIndex((item: any) => item?.path === agentsMdPath);
+		if (existingOverrideIdx >= 0) {
+			contextFiles[existingOverrideIdx] = overrideFile;
+		} else if (agentsMdIdx >= 0) {
+			contextFiles[agentsMdIdx] = overrideFile;
+		} else {
+			contextFiles.push(overrideFile);
+		}
+	} else if (sessionStartContext) {
+		const syntheticPath = join(cwd, "AGENTS.override.md");
+		if (!contextFiles.some((item: any) => item?.path === syntheticPath)) {
+			contextFiles.unshift({ path: syntheticPath, content: sessionStartContext });
+		}
+	}
+}
+
+export function applyWorkspacePromptContext(
+	event: any,
+	cwd: string,
+	overrideFile: { path: string; content: string } | null,
+	sessionStartContext: string | null,
+	escalation: string,
+	isSubagent: boolean,
+): void {
+	const contextFiles = event?.systemPromptOptions?.contextFiles;
+	if (Array.isArray(contextFiles)) {
+		if (overrideFile || sessionStartContext || cwd.includes("/.local/environment/forge/worktrees/")) {
+			pruneExternalAgentsMd(contextFiles, cwd);
+		}
+		injectWorkspaceContextFile(contextFiles, cwd, overrideFile, sessionStartContext);
+	}
+	if (!isSubagent && (overrideFile || sessionStartContext)) {
+		const sections = event?.systemPromptOptions?.sections;
+		if (sections && typeof sections === "object") {
+			sections.forge_workspace = escalation
+				? `${FORGE_WORKSPACE_SECTION}\n- ${REVIEW_LOOP_PROMPT} (${escalation})`
+				: FORGE_WORKSPACE_SECTION;
+		}
+	}
+}
