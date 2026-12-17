@@ -664,7 +664,7 @@ def drill(gate_timeout=180):
     rollback(manifest, gate_timeout=gate_timeout)
 
 
-def main(argv=None):
+def _build_parser():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -688,35 +688,44 @@ def main(argv=None):
     for name in ("cutover", "rollback"):
         commands.choices[name].add_argument("snapshot", nargs="?",
                                             help="snapshot ID to roll back to (default: latest)")
+    return parser
+
+
+def _parse_components(parser, raw):
+    components = tuple(name for name in raw.split(",") if name)
+    unknown = set(components) - set(SUBMODULES)
+    if unknown:
+        parser.error(f"unknown submodules: {', '.join(sorted(unknown))}")
+    return components
+
+
+def _print_snapshots():
+    for manifest in snapshots():
+        submodules_text = " ".join(f"{k}={v[:9]}" for k, v in manifest["submodules"].items())
+        print(f"{manifest['id']}  {manifest['label']:<16} pi {manifest['pins']['pi']}  {submodules_text}")
+
+
+COMMAND_HANDLERS = {
+    "status": lambda _parser, _args: status(),
+    "snapshot": lambda _parser, _args: snapshot(),
+    "snapshots": lambda _parser, _args: _print_snapshots(),
+    "apply": lambda parser, args: apply(_parse_components(parser, args.only), args.pi, args.pi_subagents),
+    "run": lambda parser, args: run(
+        _parse_components(parser, args.only), args.pi, args.pi_subagents, args.gate_timeout
+    ),
+    "verify": lambda _parser, args: verify(build=not args.no_build, smoke=not args.no_smoke),
+    "cutover": lambda _parser, args: cutover(load_snapshot(args.snapshot), args.gate_timeout),
+    "rollback": lambda _parser, args: rollback(load_snapshot(args.snapshot), gate_timeout=args.gate_timeout),
+    "drill": lambda _parser, args: drill(args.gate_timeout),
+    "discard": lambda _parser, _args: remove_tree(),
+}
+
+
+def main(argv=None):
+    parser = _build_parser()
     args = parser.parse_args(argv)
     try:
-        if args.command == "status":
-            status()
-        elif args.command == "snapshot":
-            snapshot()
-        elif args.command == "snapshots":
-            for manifest in snapshots():
-                print(f"{manifest['id']}  {manifest['label']:<16} pi {manifest['pins']['pi']}  "
-                      + " ".join(f"{k}={v[:9]}" for k, v in manifest["submodules"].items()))
-        elif args.command in ("apply", "run"):
-            components = tuple(name for name in args.only.split(",") if name)
-            unknown = set(components) - set(SUBMODULES)
-            if unknown:
-                parser.error(f"unknown submodules: {', '.join(sorted(unknown))}")
-            if args.command == "apply":
-                apply(components, args.pi, args.pi_subagents)
-            else:
-                run(components, args.pi, args.pi_subagents, args.gate_timeout)
-        elif args.command == "verify":
-            verify(build=not args.no_build, smoke=not args.no_smoke)
-        elif args.command == "cutover":
-            cutover(load_snapshot(args.snapshot), args.gate_timeout)
-        elif args.command == "rollback":
-            rollback(load_snapshot(args.snapshot), gate_timeout=args.gate_timeout)
-        elif args.command == "drill":
-            drill(args.gate_timeout)
-        elif args.command == "discard":
-            remove_tree()
+        COMMAND_HANDLERS[args.command](parser, args)
     except UpgradeError as error:
         print(f"upgrade: {error}", file=sys.stderr)
         return 1

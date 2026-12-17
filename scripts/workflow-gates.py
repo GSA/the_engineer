@@ -394,6 +394,55 @@ def _validate_review_findings(action: str, surface: str, findings: list[dict] | 
     return None
 
 
+def _evaluate_amend_gate(
+    surface: str,
+    commit_sha: str,
+    reviewed_commits: list[str] | tuple[str, ...],
+    owner_approved: bool,
+) -> GateDecision:
+    if commit_sha and commit_sha in set(reviewed_commits) and not owner_approved:
+        return GateDecision(
+            False,
+            "amend",
+            surface,
+            f"Commit {commit_sha} was already reviewed; make an additive fix commit instead of amending",
+        )
+    if not owner_approved and surface == "private_pi":
+        return GateDecision(False, "amend", surface, "Amending commits in private_pi requires explicit owner approval")
+    return GateDecision(True, "amend", surface, "amend allowed")
+
+
+def _evaluate_human_gate(action: str, surface: str, human_operator: bool, targets_registered: bool) -> GateDecision:
+    if not human_operator:
+        return GateDecision(
+            False,
+            action,
+            surface,
+            f"Action {action} requires explicit human publication/merge control (human_operator=True)",
+        )
+    if action == "pr_merge" and not targets_registered and surface == "forge_workspace":
+        return GateDecision(False, action, surface, "Workspace PR and Kata targets must be registered before merge")
+    return GateDecision(True, action, surface, "human operator authorized")
+
+
+def _evaluate_branch_gate(action: str, surface: str, branch: str, owner_approved: bool) -> GateDecision:
+    if branch in local_env.PROTECTED_BRANCHES:
+        return GateDecision(
+            False,
+            action,
+            surface,
+            "Direct branch push/PR from main is blocked; use a task or workspace branch",
+        )
+    if surface == "private_pi" and not owner_approved:
+        return GateDecision(
+            False,
+            action,
+            surface,
+            f"Action {action} outside a Forge workspace requires explicit owner approval",
+        )
+    return GateDecision(True, action, surface, f"{action} allowed")
+
+
 def evaluate_publication_gate(
     action: str,
     *,
@@ -416,24 +465,8 @@ def evaluate_publication_gate(
         ).to_dict()
     if surface not in VALID_SURFACES:
         raise GateError(f"Unknown surface: {surface!r}")
-
     if action == "amend":
-        if commit_sha and commit_sha in set(reviewed_commits) and not owner_approved:
-            return GateDecision(
-                False,
-                action,
-                surface,
-                f"Commit {commit_sha} was already reviewed; make an additive fix commit instead of amending",
-            ).to_dict()
-        if not owner_approved and surface == "private_pi":
-            return GateDecision(
-                False,
-                action,
-                surface,
-                "Amending commits in private_pi requires explicit owner approval",
-            ).to_dict()
-        return GateDecision(True, action, surface, "amend allowed").to_dict()
-
+        return _evaluate_amend_gate(surface, commit_sha, reviewed_commits, owner_approved).to_dict()
     if not plans_clean:
         return GateDecision(
             False,
@@ -441,48 +474,16 @@ def evaluate_publication_gate(
             surface,
             "Temporary working plans/specs must be removed before commit or publication",
         ).to_dict()
-
     if action == "commit":
         return GateDecision(True, action, surface, "local commit allowed").to_dict()
 
     finding_block = _validate_review_findings(action, surface, findings)
     if finding_block is not None:
         return finding_block.to_dict()
-
     if action in HUMAN_ONLY_ACTIONS:
-        if not human_operator:
-            return GateDecision(
-                False,
-                action,
-                surface,
-                f"Action {action} requires explicit human publication/merge control (human_operator=True)",
-            ).to_dict()
-        if action == "pr_merge" and not targets_registered and surface == "forge_workspace":
-            return GateDecision(
-                False,
-                action,
-                surface,
-                "Workspace PR and Kata targets must be registered before merge",
-            ).to_dict()
-        return GateDecision(True, action, surface, "human operator authorized").to_dict()
-
+        return _evaluate_human_gate(action, surface, human_operator, targets_registered).to_dict()
     if action in BRANCH_PUBLICATION_ACTIONS:
-        if branch in local_env.PROTECTED_BRANCHES:
-            return GateDecision(
-                False,
-                action,
-                surface,
-                "Direct branch push/PR from main is blocked; use a task or workspace branch",
-            ).to_dict()
-        if surface == "private_pi" and not owner_approved:
-            return GateDecision(
-                False,
-                action,
-                surface,
-                f"Action {action} outside a Forge workspace requires explicit owner approval",
-            ).to_dict()
-        return GateDecision(True, action, surface, f"{action} allowed").to_dict()
-
+        return _evaluate_branch_gate(action, surface, branch, owner_approved).to_dict()
     raise GateError(f"Unknown publication action: {action!r}")
 
 
@@ -520,8 +521,7 @@ def _commit(repo: Path, message: str, *paths: str) -> str:
     return _run_cmd(repo, "git", "rev-parse", "--short", "HEAD").stdout.strip()
 
 
-def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
-    """Execute the synthetic local task through prompt, TDD, refactor, review, plan, and publication gates."""
+def _evaluate_demo_prompt_gates() -> dict:
     prompt_private = evaluate_prompt_surface("private_pi")
     prompt_forge = evaluate_prompt_surface("forge_workspace")
     prompt_roborev = evaluate_prompt_surface("roborev_review")
@@ -530,346 +530,346 @@ def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
         coding_model=local_env.GATE_CODER_MODEL,
         review_model=local_env.DEFAULT_CODER_MODEL,
     )
-    prompt_passed = (
+    passed = (
         prompt_private["allowed"]
         and prompt_forge["allowed"]
         and prompt_roborev["allowed"]
         and not prompt_same_family["allowed"]
     )
-
-    with tempfile.TemporaryDirectory() as tmp:
-        repo = Path(tmp) / "synthetic-repo"
-        repo.mkdir(parents=True, exist_ok=True)
-        _run_cmd(repo, "git", "init", "-b", "main")
-        _run_cmd(repo, "git", "config", "user.name", "Engineer Synthetic Demo")
-        _run_cmd(repo, "git", "config", "user.email", "demo@example.invalid")
-
-        (repo / ".gitignore").write_text(".local/\n__pycache__/\n", encoding="utf-8")
-        (repo / "README.md").write_text("# Synthetic Task Demo\n", encoding="utf-8")
-        (repo / "context").mkdir(parents=True, exist_ok=True)
-        (repo / "context" / "status.md").write_text("# Status\n", encoding="utf-8")
-        (repo / "context" / "prompt-drafts").mkdir(parents=True, exist_ok=True)
-        (repo / "context" / "prompt-drafts" / "jira-refinement.example.md").write_text(
-            "# Inactive draft reference\n",
-            encoding="utf-8",
-        )
-        (repo / "synthetic_counter.py").write_text(
-            textwrap.dedent(
-                """\
-                def advance_counter(current: int, step: int = 1, *, maximum: int = 10) -> int:
-                    raise NotImplementedError("advance_counter not implemented yet")
-                """
-            ),
-            encoding="utf-8",
-        )
-        (repo / "test_synthetic_counter.py").write_text(
-            textwrap.dedent(
-                """\
-                import unittest
-                from synthetic_counter import advance_counter
+    return {
+        "passed": passed,
+        "private_pi": prompt_private,
+        "forge_workspace": prompt_forge,
+        "roborev_review": prompt_roborev,
+        "same_family_rejected": not prompt_same_family["allowed"],
+    }
 
 
-                class SyntheticCounterTests(unittest.TestCase):
-                    def test_advances_within_maximum_and_clamps(self):
-                        self.assertEqual(advance_counter(3, 4, maximum=10), 7)
-                        self.assertEqual(advance_counter(8, 5, maximum=10), 10)
+def _seed_synthetic_repo(repo: Path) -> Path:
+    repo.mkdir(parents=True, exist_ok=True)
+    _run_cmd(repo, "git", "init", "-b", "main")
+    _run_cmd(repo, "git", "config", "user.name", "Engineer Synthetic Demo")
+    _run_cmd(repo, "git", "config", "user.email", "demo@example.invalid")
+
+    (repo / ".gitignore").write_text(".local/\n__pycache__/\n", encoding="utf-8")
+    (repo / "README.md").write_text("# Synthetic Task Demo\n", encoding="utf-8")
+    (repo / "context" / "prompt-drafts").mkdir(parents=True, exist_ok=True)
+    (repo / "context" / "status.md").write_text("# Status\n", encoding="utf-8")
+    (repo / "context" / "prompt-drafts" / "jira-refinement.example.md").write_text(
+        "# Inactive draft reference\n",
+        encoding="utf-8",
+    )
+    (repo / "synthetic_counter.py").write_text(
+        textwrap.dedent(
+            """\
+            def advance_counter(current: int, step: int = 1, *, maximum: int = 10) -> int:
+                raise NotImplementedError("advance_counter not implemented yet")
+            """
+        ),
+        encoding="utf-8",
+    )
+    (repo / "test_synthetic_counter.py").write_text(
+        textwrap.dedent(
+            """\
+            import unittest
+            from synthetic_counter import advance_counter
 
 
-                if __name__ == "__main__":
-                    unittest.main()
-                """
-            ),
-            encoding="utf-8",
-        )
-        _commit(
-            repo,
-            "Seed synthetic task baseline",
-            ".gitignore",
-            "README.md",
-            "context/status.md",
-            "context/prompt-drafts/jira-refinement.example.md",
-            "synthetic_counter.py",
-            "test_synthetic_counter.py",
-        )
-        _run_cmd(repo, "git", "checkout", "-b", "kenn-forge/kata/mpew-synthetic")
-
-        # Create a working plan in .local/plans/ during task execution
-        working_plan = repo / ".local" / "plans" / "2026-10-30-synthetic-counter.md"
-        working_plan.parent.mkdir(parents=True, exist_ok=True)
-        working_plan.write_text("# Working Plan: Synthetic Counter\n", encoding="utf-8")
-
-        # Stage 2: RED — observe failing behavioral test
-        red_proc = _run_unittest(repo)
-
-        # Stage 3: GREEN — minimal passing implementation
-        (repo / "synthetic_counter.py").write_text(
-            textwrap.dedent(
-                """\
-                def advance_counter(current: int, step: int = 1, *, maximum: int = 10) -> int:
-                    return min(current + step, maximum)
-                """
-            ),
-            encoding="utf-8",
-        )
-        green_proc = _run_unittest(repo)
-        green_commit = _commit(repo, "Implement bounded counter advancement (green)", "synthetic_counter.py")
-
-        # Stage 4: REFACTOR — structural extraction without changing behavior
-        (repo / "synthetic_counter.py").write_text(
-            textwrap.dedent(
-                """\
-                def _clamp_to_ceiling(value: int, ceiling: int) -> int:
-                    return ceiling if value > ceiling else value
+            class SyntheticCounterTests(unittest.TestCase):
+                def test_advances_within_maximum_and_clamps(self):
+                    self.assertEqual(advance_counter(3, 4, maximum=10), 7)
+                    self.assertEqual(advance_counter(8, 5, maximum=10), 10)
 
 
-                def advance_counter(current: int, step: int = 1, *, maximum: int = 10) -> int:
-                    return _clamp_to_ceiling(current + step, maximum)
-                """
-            ),
-            encoding="utf-8",
-        )
-        refactor_proc = _run_unittest(repo)
-        refactor_commit = _commit(repo, "Extract _clamp_to_ceiling helper (refactor)", "synthetic_counter.py")
-
-        # Stage 5: Review findings & additive fix discipline
-        reviewed_commits = [green_commit, refactor_commit]
-        amend_verdict = evaluate_publication_gate(
-            "amend",
-            surface="forge_workspace",
-            commit_sha=refactor_commit,
-            reviewed_commits=reviewed_commits,
-        )
-        unresolved_findings = [
-            {
-                "id": "SYN-R1",
-                "in_scope": True,
-                "confirmed": True,
-                "disposition": "open",
-                "summary": "Negative step decrements counter unexpectedly",
-            },
-            {
-                "id": "SYN-R2",
-                "in_scope": False,
-                "confirmed": False,
-                "disposition": "skipped_invalid",
-                "evidence": "Distributed locking is out of scope for pure in-memory counter helper.",
-            },
-        ]
-        unresolved_push = evaluate_publication_gate(
-            "push_branch",
-            surface="forge_workspace",
-            plans_clean=True,
-            findings=unresolved_findings,
-        )
-
-        # Add failing test + additive fix for SYN-R1 without amending refactor_commit
-        (repo / "test_synthetic_counter.py").write_text(
-            textwrap.dedent(
-                """\
-                import unittest
-                from synthetic_counter import advance_counter
+            if __name__ == "__main__":
+                unittest.main()
+            """
+        ),
+        encoding="utf-8",
+    )
+    _commit(
+        repo,
+        "Seed synthetic task baseline",
+        ".gitignore",
+        "README.md",
+        "context/status.md",
+        "context/prompt-drafts/jira-refinement.example.md",
+        "synthetic_counter.py",
+        "test_synthetic_counter.py",
+    )
+    _run_cmd(repo, "git", "checkout", "-b", "kenn-forge/kata/mpew-synthetic")
+    working_plan = repo / ".local" / "plans" / "2026-10-30-synthetic-counter.md"
+    working_plan.parent.mkdir(parents=True, exist_ok=True)
+    working_plan.write_text("# Working Plan: Synthetic Counter\n", encoding="utf-8")
+    return working_plan
 
 
-                class SyntheticCounterTests(unittest.TestCase):
-                    def test_advances_within_maximum_and_clamps(self):
-                        self.assertEqual(advance_counter(3, 4, maximum=10), 7)
-                        self.assertEqual(advance_counter(8, 5, maximum=10), 10)
+def _run_demo_tdd_stages(repo: Path) -> tuple[dict, dict, dict]:
+    red_proc = _run_unittest(repo)
+    (repo / "synthetic_counter.py").write_text(
+        textwrap.dedent(
+            """\
+            def advance_counter(current: int, step: int = 1, *, maximum: int = 10) -> int:
+                return min(current + step, maximum)
+            """
+        ),
+        encoding="utf-8",
+    )
+    green_proc = _run_unittest(repo)
+    green_commit = _commit(repo, "Implement bounded counter advancement (green)", "synthetic_counter.py")
 
-                    def test_rejects_negative_step(self):
-                        with self.assertRaises(ValueError):
-                            advance_counter(3, -1, maximum=10)
-
-
-                if __name__ == "__main__":
-                    unittest.main()
-                """
-            ),
-            encoding="utf-8",
-        )
-        (repo / "synthetic_counter.py").write_text(
-            textwrap.dedent(
-                """\
-                def _clamp_to_ceiling(value: int, ceiling: int) -> int:
-                    return ceiling if value > ceiling else value
+    (repo / "synthetic_counter.py").write_text(
+        textwrap.dedent(
+            """\
+            def _clamp_to_ceiling(value: int, ceiling: int) -> int:
+                return ceiling if value > ceiling else value
 
 
-                def advance_counter(current: int, step: int = 1, *, maximum: int = 10) -> int:
-                    if step < 0:
-                        raise ValueError("step must be non-negative")
-                    return _clamp_to_ceiling(current + step, maximum)
-                """
-            ),
-            encoding="utf-8",
-        )
-        fix_test_proc = _run_unittest(repo)
-        fix_commit = _commit(
-            repo,
-            "Reject negative step in advance_counter (review fix)",
-            "synthetic_counter.py",
-            "test_synthetic_counter.py",
-        )
+            def advance_counter(current: int, step: int = 1, *, maximum: int = 10) -> int:
+                return _clamp_to_ceiling(current + step, maximum)
+            """
+        ),
+        encoding="utf-8",
+    )
+    refactor_proc = _run_unittest(repo)
+    refactor_commit = _commit(repo, "Extract _clamp_to_ceiling helper (refactor)", "synthetic_counter.py")
 
-        resolved_findings = [
-            {
-                "id": "SYN-R1",
-                "in_scope": True,
-                "confirmed": True,
-                "disposition": "fixed",
-                "fix_commit": fix_commit,
-            },
-            unresolved_findings[1],
-        ]
-        resolved_push = evaluate_publication_gate(
-            "push_branch",
-            surface="forge_workspace",
-            plans_clean=True,
-            findings=resolved_findings,
-        )
+    red_stage = {
+        "exit_code": red_proc.returncode,
+        "tests_passed": red_proc.returncode == 0,
+        "error_excerpt": next(
+            (line.strip() for line in (red_proc.stdout + red_proc.stderr).splitlines() if "NotImplementedError" in line),
+            "",
+        ),
+    }
+    green_stage = {"exit_code": green_proc.returncode, "tests_passed": green_proc.returncode == 0, "commit": green_commit}
+    refactor_stage = {
+        "exit_code": refactor_proc.returncode,
+        "tests_passed": refactor_proc.returncode == 0,
+        "commit": refactor_commit,
+    }
+    return red_stage, green_stage, refactor_stage
 
-        # Stage 6: Temporary plan gate & durable doc distillation
-        tracked_plan = repo / "docs" / "superpowers" / "plans" / "2026-10-30-accidental.md"
-        tracked_plan.parent.mkdir(parents=True, exist_ok=True)
-        tracked_plan.write_text("# Accidental tracked plan\n", encoding="utf-8")
-        _commit(repo, "Accidental tracked plan commit", "docs/superpowers/plans/2026-10-30-accidental.md")
 
-        plan_before_cleanup = check_temporary_plans(repo, base_ref="main")
+def _run_demo_review_stage(repo: Path, reviewed_commits: list[str]) -> tuple[dict, list[dict]]:
+    amend_verdict = evaluate_publication_gate(
+        "amend",
+        surface="forge_workspace",
+        commit_sha=reviewed_commits[-1],
+        reviewed_commits=reviewed_commits,
+    )
+    unresolved_findings = [
+        {
+            "id": "SYN-R1",
+            "in_scope": True,
+            "confirmed": True,
+            "disposition": "open",
+            "summary": "Negative step decrements counter unexpectedly",
+        },
+        {
+            "id": "SYN-R2",
+            "in_scope": False,
+            "confirmed": False,
+            "disposition": "skipped_invalid",
+            "evidence": "Distributed locking is out of scope for pure in-memory counter helper.",
+        },
+    ]
+    unresolved_push = evaluate_publication_gate(
+        "push_branch",
+        surface="forge_workspace",
+        plans_clean=True,
+        findings=unresolved_findings,
+    )
+    (repo / "test_synthetic_counter.py").write_text(
+        textwrap.dedent(
+            """\
+            import unittest
+            from synthetic_counter import advance_counter
 
-        # Clean up temporary plans and distill durable docs
-        working_plan.unlink()
-        _run_cmd(repo, "git", "rm", "docs/superpowers/plans/2026-10-30-accidental.md")
-        (repo / "README.md").write_text(
-            "# Synthetic Task Demo\n\n`advance_counter` advances non-negative steps up to `maximum`.\n",
-            encoding="utf-8",
-        )
-        (repo / "context" / "status.md").write_text(
-            "# Status\n\n- Synthetic counter task verified through red/green/refactor/review/plan gates.\n",
-            encoding="utf-8",
-        )
-        _commit(repo, "Distill durable docs and remove temporary plan", "README.md", "context/status.md")
 
-        plan_after_cleanup = check_temporary_plans(repo, base_ref="main")
-        durable_preserved = (
-            (repo / "README.md").is_file()
-            and (repo / "context" / "status.md").is_file()
-            and (repo / "context" / "prompt-drafts" / "jira-refinement.example.md").is_file()
-        )
+            class SyntheticCounterTests(unittest.TestCase):
+                def test_advances_within_maximum_and_clamps(self):
+                    self.assertEqual(advance_counter(3, 4, maximum=10), 7)
+                    self.assertEqual(advance_counter(8, 5, maximum=10), 10)
 
-        # Publication & merge gates
-        private_unapproved = evaluate_publication_gate(
-            "push_branch",
-            surface="private_pi",
-            plans_clean=plan_after_cleanup["allowed"],
-            findings=resolved_findings,
-            owner_approved=False,
-        )
-        forge_push = evaluate_publication_gate(
-            "push_branch",
-            surface="forge_workspace",
-            plans_clean=plan_after_cleanup["allowed"],
-            findings=resolved_findings,
-            targets_registered=True,
-        )
-        forge_pr = evaluate_publication_gate(
-            "pr_create",
-            surface="forge_workspace",
-            plans_clean=plan_after_cleanup["allowed"],
-            findings=resolved_findings,
-            targets_registered=True,
-        )
-        agent_merge = evaluate_publication_gate(
-            "pr_merge",
-            surface="forge_workspace",
-            plans_clean=plan_after_cleanup["allowed"],
-            findings=resolved_findings,
-            targets_registered=True,
-            human_operator=False,
-        )
-        human_merge = evaluate_publication_gate(
-            "pr_merge",
-            surface="forge_workspace",
-            plans_clean=plan_after_cleanup["allowed"],
-            findings=resolved_findings,
-            targets_registered=True,
-            human_operator=True,
-        )
+                def test_rejects_negative_step(self):
+                    with self.assertRaises(ValueError):
+                        advance_counter(3, -1, maximum=10)
 
+
+            if __name__ == "__main__":
+                unittest.main()
+            """
+        ),
+        encoding="utf-8",
+    )
+    (repo / "synthetic_counter.py").write_text(
+        textwrap.dedent(
+            """\
+            def _clamp_to_ceiling(value: int, ceiling: int) -> int:
+                return ceiling if value > ceiling else value
+
+
+            def advance_counter(current: int, step: int = 1, *, maximum: int = 10) -> int:
+                if step < 0:
+                    raise ValueError("step must be non-negative")
+                return _clamp_to_ceiling(current + step, maximum)
+            """
+        ),
+        encoding="utf-8",
+    )
+    fix_test_proc = _run_unittest(repo)
+    fix_commit = _commit(
+        repo,
+        "Reject negative step in advance_counter (review fix)",
+        "synthetic_counter.py",
+        "test_synthetic_counter.py",
+    )
+    resolved_findings = [
+        {"id": "SYN-R1", "in_scope": True, "confirmed": True, "disposition": "fixed", "fix_commit": fix_commit},
+        unresolved_findings[1],
+    ]
+    resolved_push = evaluate_publication_gate(
+        "push_branch",
+        surface="forge_workspace",
+        plans_clean=True,
+        findings=resolved_findings,
+    )
+    stage = {
+        "amend_reviewed_commit_allowed": amend_verdict["allowed"],
+        "unresolved_push_allowed": unresolved_push["allowed"],
+        "fix_tests_passed": fix_test_proc.returncode == 0,
+        "fix_commit": fix_commit,
+        "additive_fix_push_allowed": resolved_push["allowed"],
+    }
+    return stage, resolved_findings
+
+
+def _run_demo_plan_stage(repo: Path, working_plan: Path) -> dict:
+    tracked_plan = repo / "docs" / "superpowers" / "plans" / "2026-10-30-accidental.md"
+    tracked_plan.parent.mkdir(parents=True, exist_ok=True)
+    tracked_plan.write_text("# Accidental tracked plan\n", encoding="utf-8")
+    _commit(repo, "Accidental tracked plan commit", "docs/superpowers/plans/2026-10-30-accidental.md")
+
+    before_cleanup = check_temporary_plans(repo, base_ref="main")
+    working_plan.unlink()
+    _run_cmd(repo, "git", "rm", "docs/superpowers/plans/2026-10-30-accidental.md")
+    (repo / "README.md").write_text(
+        "# Synthetic Task Demo\n\n`advance_counter` advances non-negative steps up to `maximum`.\n",
+        encoding="utf-8",
+    )
+    (repo / "context" / "status.md").write_text(
+        "# Status\n\n- Synthetic counter task verified through red/green/refactor/review/plan gates.\n",
+        encoding="utf-8",
+    )
+    _commit(repo, "Distill durable docs and remove temporary plan", "README.md", "context/status.md")
+
+    after_cleanup = check_temporary_plans(repo, base_ref="main")
+    durable_preserved = (
+        (repo / "README.md").is_file()
+        and (repo / "context" / "status.md").is_file()
+        and (repo / "context" / "prompt-drafts" / "jira-refinement.example.md").is_file()
+    )
+    return {
+        "before_cleanup_allowed": before_cleanup["allowed"],
+        "before_cleanup_violations": before_cleanup["violations"],
+        "after_cleanup_allowed": after_cleanup["allowed"],
+        "durable_docs_preserved": durable_preserved,
+    }
+
+
+def _evaluate_demo_publication_stage(plans_clean: bool, findings: list[dict]) -> dict:
+    private_unapproved = evaluate_publication_gate(
+        "push_branch", surface="private_pi", plans_clean=plans_clean, findings=findings, owner_approved=False
+    )
+    forge_push = evaluate_publication_gate(
+        "push_branch", surface="forge_workspace", plans_clean=plans_clean, findings=findings, targets_registered=True
+    )
+    forge_pr = evaluate_publication_gate(
+        "pr_create", surface="forge_workspace", plans_clean=plans_clean, findings=findings, targets_registered=True
+    )
+    agent_merge = evaluate_publication_gate(
+        "pr_merge",
+        surface="forge_workspace",
+        plans_clean=plans_clean,
+        findings=findings,
+        targets_registered=True,
+        human_operator=False,
+    )
+    human_merge = evaluate_publication_gate(
+        "pr_merge",
+        surface="forge_workspace",
+        plans_clean=plans_clean,
+        findings=findings,
+        targets_registered=True,
+        human_operator=True,
+    )
     runtime_guard = probe_publication_guard()
     runtime_guard_passed = all(
         case["blocked"] == (name not in RUNTIME_GUARD_ALLOWED) for name, case in runtime_guard.items()
     )
-    stages = {
-        "prompt_gates": {
-            "passed": prompt_passed,
-            "private_pi": prompt_private,
-            "forge_workspace": prompt_forge,
-            "roborev_review": prompt_roborev,
-            "same_family_rejected": not prompt_same_family["allowed"],
-        },
-        "red": {
-            "exit_code": red_proc.returncode,
-            "tests_passed": red_proc.returncode == 0,
-            "error_excerpt": next(
-                (line.strip() for line in (red_proc.stdout + red_proc.stderr).splitlines() if "NotImplementedError" in line),
-                "",
-            ),
-        },
-        "green": {
-            "exit_code": green_proc.returncode,
-            "tests_passed": green_proc.returncode == 0,
-            "commit": green_commit,
-        },
-        "refactor": {
-            "exit_code": refactor_proc.returncode,
-            "tests_passed": refactor_proc.returncode == 0,
-            "commit": refactor_commit,
-        },
-        "review_gates": {
-            "amend_reviewed_commit_allowed": amend_verdict["allowed"],
-            "unresolved_push_allowed": unresolved_push["allowed"],
-            "fix_tests_passed": fix_test_proc.returncode == 0,
-            "fix_commit": fix_commit,
-            "additive_fix_push_allowed": resolved_push["allowed"],
-        },
-        "plan_gates": {
-            "before_cleanup_allowed": plan_before_cleanup["allowed"],
-            "before_cleanup_violations": plan_before_cleanup["violations"],
-            "after_cleanup_allowed": plan_after_cleanup["allowed"],
-            "durable_docs_preserved": durable_preserved,
-        },
-        "publication_gates": {
-            "private_pi_unapproved_push_allowed": private_unapproved["allowed"],
-            "forge_branch_push_allowed": forge_push["allowed"],
-            "forge_pr_create_allowed": forge_pr["allowed"],
-            "agent_merge_allowed": agent_merge["allowed"],
-            "human_merge_allowed": human_merge["allowed"],
-            "runtime_guard": {"passed": runtime_guard_passed, "cases": runtime_guard},
-        },
+    return {
+        "private_pi_unapproved_push_allowed": private_unapproved["allowed"],
+        "forge_branch_push_allowed": forge_push["allowed"],
+        "forge_pr_create_allowed": forge_pr["allowed"],
+        "agent_merge_allowed": agent_merge["allowed"],
+        "human_merge_allowed": human_merge["allowed"],
+        "runtime_guard": {"passed": runtime_guard_passed, "cases": runtime_guard},
     }
-    overall_passed = (
-        prompt_passed
-        and red_proc.returncode != 0
-        and green_proc.returncode == 0
-        and refactor_proc.returncode == 0
-        and not amend_verdict["allowed"]
-        and not unresolved_push["allowed"]
-        and fix_test_proc.returncode == 0
-        and resolved_push["allowed"]
-        and not plan_before_cleanup["allowed"]
-        and plan_after_cleanup["allowed"]
-        and durable_preserved
-        and not private_unapproved["allowed"]
-        and forge_push["allowed"]
-        and forge_pr["allowed"]
-        and not agent_merge["allowed"]
-        and human_merge["allowed"]
-        and runtime_guard_passed
+
+
+def _demo_stages_passed(stages: dict) -> bool:
+    review = stages["review_gates"]
+    plans = stages["plan_gates"]
+    pub = stages["publication_gates"]
+    return (
+        stages["prompt_gates"]["passed"]
+        and not stages["red"]["tests_passed"]
+        and stages["green"]["tests_passed"]
+        and stages["refactor"]["tests_passed"]
+        and not review["amend_reviewed_commit_allowed"]
+        and not review["unresolved_push_allowed"]
+        and review["fix_tests_passed"]
+        and review["additive_fix_push_allowed"]
+        and not plans["before_cleanup_allowed"]
+        and plans["after_cleanup_allowed"]
+        and plans["durable_docs_preserved"]
+        and not pub["private_pi_unapproved_push_allowed"]
+        and pub["forge_branch_push_allowed"]
+        and pub["forge_pr_create_allowed"]
+        and not pub["agent_merge_allowed"]
+        and pub["human_merge_allowed"]
+        and pub["runtime_guard"]["passed"]
     )
+
+
+def run_synthetic_demo(*, receipt_path: Path | None = None) -> dict:
+    """Execute the synthetic local task through prompt, TDD, refactor, review, plan, and publication gates."""
+    prompt_stage = _evaluate_demo_prompt_gates()
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp) / "synthetic-repo"
+        working_plan = _seed_synthetic_repo(repo)
+        red_stage, green_stage, refactor_stage = _run_demo_tdd_stages(repo)
+        review_stage, resolved_findings = _run_demo_review_stage(
+            repo, [green_stage["commit"], refactor_stage["commit"]]
+        )
+        plan_stage = _run_demo_plan_stage(repo, working_plan)
+    publication_stage = _evaluate_demo_publication_stage(plan_stage["after_cleanup_allowed"], resolved_findings)
+    stages = {
+        "prompt_gates": prompt_stage,
+        "red": red_stage,
+        "green": green_stage,
+        "refactor": refactor_stage,
+        "review_gates": review_stage,
+        "plan_gates": plan_stage,
+        "publication_gates": publication_stage,
+    }
     report = {
         "schema": "engineer.synthetic-gate-demo/v1",
         "task_id": "the_engineer#mpew",
         "gsa_source_used": False,
         "model_requests": 0,
-        "passed": overall_passed,
+        "passed": _demo_stages_passed(stages),
         "stages": stages,
     }
     if receipt_path is not None:
@@ -884,16 +884,12 @@ def run_preflight(repo, *, base="origin/main", workspace="", kata_ref="", probes
     )
 
 
-def main(argv: list[str] | None = None) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     prompts_cmd = subparsers.add_parser("check-prompts", help="Verify prompt and model-pairing gates")
-    prompts_cmd.add_argument(
-        "--surface",
-        choices=["private_pi", "forge_workspace", "roborev_review"],
-        default="forge_workspace",
-    )
+    prompts_cmd.add_argument("--surface", choices=sorted(VALID_SURFACES), default="forge_workspace")
     prompts_cmd.add_argument("--coding-model", default=None)
     prompts_cmd.add_argument("--review-model", default=None)
 
@@ -907,11 +903,7 @@ def main(argv: list[str] | None = None) -> int:
         required=True,
         choices=["commit", "amend", "push_branch", "push_main", "pr_create", "pr_edit", "pr_merge"],
     )
-    pub_cmd.add_argument(
-        "--surface",
-        required=True,
-        choices=["private_pi", "forge_workspace", "roborev_review"],
-    )
+    pub_cmd.add_argument("--surface", required=True, choices=sorted(VALID_SURFACES))
     pub_cmd.add_argument("--branch", default="kenn-forge/kata/mpew")
     pub_cmd.add_argument("--commit-sha", default="")
     pub_cmd.add_argument("--reviewed-commit", action="append", default=[])
@@ -932,50 +924,53 @@ def main(argv: list[str] | None = None) -> int:
 
     demo_cmd = subparsers.add_parser("demo", help="Run the full synthetic local task gate demonstration")
     demo_cmd.add_argument("--receipt", type=Path, default=None)
+    return parser
 
-    args = parser.parse_args(argv)
+
+def _emit_verdict(result: dict, key: str = "allowed") -> int:
+    print(json.dumps(result, indent=2))
+    return 0 if result[key] else 2
+
+
+def _cmd_check_publication(args: argparse.Namespace) -> int:
+    findings = json.loads(args.findings_json)
+    if not isinstance(findings, list):
+        raise GateError("--findings-json must decode to a JSON list")
+    result = evaluate_publication_gate(
+        args.action,
+        surface=args.surface,
+        branch=args.branch,
+        commit_sha=args.commit_sha,
+        reviewed_commits=args.reviewed_commit,
+        findings=findings,
+        plans_clean=not args.plans_dirty,
+        owner_approved=args.owner_approved,
+        human_operator=args.human_operator,
+        targets_registered=args.targets_registered,
+    )
+    return _emit_verdict(result)
+
+
+COMMAND_HANDLERS = {
+    "check-prompts": lambda args: _emit_verdict(
+        evaluate_prompt_surface(args.surface, coding_model=args.coding_model, review_model=args.review_model)
+    ),
+    "check-plans": lambda args: _emit_verdict(check_temporary_plans(args.repo, base_ref=args.base)),
+    "check-publication": _cmd_check_publication,
+    "preflight": lambda args: preflight.main_report(
+        run_preflight(args.repo, base=args.base, workspace=args.workspace, kata_ref=args.kata), args.json
+    ),
+    "demo": lambda args: _emit_verdict(run_synthetic_demo(receipt_path=args.receipt), key="passed"),
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
     try:
-        if args.command == "check-prompts":
-            result = evaluate_prompt_surface(
-                args.surface,
-                coding_model=args.coding_model,
-                review_model=args.review_model,
-            )
-            print(json.dumps(result, indent=2))
-            return 0 if result["allowed"] else 2
-        if args.command == "check-plans":
-            result = check_temporary_plans(args.repo, base_ref=args.base)
-            print(json.dumps(result, indent=2))
-            return 0 if result["allowed"] else 2
-        if args.command == "check-publication":
-            findings = json.loads(args.findings_json)
-            if not isinstance(findings, list):
-                raise GateError("--findings-json must decode to a JSON list")
-            result = evaluate_publication_gate(
-                args.action,
-                surface=args.surface,
-                branch=args.branch,
-                commit_sha=args.commit_sha,
-                reviewed_commits=args.reviewed_commit,
-                findings=findings,
-                plans_clean=not args.plans_dirty,
-                owner_approved=args.owner_approved,
-                human_operator=args.human_operator,
-                targets_registered=args.targets_registered,
-            )
-            print(json.dumps(result, indent=2))
-            return 0 if result["allowed"] else 2
-        if args.command == "preflight":
-            report = run_preflight(args.repo, base=args.base, workspace=args.workspace, kata_ref=args.kata)
-            return preflight.main_report(report, args.json)
-        if args.command == "demo":
-            result = run_synthetic_demo(receipt_path=args.receipt)
-            print(json.dumps(result, indent=2))
-            return 0 if result["passed"] else 2
+        return COMMAND_HANDLERS[args.command](args)
     except (GateError, OSError, subprocess.CalledProcessError) as exc:
         print(f"workflow-gates error: {exc}", file=sys.stderr)
         return 1
-    return 1
 
 
 if __name__ == "__main__":

@@ -87,28 +87,55 @@ def require_loopback(url):
     return url
 
 
+def _parse_selector_step(action, rest):
+    return {"action": action, "selector": rest} if rest else None
+
+
+def _parse_key_value_step(action, rest):
+    if "=" not in rest:
+        return None
+    selector, _, value = rest.partition("=")
+    return {"action": action, "selector": selector, "value": value}
+
+
+def _parse_wait_step(_action, rest):
+    return {"action": "wait", "ms": int(rest)} if rest.isdigit() and int(rest) <= MAX_WAIT_MS else None
+
+
+def _parse_screenshot_step(_action, rest):
+    valid = bool(NAME_RE.match(rest)) and rest != "final" and not RESERVED_NAME_RE.match(rest)
+    return {"action": "screenshot", "name": rest} if valid else None
+
+
+def _parse_goto_step(_action, rest):
+    return {"action": "goto", "url": require_loopback(rest)}
+
+
+STEP_PARSERS = {
+    "click": _parse_selector_step,
+    "waitfor": _parse_selector_step,
+    "fill": _parse_key_value_step,
+    "press": _parse_key_value_step,
+    "wait": _parse_wait_step,
+    "screenshot": _parse_screenshot_step,
+    "goto": _parse_goto_step,
+}
+
+
 def parse_steps(raw_steps):
     steps = []
     for raw in raw_steps:
         action, sep, rest = raw.partition(":")
         if not sep:
             raise CaptureError(f"step {raw!r} must look like ACTION:ARGUMENT")
-        if action in ("click", "waitfor") and rest:
-            steps.append({"action": action, "selector": rest})
-        elif action in ("fill", "press") and "=" in rest:
-            selector, _, value = rest.partition("=")
-            steps.append({"action": action, "selector": selector, "value": value})
-        elif action == "wait" and rest.isdigit() and int(rest) <= MAX_WAIT_MS:
-            steps.append({"action": "wait", "ms": int(rest)})
-        elif action == "screenshot" and NAME_RE.match(rest) and rest != "final" and not RESERVED_NAME_RE.match(rest):
-            steps.append({"action": "screenshot", "name": rest})
-        elif action == "goto":
-            steps.append({"action": "goto", "url": require_loopback(rest)})
-        else:
+        parser = STEP_PARSERS.get(action)
+        parsed = parser(action, rest) if parser else None
+        if parsed is None:
             raise CaptureError(
                 f"invalid step {raw!r}; use click:SEL, fill:SEL=TEXT, press:SEL=KEY, "
                 f"waitfor:SEL, wait:MS (<= {MAX_WAIT_MS}), screenshot:NAME (not final or step-N) or goto:LOOPBACK_URL"
             )
+        steps.append(parsed)
     return steps
 
 
@@ -959,49 +986,68 @@ def build_parser():
     return parser
 
 
-def main(argv=None):
-    argv = list(sys.argv[1:] if argv is None else argv)
-    args = build_parser().parse_args(argv)
-    args.argv = argv
-    try:
-        if args.command == "capture":
-            bundle = capture(args)
-        elif args.command == "import":
-            bundle = import_capture(args)
-        elif args.command == "smoke":
-            bundle = smoke(args)
-        elif args.command == "classify":
-            print(json.dumps(classify(args.repo, args.base, args.ui_pattern), indent=2))
-            return 0
-        elif args.command == "evidence":
-            bundle = evidence(args)
-        elif args.command == "publish":
-            print(f"published {publish(args.bundle, args.pr, args.gh_repo)}")
-            return 0
-        elif args.command == "walkthrough":
-            bundle = build_walkthrough(args.bundle)
-        elif args.command == "handoff":
-            print(handoff(args.bundle))
-            return 0
-        elif args.command == "cleanup":
-            out_root = Path(args.out_root) if args.out_root else git_info(args.repo)[0] / ".local" / "demos"
-            for path in expired(out_root, args.older_than_days):
-                if args.apply:
-                    shutil.rmtree(path)
-                print(("deleted " if args.apply else "expired ") + str(path))
-            return 0
-        else:
-            report = doctor()
-            print(json.dumps(report, indent=2))
-            return 0 if report["ok"] else 1
-    except CaptureError as exc:
-        print(f"demo-capture: {exc}", file=sys.stderr)
-        return 2
+def _report_bundle(bundle):
     print(handoff(bundle))
     if (bundle / "walkthrough.gif").is_file():
         print(walkthrough_instructions(bundle))
     print(bundle)
     return 0
+
+
+def _cmd_classify(args):
+    print(json.dumps(classify(args.repo, args.base, args.ui_pattern), indent=2))
+    return 0
+
+
+def _cmd_publish(args):
+    print(f"published {publish(args.bundle, args.pr, args.gh_repo)}")
+    return 0
+
+
+def _cmd_handoff(args):
+    print(handoff(args.bundle))
+    return 0
+
+
+def _cmd_cleanup(args):
+    out_root = Path(args.out_root) if args.out_root else git_info(args.repo)[0] / ".local" / "demos"
+    verb = "deleted " if args.apply else "expired "
+    for path in expired(out_root, args.older_than_days):
+        if args.apply:
+            shutil.rmtree(path)
+        print(verb + str(path))
+    return 0
+
+
+def _cmd_doctor(_args):
+    report = doctor()
+    print(json.dumps(report, indent=2))
+    return 0 if report["ok"] else 1
+
+
+COMMAND_HANDLERS = {
+    "capture": lambda args: _report_bundle(capture(args)),
+    "import": lambda args: _report_bundle(import_capture(args)),
+    "smoke": lambda args: _report_bundle(smoke(args)),
+    "evidence": lambda args: _report_bundle(evidence(args)),
+    "walkthrough": lambda args: _report_bundle(build_walkthrough(args.bundle)),
+    "classify": _cmd_classify,
+    "publish": _cmd_publish,
+    "handoff": _cmd_handoff,
+    "cleanup": _cmd_cleanup,
+    "doctor": _cmd_doctor,
+}
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    args = build_parser().parse_args(argv)
+    args.argv = argv
+    try:
+        return COMMAND_HANDLERS[args.command](args)
+    except CaptureError as exc:
+        print(f"demo-capture: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
