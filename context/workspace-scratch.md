@@ -14,9 +14,5 @@ workspace's description).
 - If `gh pr edit` fails (for example the Projects (classic) GraphQL
   deprecation error), update the body with
   `gh api -X PATCH repos/OWNER/REPO/pulls/N -F body=@FILE`.
-- Eval: `python3 scripts/eval_workspace_tmp.py [--json]` simulates two
-  workspaces writing `pr.md` in sequence with synthetic text: shared scratch
-  returns the first workspace the second's body (1/2 read their own); private
-  scratch returns each its own (2/2). Tests: `scripts/test_eval_workspace_tmp.py`
-  and `test_forge_workspaces_get_private_scratch_directories` in
-  `scripts/test_local_env.py`.
+- Test: `test_forge_workspaces_get_private_scratch_directories` in
+  `scripts/test_local_env.py` (two workspaces get distinct private scratch).

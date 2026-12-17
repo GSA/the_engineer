@@ -90,25 +90,19 @@ class SharedDocsPreflightTests(unittest.TestCase):
         item, _ = self.check("shared-docs")
         self.assertEqual(item["status"], "fail")
 
-    def test_repo_config_extends_paths_and_limits(self):
+    def test_stray_override_file_does_not_change_the_default_check(self):
         (self.repo / "CHANGELOG.md").write_text(LONG, encoding="utf-8")
         run_git(self.repo, "add", "-A")
         run_git(self.repo, "commit", "-q", "-m", "Changelog on main")
         run_git(self.repo, "branch", "-f", "main", "HEAD")
         (self.repo / "CHANGELOG.md").write_text(LONG.replace("line 1\n", "one\n"), encoding="utf-8")
-        (self.repo / shared_docs.CONFIG_FILE).write_text(
+        (self.repo / ".shared-docs.json").write_text(
             json.dumps({"paths": ["CHANGELOG.md"], "max_changed": 1}), encoding="utf-8")
+        (self.repo / "README.md").write_text(LONG.replace("line 5\n", "line five\n"), encoding="utf-8")
         self.commit()
         item, _ = self.check("shared-docs")
-        self.assertEqual(item["status"], "warn")
-        self.assertIn("CHANGELOG.md", item["detail"])
-
-    def test_invalid_config_falls_back_to_defaults_with_a_warning(self):
-        (self.repo / shared_docs.CONFIG_FILE).write_text("{not json", encoding="utf-8")
-        self.commit()
-        item, _ = self.check("shared-docs")
-        self.assertEqual(item["status"], "warn")
-        self.assertIn(shared_docs.CONFIG_FILE, item["detail"])
+        self.assertEqual(item["status"], "pass")
+        self.assertEqual(item["detail"], "README.md +1/-1")
 
     def move_main(self, name="README.md", text=None):
         run_git(self.repo, "switch", "-q", "main")
@@ -143,18 +137,15 @@ class SharedDocsPreflightTests(unittest.TestCase):
 
 class AssessTests(unittest.TestCase):
     def test_new_files_and_unlisted_paths_are_not_reported(self):
-        config, _ = shared_docs.load_config(Path("/nonexistent"))
         entries = [("README.md", 500, 0, True), ("src/a.py", 90, 90, False), ("notes/y.md", 90, 90, False)]
-        self.assertEqual(shared_docs.assess(entries, config), [])
+        self.assertEqual(shared_docs.assess(entries), [])
 
     def test_nested_docs_are_shared(self):
-        config, _ = shared_docs.load_config(Path("/nonexistent"))
-        self.assertEqual(len(shared_docs.assess([("docs/x/y.md", 0, 30, False)], config)), 1)
+        self.assertEqual(len(shared_docs.assess([("docs/x/y.md", 0, 30, False)])), 1)
 
     def test_thresholds_are_inclusive_limits(self):
-        config, _ = shared_docs.load_config(Path("/nonexistent"))
-        at_limit = shared_docs.assess([("README.md", 40, 20, False)], config)[0]
-        over = shared_docs.assess([("README.md", 0, 21, False)], config)[0]
+        at_limit = shared_docs.assess([("README.md", 40, 20, False)])[0]
+        over = shared_docs.assess([("README.md", 0, 21, False)])[0]
         self.assertEqual(at_limit["level"], "pass")
         self.assertEqual(over["level"], "warn")
 
