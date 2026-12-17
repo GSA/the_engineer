@@ -459,6 +459,91 @@ def _write_native_kata_config(path, contents, mode):
             os.unlink(temporary)
 
 
+def _verify_existing_kata_link(link, binary):
+    if link.is_symlink():
+        try:
+            if link.resolve(strict=True) != binary:
+                raise RuntimeError(f"A different Kata binary already owns {link}; resolve it explicitly.")
+        except FileNotFoundError as error:
+            raise RuntimeError(f"A broken Kata symlink already exists at {link}; resolve it explicitly.") from error
+    elif link.exists():
+        raise RuntimeError(f"A different Kata binary already exists at {link}; resolve it explicitly.")
+
+
+def _read_native_kata_config(config_path):
+    config_exists = config_path.exists() or config_path.is_symlink()
+    if config_path.is_symlink():
+        raise RuntimeError(f"Native Kata config is a symlink; resolve it explicitly: {config_path}")
+    if config_exists and not config_path.is_file():
+        raise RuntimeError(f"Native Kata config is not a regular file: {config_path}")
+    if not config_exists:
+        return False, "", {}
+    try:
+        config_text = config_path.read_text(encoding="utf-8")
+        return True, config_text, tomllib.loads(config_text)
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
+        raise RuntimeError(f"Cannot safely read native Kata config {config_path}: {error}") from error
+
+
+def _select_kata_daemon_config(config, config_text, config_path, url):
+    entries = config.get("daemon", [])
+    if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
+        raise RuntimeError(f"Native Kata config has an invalid daemon catalog: {config_path}")
+    expected_identity = _loopback_daemon_identity(url)
+    if expected_identity is None:
+        raise RuntimeError(f"Installer Kata endpoint must be a loopback URL: {url}")
+
+    active_present = "active_daemon" in config
+    active_name = config.get("active_daemon")
+    if active_present and not isinstance(active_name, str):
+        raise RuntimeError(f"Native Kata config has an invalid active_daemon: {config_path}")
+    if active_name and active_name.strip():
+        selected = [entry for entry in entries if entry.get("name") == active_name]
+        if (len(selected) == 1 and not selected[0].get("local", False)
+                and _loopback_daemon_identity(selected[0].get("url")) == expected_identity):
+            return True, config_text
+        raise RuntimeError(
+            f"Native Kata config selects a different or ambiguous active Kata daemon "
+            f"({active_name!r}); resolve it explicitly: {config_path}"
+        )
+
+    matching = [entry for entry in entries if _loopback_daemon_identity(entry.get("url")) == expected_identity]
+    if len(matching) > 1 or any(entry.get("local", False) for entry in matching):
+        raise RuntimeError(f"Native Kata config has conflicting loopback daemon identities: {config_path}")
+    if matching:
+        selected_name = matching[0].get("name")
+        if not isinstance(selected_name, str) or not selected_name.strip():
+            raise RuntimeError(f"Native Kata config has an unnamed loopback daemon: {config_path}")
+        add_entry = False
+    else:
+        if any(entry.get("name") == KATA_DAEMON_NAME for entry in entries):
+            raise RuntimeError(f"Native Kata daemon name {KATA_DAEMON_NAME!r} is already in use: {config_path}")
+        selected_name = KATA_DAEMON_NAME
+        add_entry = True
+
+    if active_present:
+        empty_active = re.compile(r"""(?m)^([ \t]*active_daemon[ \t]*=[ \t]*)(?:""|'')([ \t]*(?:#.*)?)$""")
+        config_text, replaced = empty_active.subn(
+            lambda match: f"{match.group(1)}{json.dumps(selected_name)}{match.group(2)}",
+            config_text,
+            count=1,
+        )
+        if not replaced:
+            raise RuntimeError(
+                f"Cannot safely select a daemon from empty active_daemon in {config_path}; resolve it explicitly."
+            )
+    else:
+        config_text = f"active_daemon = {json.dumps(selected_name)}\n\n{config_text}"
+    if add_entry:
+        separator = "" if not config_text else ("" if config_text.endswith("\n\n") else "\n")
+        config_text += (
+            f"{separator}[[daemon]]\n"
+            f"name = {json.dumps(selected_name)}\n"
+            f"url = {json.dumps(url)}\n"
+        )
+    return False, config_text
+
+
 def provision_native_kata_client(checkout, home=None, url=None):
     url = KATA_DAEMON_URL if url is None else url
     checkout = Path(checkout).resolve()
@@ -476,99 +561,9 @@ def provision_native_kata_client(checkout, home=None, url=None):
     for directory in (home, local_dir, bin_dir, kata_dir):
         _check_native_kata_directory(directory)
 
-    if link.is_symlink():
-        try:
-            if link.resolve(strict=True) != binary:
-                raise RuntimeError(f"A different Kata binary already owns {link}; resolve it explicitly.")
-        except FileNotFoundError as error:
-            raise RuntimeError(f"A broken Kata symlink already exists at {link}; resolve it explicitly.") from error
-    elif link.exists():
-        raise RuntimeError(f"A different Kata binary already exists at {link}; resolve it explicitly.")
-
-    config_exists = config_path.exists() or config_path.is_symlink()
-    if config_path.is_symlink():
-        raise RuntimeError(f"Native Kata config is a symlink; resolve it explicitly: {config_path}")
-    if config_exists and not config_path.is_file():
-        raise RuntimeError(f"Native Kata config is not a regular file: {config_path}")
-    if config_exists:
-        try:
-            config_text = config_path.read_text(encoding="utf-8")
-            config = tomllib.loads(config_text)
-        except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
-            raise RuntimeError(f"Cannot safely read native Kata config {config_path}: {error}") from error
-    else:
-        config_text = ""
-        config = {}
-    original_config_text = config_text
-
-    entries = config.get("daemon", [])
-    if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
-        raise RuntimeError(f"Native Kata config has an invalid daemon catalog: {config_path}")
-    expected_identity = _loopback_daemon_identity(url)
-    if expected_identity is None:
-        raise RuntimeError(f"Installer Kata endpoint must be a loopback URL: {url}")
-
-    active_present = "active_daemon" in config
-    active_name = config.get("active_daemon")
-    if active_present and not isinstance(active_name, str):
-        raise RuntimeError(f"Native Kata config has an invalid active_daemon: {config_path}")
-    already_configured = False
-    if active_name and active_name.strip():
-        selected = [entry for entry in entries if entry.get("name") == active_name]
-        if (len(selected) == 1 and not selected[0].get("local", False)
-                and _loopback_daemon_identity(selected[0].get("url")) == expected_identity):
-            selected_name = active_name
-            add_entry = False
-            already_configured = True
-        else:
-            raise RuntimeError(
-                f"Native Kata config selects a different or ambiguous active Kata daemon "
-                f"({active_name!r}); resolve it explicitly: {config_path}"
-            )
-
-    if not already_configured:
-        matching = [
-            entry for entry in entries
-            if _loopback_daemon_identity(entry.get("url")) == expected_identity
-        ]
-        if len(matching) > 1 or any(entry.get("local", False) for entry in matching):
-            raise RuntimeError(f"Native Kata config has conflicting loopback daemon identities: {config_path}")
-        if matching:
-            selected_name = matching[0].get("name")
-            if not isinstance(selected_name, str) or not selected_name.strip():
-                raise RuntimeError(f"Native Kata config has an unnamed loopback daemon: {config_path}")
-            add_entry = False
-        else:
-            if any(entry.get("name") == KATA_DAEMON_NAME for entry in entries):
-                raise RuntimeError(
-                    f"Native Kata daemon name {KATA_DAEMON_NAME!r} is already in use: {config_path}"
-                )
-            selected_name = KATA_DAEMON_NAME
-            add_entry = True
-
-        if active_present:
-            empty_active = re.compile(
-                r"""(?m)^([ \t]*active_daemon[ \t]*=[ \t]*)(?:""|'')([ \t]*(?:#.*)?)$"""
-            )
-            config_text, replaced = empty_active.subn(
-                lambda match: f"{match.group(1)}{json.dumps(selected_name)}{match.group(2)}",
-                config_text,
-                count=1,
-            )
-            if not replaced:
-                raise RuntimeError(
-                    f"Cannot safely select a daemon from empty active_daemon in {config_path}; "
-                    "resolve it explicitly."
-                )
-        else:
-            config_text = f"active_daemon = {json.dumps(selected_name)}\n\n{config_text}"
-        if add_entry:
-            separator = "" if not config_text else ("" if config_text.endswith("\n\n") else "\n")
-            config_text += (
-                f"{separator}[[daemon]]\n"
-                f"name = {json.dumps(selected_name)}\n"
-                f"url = {json.dumps(url)}\n"
-            )
+    _verify_existing_kata_link(link, binary)
+    config_exists, original_config_text, config = _read_native_kata_config(config_path)
+    already_configured, config_text = _select_kata_daemon_config(config, original_config_text, config_path, url)
 
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     local_dir.mkdir(mode=0o755, exist_ok=True)
@@ -826,7 +821,7 @@ def instructions(checkout, node, ports=None, provider_configured=False, repos=()
                              *(arg for repo in repos for arg in ("--repo", str(repo)))]))
 
 
-def main(argv=None):
+def _build_installer_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkout", type=Path, default=ROOT, help="existing checkout or new clone destination")
     parser.add_argument("--source", help="approved platform Git URL/path; required for a new clone")
@@ -864,33 +859,66 @@ def main(argv=None):
     parser.add_argument("--guided", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--record-fix", action="append", default=[], metavar="TEXT",
                         help="note a manual fix or workaround in the install receipt (repeatable)")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def _validate_installer_options(args):
+    mirrors = parse_mirrors(args.submodule_mirror)
+    repos = [repo.expanduser().resolve() for repo in args.register_repo]
+    for repo in repos:
+        if not (repo / ".git").exists():
+            raise RuntimeError(f"--register-repo must be an existing Git checkout: {repo}")
+    if (args.usai_base_url is None) != (args.usai_model is None) or (
+            args.usai_review_model and args.usai_model is None):
+        raise RuntimeError("--usai-base-url and --usai-model must be supplied together")
+    if repos and args.services == "manual":
+        raise RuntimeError("--register-repo needs running services; use --services user.")
+    if repos and args.without_dev_tools:
+        raise RuntimeError("--register-repo needs the developer tools; omit --without-dev-tools.")
+    provider = None if args.usai_model is None else {
+        "base_url": args.usai_base_url, "model": args.usai_model,
+        "review_model": args.usai_review_model, "api": args.usai_api,
+    }
+    return mirrors, repos, provider
+
+
+@contextlib.contextmanager
+def _with_installer_lock(checkout):
+    local = checkout / ".local"
+    os.umask(0o077)
+    local.mkdir(mode=0o700, exist_ok=True)
+    info = local.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise RuntimeError("Expected an owned .local directory, not a symlink or shared writable path.")
+    fd = os.open(local / "installer.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "rb") as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise RuntimeError("Expected an owned private regular installer.lock file (0600).")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError("Another installer is using this checkout; wait for it to finish.") from error
+        yield
+
+
+def main(argv=None):
+    args = _build_installer_parser().parse_args(argv)
     checkout = args.checkout.expanduser().resolve()
     corpus = args.corpus.expanduser().resolve() if args.corpus is not None else None
     RECEIPT.reset()
     RECEIPT.manual_fixes = list(args.record_fix)
     try:
-        mirrors = parse_mirrors(args.submodule_mirror)
-        repos = [repo.expanduser().resolve() for repo in args.register_repo]
-        for repo in repos:
-            if not (repo / ".git").exists():
-                raise RuntimeError(f"--register-repo must be an existing Git checkout: {repo}")
-        if (args.usai_base_url is None) != (args.usai_model is None) or (
-                args.usai_review_model and args.usai_model is None):
-            raise RuntimeError("--usai-base-url and --usai-model must be supplied together")
-        if repos and args.services == "manual":
-            raise RuntimeError("--register-repo needs running services; use --services user.")
-        if repos and args.without_dev_tools:
-            raise RuntimeError("--register-repo needs the developer tools; omit --without-dev-tools.")
+        mirrors, repos, provider = _validate_installer_options(args)
         services = selected_services(not args.without_dev_tools)
-        provider = None if args.usai_model is None else {
-            "base_url": args.usai_base_url, "model": args.usai_model,
-            "review_model": args.usai_review_model, "api": args.usai_api}
-        server, reader, root, selection = (None, None, None, None) if (
-            corpus is None and args.librarian_executable is None
-            and args.librarian_root is None) else librarian_binding(
-            corpus, args.librarian_executable, args.librarian_reader,
-            args.librarian_root, args.librarian_selection)
+        has_librarian = corpus is not None or args.librarian_executable is not None or args.librarian_root is not None
+        server, reader, root, selection = (
+            librarian_binding(
+                corpus, args.librarian_executable, args.librarian_reader,
+                args.librarian_root, args.librarian_selection,
+            )
+            if has_librarian else (None, None, None, None)
+        )
         errors = (prerequisites(corpus, server, reader, root, selection)
                   if args.librarian_executable else prerequisites(corpus))
         if errors:
@@ -920,21 +948,7 @@ def main(argv=None):
             check_user_services(checkout, services)
         with RECEIPT.phase("checkout"):
             acquire_checkout(checkout, args.source, args.revision)
-        local = checkout / ".local"
-        os.umask(0o077)
-        local.mkdir(mode=0o700, exist_ok=True)
-        info = local.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
-            raise RuntimeError("Expected an owned .local directory, not a symlink or shared writable path.")
-        fd = os.open(local / "installer.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "rb") as lock:
-            info = os.fstat(lock.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-                raise RuntimeError("Expected an owned private regular installer.lock file (0600).")
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as error:
-                raise RuntimeError("Another installer is using this checkout; wait for it to finish.") from error
+        with _with_installer_lock(checkout):
             install(checkout, corpus, choice,
                     server if args.librarian_executable else None,
                     reader if args.librarian_executable else None,
