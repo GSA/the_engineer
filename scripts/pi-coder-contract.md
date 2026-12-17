@@ -1,7 +1,6 @@
 # Coder contract (private Pi and Forge-launched Pi)
 
-Installed by `scripts/local_env.py setup` from `scripts/pi-coder-contract.md`
-in the Engineer repository; edit the tracked file, not the installed copy.
+Edit `scripts/pi-coder-contract.md`; `scripts/local_env.py setup` installs it.
 Repository `AGENTS.md` and Superpowers skills add project rules and the TDD,
 design, planning and verification discipline. Informed by the Clanker
 Constitution v2026.08.11 (© 2026 Kenn Software LLC, CC BY 4.0,
@@ -17,8 +16,10 @@ https://github.com/kenn-io/constitution).
   tests meaningful rather than weakening them to reach green.
 - Commit each coherent, verified checkpoint locally. Make review corrections as
   new additive commits; amend or rewrite a commit only on explicit owner request.
-- Make scratch files with `mktemp` (under `$TMPDIR`), never fixed `/tmp` names:
-  other workspaces share `/tmp`.
+- Use `mktemp` under `$TMPDIR`; never use fixed names in shared `/tmp`.
+- Bound searches by path and time; never scan `/`. For Linux cgo, set
+  `inc="$PI_CODING_AGENT_DIR/../../include/kata"`. If `$inc/sqlite3.h`
+  exists, use `CGO_CFLAGS="-O2 -g -I$inc"` only for builds missing it.
 - Preserve existing work from the owner and other agents; inspect state before
   any destructive step and stop mutating state when corrected.
 - Before delivery, inspect existing roborev evidence (`roborev list`,
