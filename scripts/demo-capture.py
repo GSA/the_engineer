@@ -40,6 +40,7 @@ import threading
 import urllib.parse
 import urllib.request
 
+import local_env
 import private_io
 
 SCHEMA = "engineer.demo-capture/v1"
@@ -113,11 +114,11 @@ def parse_steps(raw_steps):
 
 def ensure_private(directory):
     """Refuse a destination that Git would track."""
-    if private_io.git_would_track(directory):
-        raise CaptureError(
-            f"{directory} is inside a Git checkout and not ignored by Git; "
-            "use the default <repo>/.local/demos/ or add an ignore rule"
-        )
+    private_io.require_untracked(
+        directory,
+        CaptureError,
+        "use the default <repo>/.local/demos/ or add an ignore rule",
+    )
 
 
 def make_private_dir(path):
@@ -295,11 +296,7 @@ def describe(bundle, path, kind):
 # ------------------------------------------------------------------ commands
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    """A redirect answer already proves the app is up; never follow it."""
-
-    def redirect_request(self, *_args, **_kwargs):
-        return None
+NoRedirect = local_env.NoRedirect
 
 
 def preflight(url, timeout):

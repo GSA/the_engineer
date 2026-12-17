@@ -464,8 +464,7 @@ def load_collector_bucket(bucket_dir, *, key=None, receipt_id=None):
 
 def ensure_private(directory):
     """Refuse a destination that Git would track; restricted text stays private."""
-    if private_io.git_would_track(directory):
-        raise IntakeError(f"{directory} is inside a Git checkout and not ignored by Git")
+    private_io.require_untracked(directory, IntakeError)
 
 
 def _toml_str(value):

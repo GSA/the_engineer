@@ -93,6 +93,23 @@ DEFAULT_REVIEWER_MODEL = "gpt-6.1-sol-latest-guardrails-defaultv2"
 ARGON_MODEL = "gemini-4-argon"
 # Coder the workflow gates assume when none is named (scripts/workflow-gates.py).
 GATE_CODER_MODEL = "claude-opus-5.5"
+PROTECTED_BRANCHES = ("main", "master")
+ROBOREV_REVIEW_JOB_TYPES = ("review", "range")
+USAI_MAX_CATALOG_BYTES = 4 * 1024 * 1024
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse HTTP redirects when probing loopback services or authenticated gateways."""
+
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
+def roborev_job_head(job):
+    """Return the ending commit ref for a single-commit or range roborev job."""
+    return str(job.get("git_ref", "")).split("..")[-1]
+
+
 USAI_KEY_FILE = "usai-api-key"
 USAI_EMBEDDING_MODELS = frozenset({"cohere-v4", "cohere_english_v3", "text-embedding-005"})
 # Llama is classified (usai_model_family) but deliberately not adversarial-eligible:
@@ -1301,19 +1318,14 @@ def advertised_model_limits(entry):
 def fetch_usai_catalog(base_url, key):
     """Return ``{"models": sorted IDs, "model_limits": {id: advertised limits}}``; never logs the key or body."""
     base_url = validate_base_url(base_url)
-
-    class NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, request, file_pointer, code, message, headers, new_url):
-            return None
-
     request = urllib.request.Request(
         base_url + "/models",
         headers={"Authorization": "Bearer " + key, "Accept": "application/json"},
     )
     try:
         with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as response:
-            body = response.read(4 * 1024 * 1024 + 1)
-            if len(body) > 4 * 1024 * 1024:
+            body = response.read(USAI_MAX_CATALOG_BYTES + 1)
+            if len(body) > USAI_MAX_CATALOG_BYTES:
                 raise RuntimeError("USAi model list exceeds the 4 MiB limit; no partial list was saved")
             payload = json.loads(body)
     except urllib.error.HTTPError as error:
@@ -3155,7 +3167,7 @@ def verify_handoff(workspace_id, commit=None):
         sha = git("rev-parse", commit or "HEAD")
         job = next((job for job in roborev_jobs(branch=workspace["git_head_ref"], status="done",
                                                 exclude_job_type="fix")
-                    if job["git_ref"].split("..")[-1] == sha and job["status"] == "done"
+                    if roborev_job_head(job) == sha and job["status"] == "done"
                     and job.get("job_type") != "fix"
                     and Path(job["worktree_path"]).resolve() == facts["worktree"]), None)
         if job is None:

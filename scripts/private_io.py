@@ -75,3 +75,11 @@ def git_would_track(directory):
     if result.returncode not in (0, 1):
         raise RuntimeError(f"git check-ignore failed for {target}: {result.stderr.strip()}")
     return result.returncode == 1
+
+
+def require_untracked(directory, error_cls=RuntimeError, suffix=""):
+    """Raise `error_cls` if `directory` lies inside a Git checkout that would track it."""
+    if git_would_track(directory):
+        message = f"{directory} is inside a Git checkout and not ignored by Git"
+        raise error_cls(f"{message}; {suffix}" if suffix else message)
+

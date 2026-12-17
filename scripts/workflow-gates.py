@@ -467,7 +467,7 @@ def evaluate_publication_gate(
         return GateDecision(True, action, surface, "human operator authorized").to_dict()
 
     if action in BRANCH_PUBLICATION_ACTIONS:
-        if branch in ("main", "master"):
+        if branch in local_env.PROTECTED_BRANCHES:
             return GateDecision(
                 False,
                 action,

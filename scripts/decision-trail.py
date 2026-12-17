@@ -33,7 +33,7 @@ import private_io
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LOCAL = REPO_ROOT / ".local"
 AUDIT_SCHEMA = "librarian-mcp-audit-v1"
-REVIEW_JOB_TYPES = ("review", "range")
+REVIEW_JOB_TYPES = local_env.ROBOREV_REVIEW_JOB_TYPES
 CALL_ROWS = 200
 QUOTE_CHARS = 600
 GAPS = {
@@ -71,7 +71,7 @@ def short(sha):
 
 
 def ref_end(job):
-    return str(job.get("git_ref", "")).split("..")[-1]
+    return local_env.roborev_job_head(job)
 
 
 def read_session(path):
