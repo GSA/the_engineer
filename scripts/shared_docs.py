@@ -6,17 +6,13 @@ common merge conflicts. This module reads the branch diff against the merge
 base and reports large edits to documents that already exist on the base
 branch. A new file always passes. Nothing is written and no model is called.
 
-Pure logic (`assess`) is separate from the Git reads so that the replay eval
-(`scripts/eval_shared_docs.py`) reuses the same thresholds. `git` is a
+Pure logic (`assess`) is separate from the Git reads. `git` is a
 callable `(repo, *args) -> (returncode, stdout, stderr)` supplied by
 `scripts/preflight.py`. Usage: `context/shared-docs-check.md`.
 """
 
 import fnmatch
-import json
-from pathlib import Path
 
-CONFIG_FILE = ".shared-docs.json"
 DEFAULT_PATTERNS = ("README.md", "AGENTS.md", "context/*.md", "docs/*.md")
 MAX_REMOVED = 20
 MAX_CHANGED = 60
@@ -33,38 +29,11 @@ STATUS_STEP = ("Do not edit context/status.md in a Forge workspace; record statu
                "(git checkout <base> -- context/status.md).")
 
 
-def load_config(repo):
-    """(config, note): defaults overlaid with the optional `.shared-docs.json` at the repo root.
-
-    Keys: `paths` (extra globs added to the defaults), `max_removed`, `max_changed`.
-    An unreadable or invalid file falls back to the defaults and says so in `note`.
-    """
-    config = {"patterns": list(DEFAULT_PATTERNS), "max_removed": MAX_REMOVED, "max_changed": MAX_CHANGED}
-    path = Path(repo) / CONFIG_FILE
-    if not path.is_file():
-        return config, ""
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        paths = raw.get("paths", [])
-        if not isinstance(paths, list) or not all(isinstance(item, str) for item in paths):
-            raise ValueError("paths must be a list of strings")
-        for key in ("max_removed", "max_changed"):
-            value = raw.get(key, config[key])
-            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                raise ValueError(f"{key} must be a non-negative integer")
-            config[key] = value
-    except (OSError, ValueError, AttributeError) as error:
-        return {"patterns": list(DEFAULT_PATTERNS), "max_removed": MAX_REMOVED, "max_changed": MAX_CHANGED}, \
-            f"ignored invalid {CONFIG_FILE}: {error}"
-    config["patterns"] = list(dict.fromkeys([*DEFAULT_PATTERNS, *paths]))
-    return config, ""
+def is_shared(path):
+    return any(fnmatch.fnmatchcase(path, pattern) for pattern in DEFAULT_PATTERNS)
 
 
-def is_shared(path, patterns):
-    return any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
-
-
-def assess(entries, config, in_workspace=False):
+def assess(entries, in_workspace=False):
     """Findings for edits to pre-existing shared docs.
 
     `entries` are `(path, added_lines, removed_lines, is_new)`. Returns the shared
@@ -74,15 +43,15 @@ def assess(entries, config, in_workspace=False):
     """
     findings = []
     for path, added, removed, is_new in sorted(entries):
-        if is_new or not is_shared(path, config["patterns"]):
+        if is_new or not is_shared(path):
             continue
         level, reason = "pass", ""
         if in_workspace and path in WORKSPACE_FORBIDDEN:
             level, reason = "fail", "edited inside a Forge workspace"
-        elif removed > config["max_removed"]:
-            level, reason = "warn", f"{removed} lines removed (limit {config['max_removed']})"
-        elif added + removed > config["max_changed"]:
-            level, reason = "warn", f"{added + removed} lines changed (limit {config['max_changed']})"
+        elif removed > MAX_REMOVED:
+            level, reason = "warn", f"{removed} lines removed (limit {MAX_REMOVED})"
+        elif added + removed > MAX_CHANGED:
+            level, reason = "warn", f"{added + removed} lines changed (limit {MAX_CHANGED})"
         findings.append({"path": path, "added": added, "removed": removed, "level": level, "reason": reason})
     return findings
 
@@ -129,13 +98,7 @@ def check_shared_docs(git, repo, base, in_workspace):
     entries = branch_entries(git, repo, merge_base.strip())
     if entries is None:
         return "warn", f"cannot diff against {base}", ""
-    config, note = load_config(repo)
-    status, detail, step = summarize(assess(entries, config, in_workspace))
-    if note:
-        detail += f"; {note}"
-        status = "warn" if status == "pass" else status
-        step = step or f"Fix or remove {CONFIG_FILE}."
-    return status, detail, step
+    return summarize(assess(entries, in_workspace))
 
 
 def check_rebase_needed(git, repo, base):
