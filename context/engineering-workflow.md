@@ -173,8 +173,7 @@ Recheck with `engineer-context revalidate` immediately before acting, and stop
 when it reports blocked. A corrected source passage or a changed Librarian
 binding must block, because a historical packet is never rewritten to follow
 current provider state. Required missing scope blocks readiness; optional gaps
-are reported but do not. When the change crosses repository boundaries, locate
-the affected edges with `engineer-context seams` before editing.
+are reported but do not.
 
 Packets and revalidation receipts can carry restricted source text and exact
 code locations. Keep them in private paths such as ignored `.local/`, never in

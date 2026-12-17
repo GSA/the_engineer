@@ -9,7 +9,6 @@ from .config import load_config, parse_task
 from .packet import validate_packet
 from .report import render_report
 from .revalidate import reread_plan, revalidate
-from . import seams as seam_scan
 from .storage import read_bounded, read_private_json, write_private_json
 from .upstream import ack_upstream_changes, apply_kata_notifications, check_upstream_changes, load_kata_tasks
 
@@ -59,13 +58,8 @@ def main(argv=None):
     upstream_cmd.add_argument('--apply-kata',action='store_true')
     upstream_cmd.add_argument('--json',action='store_true')
     upstream_cmd.add_argument('--max-bytes',type=int,default=1048576)
-    seams=commands.add_parser('seams')
-    seam_scan.add_arguments(seams)
     args=parser.parse_args(argv)
     try:
-        if args.command=='seams':
-            print(seam_scan.run(args))
-            return 0
         if args.command=='reread-plan':
             if args.max_bytes<=0: raise ValueError('invalid budget')
             max_bytes=args.max_bytes

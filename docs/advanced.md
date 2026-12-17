@@ -17,7 +17,7 @@ maintainer operations. Pinned versions: Pi is `PI_VERSION` in
 - [Manual Jira-to-Kata intake](#manual-jira-to-kata-intake)
 - [Demo screenshots and PR evidence](#demo-screenshots-and-pr-evidence)
 - [Optional: connect a Librarian instance](#optional-connect-a-librarian-instance)
-- [Optional: task-bound business evidence and seams](#optional-task-bound-business-evidence-and-seams)
+- [Optional: task-bound business evidence](#optional-task-bound-business-evidence)
 - [Host checks and diagnostics](#host-checks-and-diagnostics)
 - [Forge PR association](#forge-pr-association)
 - [Bash output compression (RTK)](#bash-output-compression-rtk)
@@ -226,12 +226,11 @@ python3 scripts/local_env.py configure-librarian --librarian-root /abs/path/to/l
   without copying corpus prose. Its roborev and Forge URLs follow
   `ENGINEER_PORT_OFFSET`; `--roborev-url` and `--forge-url` override them.
 
-## Optional: task-bound business evidence and seams
+## Optional: task-bound business evidence
 
 `engineer-context` (installed in a dedicated venv via
 `python3 -m venv .local/context-venv && .local/context-venv/bin/pip install -e '.[test]'`)
-provides read-only evidence collection from a bound Librarian plus the
-stdlib-only cross-repository `seams` scanner.
+provides read-only evidence collection from a bound Librarian.
 
 Create a private (`0700`) working directory — packets can hold restricted
 source text, and `engineer-context` refuses to write into group- or
@@ -260,20 +259,8 @@ engineer-context report --packet .local/task-context/packet.json
 engineer-context revalidate --config .local/task-context/binding.json \
   --packet .local/task-context/packet.json --task .local/task-context/task.json \
   --output .local/task-context/recheck.json
-engineer-context seams --workspace-root ~/src --format markdown --max-chars 4000
 engineer-context-mcp --config .local/task-context/binding.json   # stdio MCP server
 ```
-
-`seams` scans local checkouts for UI-to-API routes, CDK-to-Lambda handlers,
-async queue/stream wiring, and CloudFormation cross-stack imports, emitting
-compact `file:line` citations with zero project-specific hardcoding.
-
-Scans are bounded. Defaults: 20000 files, 1 MiB per file (larger files are
-skipped), 64 MiB read in total, and 30 seconds. Override them with
-`--max-files`, `--max-file-bytes`, `--max-total-bytes` and `--max-seconds`.
-When a budget stops the scan, the output says so (`scan truncated:` line, or
-`scan_truncated` in JSON). The MCP `seams` tool runs in a worker thread and
-uses the configured `limits.timeout_seconds` as its time budget.
 
 ## Host checks and diagnostics
 
