@@ -93,6 +93,23 @@ DEFAULT_REVIEWER_MODEL = "gpt-6.1-sol-latest-guardrails-defaultv2"
 ARGON_MODEL = "gemini-4-argon"
 # Coder the workflow gates assume when none is named (scripts/workflow-gates.py).
 GATE_CODER_MODEL = "claude-opus-5.5"
+PROTECTED_BRANCHES = ("main", "master")
+ROBOREV_REVIEW_JOB_TYPES = ("review", "range")
+USAI_MAX_CATALOG_BYTES = 4 * 1024 * 1024
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse HTTP redirects when probing loopback services or authenticated gateways."""
+
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
+def roborev_job_head(job):
+    """Return the ending commit ref for a single-commit or range roborev job."""
+    return str(job.get("git_ref", "")).split("..")[-1]
+
+
 USAI_KEY_FILE = "usai-api-key"
 USAI_EMBEDDING_MODELS = frozenset({"cohere-v4", "cohere_english_v3", "text-embedding-005"})
 # Llama is classified (usai_model_family) but deliberately not adversarial-eligible:
@@ -799,17 +816,17 @@ def dev_tool_mcp_servers(extras):
     return {name: {key: block[key] for key in MCP_FIELD_ORDER if key in block} for name, block in merged.items()}
 
 
-def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None,
-          librarian_root=None, librarian_selection=None, librarian_mcp_name=None,
-          without_dev_tools=False):
-    """Create missing private settings; ``corpus=None`` installs without a Librarian binding.
+def _load_mcp_config(path):
+    """Load an MCP JSON file and return ``(document, dict(mcpServers))``."""
+    if not path.exists():
+        return {}, {}
+    mcp = json.loads(private_read(path))
+    if not isinstance(mcp, dict) or not isinstance(mcp.get("mcpServers", {}), dict):
+        raise RuntimeError(f"invalid saved MCP settings; inspect {path} first")
+    return mcp, dict(mcp.get("mcpServers", {}))
 
-    ``forge_binary=None`` keeps the developer tools (Forge, Kata and roborev) an earlier setup
-    recorded, so a rerun that only rebinds a Librarian never drops them. A fresh install without
-    them passes ``forge_binary=None``; removing them from an existing install needs
-    ``without_dev_tools=True``.
-    """
-    explicit_mcp_name = validate_librarian_mcp_name(librarian_mcp_name)
+
+def _resolve_setup_forge_binary(forge_binary, without_dev_tools):
     if forge_binary is not None and without_dev_tools:
         raise RuntimeError("--forge-binary and --without-dev-tools contradict each other; pass one")
     if forge_binary is None and not without_dev_tools:
@@ -831,20 +848,11 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
         forge_binary = forge_binary.resolve()
         if not forge_binary.is_file() or not os.access(forge_binary, os.R_OK):
             raise RuntimeError(f"missing readable prerequisite: {forge_binary}")
-    if corpus is None and librarian_executable is None:
-        server = reader = root = selection = None
-    else:
-        corpus = corpus.expanduser().resolve() if corpus is not None else None
-        server, reader, root, selection, _ = check_librarian_binding(
-            corpus, librarian_executable, librarian_reader, librarian_root, librarian_selection)
-    config_path = STATE / "environment.json"
-    saved = json.loads(private_read(config_path)) if config_path.exists() else None
-    mcp_path = STATE / "pi/mcp.json"
-    existing_mcp = json.loads(private_read(mcp_path)) if mcp_path.exists() else None
-    existing_mcp_servers = existing_mcp.get("mcpServers") if isinstance(existing_mcp, dict) else None
-    mcp_server_name = detect_librarian_mcp_name(saved, existing_mcp_servers, explicit_mcp_name)
-    if server is not None:
-        ensure_available_librarian_mcp_name(mcp_server_name, existing_mcp_servers, mcp_path)
+    return forge_binary
+
+
+def _build_environment_config(config_path, corpus, forge_binary, server, reader, root, selection,
+                              librarian_executable, explicit_mcp_name, saved):
     pi = shutil.which("pi")
     if pi is None:
         raise RuntimeError(f"install Pi {PI_VERSION} before setup")
@@ -871,35 +879,31 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
             "librarian_root": str(root),
             "librarian_selection": str(selection) if selection is not None else None,
         })
-    private_dir(STATE)
-    for name in ("home", "runtime", "tmp", "logs", "secrets", "pi", "forge",
-                 "roborev", "kata", "agentsview", "rtk"):
-        private_dir(STATE / name)
-    if without_dev_tools:
-        json_write(STATE / DEV_TOOLS_REMOVED_MARKER, {"removed_by": "setup --without-dev-tools"}, replace=True)
-    elif forge_binary is not None:
-        (STATE / DEV_TOOLS_REMOVED_MARKER).unlink(missing_ok=True)
-    seed_isolated_gitconfig(STATE / "home")
-    verify_pi(config)
-    if saved is not None:
-        # verify_pi() proved the saved executable now runs PI_VERSION, so an
-        # older recorded pi_version and adding or removing the developer tools
-        # are the only differences setup migrates.
-        comparable, expected = dict(saved, pi_version=PI_VERSION), config
-        if dev_tools_installed(saved) != dev_tools_installed(config):
-            comparable, expected = ({key: value for key, value in item.items() if key != "forge_binary"}
-                                    for item in (comparable, config))
-        if comparable != expected:
-            raise RuntimeError(f"setup differs from saved paths/version/port offset; inspect {config_path} first")
-        if saved.get("pi_version") != PI_VERSION:
-            print(f"Migrating saved pi_version {saved.get('pi_version')!r} -> {PI_VERSION}")
-        if dev_tools_installed(saved) != dev_tools_installed(config):
-            print("Developer tools (Forge, Kata, roborev): "
-                  + ("added" if dev_tools_installed(config) else "removed from Pi's settings"))
-        if saved != config:
-            json_write(config_path, config, replace=True)
-    json_write(config_path, config)
-    wrapper = RUNTIME_ROOT / "scripts/pi-local.py"
+    return config
+
+
+def _reconcile_saved_environment(config_path, saved, config):
+    if saved is None:
+        return
+    # verify_pi() proved the saved executable now runs PI_VERSION, so an
+    # older recorded pi_version and adding or removing the developer tools
+    # are the only differences setup migrates.
+    comparable, expected = dict(saved, pi_version=PI_VERSION), config
+    if dev_tools_installed(saved) != dev_tools_installed(config):
+        comparable, expected = ({key: value for key, value in item.items() if key != "forge_binary"}
+                                for item in (comparable, config))
+    if comparable != expected:
+        raise RuntimeError(f"setup differs from saved paths/version/port offset; inspect {config_path} first")
+    if saved.get("pi_version") != PI_VERSION:
+        print(f"Migrating saved pi_version {saved.get('pi_version')!r} -> {PI_VERSION}")
+    if dev_tools_installed(saved) != dev_tools_installed(config):
+        print("Developer tools (Forge, Kata, roborev): "
+              + ("added" if dev_tools_installed(config) else "removed from Pi's settings"))
+    if saved != config:
+        json_write(config_path, config, replace=True)
+
+
+def _write_daemon_configs(wrapper):
     private_write(
         STATE / "forge/config.toml",
         f'host = "{LOOPBACK}"\nport = {FORGE_PORT}\n'
@@ -937,15 +941,9 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
         f'listen = "{loopback_address(KATA_PORT)}"\nactive_daemon = "local"\n'
         f'[[daemon]]\nname = "local"\nurl = "{KATA_URL}"\n',
     )
-    json_write(
-        STATE / "pi/settings.json",
-        {
-            "defaultThinkingLevel": "off",
-            "packages": [str(RUNTIME_ROOT / "superpowers")],
-            "lastChangelogVersion": PI_VERSION,
-            "subagents": default_pi_subagents_settings(),
-        },
-    )
+
+
+def _sync_setup_mcp_servers(mcp_path, forge_binary, server, root, reader, selection, mcp_server_name):
     servers = {} if forge_binary is None else dev_tool_mcp_servers(
         {KATA_MCP_SERVER: {"exposure": "direct", "timeout": 30},
          FORGE_MCP_SERVER: {"exposure": "direct", "timeout": 60}})
@@ -956,25 +954,76 @@ def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None
             "exposure": "codemode",
             "timeout": 60,
         }
-    if mcp_path.exists():
-        mcp = json.loads(private_read(mcp_path))
-        saved = mcp.get("mcpServers")
-        if not isinstance(saved, dict):
-            raise RuntimeError(f"invalid saved MCP settings; inspect {mcp_path} first")
-        saved = dict(saved)
-        saved_librarian = saved.get(mcp_server_name)
-        if saved_librarian is not None and server is not None:
-            audited = {**servers[mcp_server_name],
-                       "args": servers[mcp_server_name]["args"] + audit_args(PI_AUDIT_LABEL)}
-            if saved_librarian not in (servers[mcp_server_name], audited):
-                raise RuntimeError(f"saved Librarian binding differs; inspect {mcp_path} first")
-        missing = {name: value for name, value in servers.items() if name not in saved}
-        dropped = [] if forge_binary is not None else [name for name in DEV_TOOL_MCP_SERVERS if name in saved]
-        if missing or dropped:
-            kept = {name: value for name, value in saved.items() if name not in dropped}
-            json_write(mcp_path, {**mcp, "mcpServers": {**kept, **missing}}, replace=True)
-    else:
+    if not mcp_path.exists():
         json_write(mcp_path, {"mcpServers": servers})
+        return
+    mcp, saved = _load_mcp_config(mcp_path)
+    saved_librarian = saved.get(mcp_server_name)
+    if saved_librarian is not None and server is not None:
+        audited = {**servers[mcp_server_name],
+                   "args": servers[mcp_server_name]["args"] + audit_args(PI_AUDIT_LABEL)}
+        if saved_librarian not in (servers[mcp_server_name], audited):
+            raise RuntimeError(f"saved Librarian binding differs; inspect {mcp_path} first")
+    missing = {name: value for name, value in servers.items() if name not in saved}
+    dropped = [] if forge_binary is not None else [name for name in DEV_TOOL_MCP_SERVERS if name in saved]
+    if missing or dropped:
+        kept = {name: value for name, value in saved.items() if name not in dropped}
+        json_write(mcp_path, {**mcp, "mcpServers": {**kept, **missing}}, replace=True)
+
+
+def setup(corpus, forge_binary, librarian_executable=None, librarian_reader=None,
+          librarian_root=None, librarian_selection=None, librarian_mcp_name=None,
+          without_dev_tools=False):
+    """Create missing private settings; ``corpus=None`` installs without a Librarian binding.
+
+    ``forge_binary=None`` keeps the developer tools (Forge, Kata and roborev) an earlier setup
+    recorded, so a rerun that only rebinds a Librarian never drops them. A fresh install without
+    them passes ``forge_binary=None``; removing them from an existing install needs
+    ``without_dev_tools=True``.
+    """
+    explicit_mcp_name = validate_librarian_mcp_name(librarian_mcp_name)
+    forge_binary = _resolve_setup_forge_binary(forge_binary, without_dev_tools)
+    if corpus is None and librarian_executable is None:
+        server = reader = root = selection = None
+    else:
+        corpus = corpus.expanduser().resolve() if corpus is not None else None
+        server, reader, root, selection, _ = check_librarian_binding(
+            corpus, librarian_executable, librarian_reader, librarian_root, librarian_selection)
+    config_path = STATE / "environment.json"
+    saved = json.loads(private_read(config_path)) if config_path.exists() else None
+    mcp_path = STATE / "pi/mcp.json"
+    existing_mcp = json.loads(private_read(mcp_path)) if mcp_path.exists() else None
+    existing_mcp_servers = existing_mcp.get("mcpServers") if isinstance(existing_mcp, dict) else None
+    mcp_server_name = detect_librarian_mcp_name(saved, existing_mcp_servers, explicit_mcp_name)
+    if server is not None:
+        ensure_available_librarian_mcp_name(mcp_server_name, existing_mcp_servers, mcp_path)
+    config = _build_environment_config(
+        config_path, corpus, forge_binary, server, reader, root, selection,
+        librarian_executable, explicit_mcp_name, saved,
+    )
+    private_dir(STATE)
+    for name in ("home", "runtime", "tmp", "logs", "secrets", "pi", "forge",
+                 "roborev", "kata", "agentsview", "rtk"):
+        private_dir(STATE / name)
+    if without_dev_tools:
+        json_write(STATE / DEV_TOOLS_REMOVED_MARKER, {"removed_by": "setup --without-dev-tools"}, replace=True)
+    elif forge_binary is not None:
+        (STATE / DEV_TOOLS_REMOVED_MARKER).unlink(missing_ok=True)
+    seed_isolated_gitconfig(STATE / "home")
+    verify_pi(config)
+    _reconcile_saved_environment(config_path, saved, config)
+    json_write(config_path, config)
+    _write_daemon_configs(RUNTIME_ROOT / "scripts/pi-local.py")
+    json_write(
+        STATE / "pi/settings.json",
+        {
+            "defaultThinkingLevel": "off",
+            "packages": [str(RUNTIME_ROOT / "superpowers")],
+            "lastChangelogVersion": PI_VERSION,
+            "subagents": default_pi_subagents_settings(),
+        },
+    )
+    _sync_setup_mcp_servers(mcp_path, forge_binary, server, root, reader, selection, mcp_server_name)
     private_write(STATE / "pi/AGENTS.md", CODER_CONTRACT.read_text(), replace=True)
     private_dir(STATE / "pi/extensions")
     install_forge_extension()
@@ -1052,16 +1101,71 @@ def unmanaged_binding_report(paths, managed=()):
     return lines
 
 
+def _prepare_copilot_librarian_target(copilot_config, explicit_mcp_name, default_server_name):
+    if copilot_config is None:
+        return None
+    copilot_path = Path(copilot_config).expanduser().resolve()
+    copilot, servers = _load_mcp_config(copilot_path)
+    existing_entry = next(
+        (old_entry for old_name, old_entry in servers.items() if is_librarian_mcp_entry(old_name, old_entry)),
+        None,
+    )
+    server_name = explicit_mcp_name or next(
+        (old_name for old_name, old_entry in servers.items() if is_librarian_mcp_entry(old_name, old_entry)),
+        default_server_name,
+    )
+    ensure_available_librarian_mcp_name(server_name, servers, copilot_path)
+    return copilot_path, copilot, servers, server_name, existing_entry
+
+
+def _write_copilot_librarian_mcp(target, server, root, reader, selection, audit):
+    if target is None:
+        return
+    copilot_path, copilot, servers, server_name, existing_entry = target
+    entry = servers.get(server_name) or existing_entry
+    entry = dict(entry) if isinstance(entry, dict) else {"type": "local", "tools": COPILOT_TOOLS, "timeout": 60000}
+    entry.update({
+        "command": str(server),
+        "cwd": str(root),
+        "args": librarian_server_args(root, reader, selection, COPILOT_AUDIT_LABEL if audit else None),
+    })
+    for old_name, old_entry in list(servers.items()):
+        if old_name != server_name and is_librarian_mcp_entry(old_name, old_entry):
+            servers.pop(old_name, None)
+    servers[server_name] = entry
+    copilot["mcpServers"] = servers
+    copilot_path.parent.mkdir(parents=True, exist_ok=True)
+    json_write(copilot_path, copilot, replace=True)
+
+
+def _print_librarian_audit_status(root, audit, can_audit, previously_audited, copilot_path):
+    print(f"Librarian MCP provider bound to {root}")
+    audit_dir = root / ".local/audit"
+    if audit:
+        labels = [PI_AUDIT_LABEL] + ([COPILOT_AUDIT_LABEL] if copilot_path is not None else [])
+        print("Audit: enabled for " + ", ".join(f"{label} -> {audit_dir}/{label}-mcp-access.jsonl"
+                                                for label in labels))
+        print("Activation: running clients keep their old binding until restarted; start a new "
+              "Pi/Forge session (or restart Copilot) to pick up the audit flags. Records appear "
+              f"only for calls made after that restart. Summarize with librarian-audit --root {root} report.")
+    elif not can_audit:
+        print("Audit: unavailable; the installed adapter lacks "
+              f"{' and '.join(AUDIT_FLAGS)}. Reinstall it, then rerun with --audit.")
+    else:
+        print("Audit: disabled" + (" (previous audit flags removed)" if previously_audited else "")
+              + "; pass --audit to record every returned payload privately.")
+    for line in unmanaged_binding_report(unmanaged_binding_candidates(),
+                                         managed=[copilot_path] if copilot_path else ()):
+        print(line)
+
+
 def configure_librarian(librarian_root, librarian_executable=None,
                         librarian_reader=None, librarian_selection=None,
                         audit=False, copilot_config=None, librarian_mcp_name=None):
     config = settings()
     explicit_mcp_name = validate_librarian_mcp_name(librarian_mcp_name)
     root = librarian_root.expanduser().resolve()
-    executable = (
-        (root / ".venv/bin/librarian-mcp")
-        if librarian_executable is None else librarian_executable
-    )
+    executable = (root / ".venv/bin/librarian-mcp") if librarian_executable is None else librarian_executable
     selection = librarian_selection
     if selection is None and (root / "config/selection.local.json").is_file():
         selection = root / "config/selection.local.json"
@@ -1073,39 +1177,11 @@ def configure_librarian(librarian_root, librarian_executable=None,
             f"installed {server} lacks {' and '.join(AUDIT_FLAGS)}; reinstall the Librarian MCP "
             f"adapter from a checkout that includes the audit interface (the_librarian#9e3j), "
             "then rerun with --audit. Nothing was changed.")
-    copilot_path = None
-    copilot = None
-    if copilot_config is not None:
-        copilot_path = Path(copilot_config).expanduser().resolve()
-        if copilot_path.exists():
-            copilot = json.loads(private_read(copilot_path))
-            if not isinstance(copilot, dict) or not isinstance(copilot.get("mcpServers", {}), dict):
-                raise RuntimeError(f"invalid saved MCP settings; inspect {copilot_path} first")
-        else:
-            copilot = {}
-        copilot_servers = copilot.setdefault("mcpServers", {})
     mcp_path = STATE / "pi/mcp.json"
-    mcp = json.loads(private_read(mcp_path)) if mcp_path.exists() else {}
-    saved = mcp.get("mcpServers") if mcp else {}
-    if not isinstance(saved, dict):
-        raise RuntimeError(f"invalid saved MCP settings; inspect {mcp_path} first")
-    saved = dict(saved)
+    mcp, saved = _load_mcp_config(mcp_path)
     mcp_server_name = detect_librarian_mcp_name(config, saved, explicit_mcp_name)
     ensure_available_librarian_mcp_name(mcp_server_name, saved, mcp_path)
-    if copilot_path is not None:
-        servers = copilot_servers
-        existing_copilot_entry = next(
-            (old_entry for old_name, old_entry in servers.items() if is_librarian_mcp_entry(old_name, old_entry)),
-            None,
-        )
-        if explicit_mcp_name is not None:
-            copilot_server_name = explicit_mcp_name
-        else:
-            copilot_server_name = next(
-                (old_name for old_name, old_entry in servers.items() if is_librarian_mcp_entry(old_name, old_entry)),
-                mcp_server_name,
-            )
-        ensure_available_librarian_mcp_name(copilot_server_name, servers, copilot_path)
+    copilot_target = _prepare_copilot_librarian_target(copilot_config, explicit_mcp_name, mcp_server_name)
     updated_config = {
         **config,
         "librarian_executable": str(server),
@@ -1139,37 +1215,9 @@ def configure_librarian(librarian_root, librarian_executable=None,
         },
         replace=True,
     )
-    if copilot_path is not None:
-        entry = servers.get(copilot_server_name) or existing_copilot_entry
-        entry = dict(entry) if isinstance(entry, dict) else {"type": "local", "tools": COPILOT_TOOLS,
-                                                              "timeout": 60000}
-        entry.update({"command": str(server), "cwd": str(root),
-                      "args": librarian_server_args(root, reader, selection,
-                                                    COPILOT_AUDIT_LABEL if audit else None)})
-        for old_name, old_entry in list(servers.items()):
-            if old_name != copilot_server_name and is_librarian_mcp_entry(old_name, old_entry):
-                servers.pop(old_name, None)
-        servers[copilot_server_name] = entry
-        copilot_path.parent.mkdir(parents=True, exist_ok=True)
-        json_write(copilot_path, copilot, replace=True)
-    print(f"Librarian MCP provider bound to {root}")
-    audit_dir = root / ".local/audit"
-    if audit:
-        labels = [PI_AUDIT_LABEL] + ([COPILOT_AUDIT_LABEL] if copilot_path is not None else [])
-        print("Audit: enabled for " + ", ".join(f"{label} -> {audit_dir}/{label}-mcp-access.jsonl"
-                                                for label in labels))
-        print("Activation: running clients keep their old binding until restarted; start a new "
-              "Pi/Forge session (or restart Copilot) to pick up the audit flags. Records appear "
-              f"only for calls made after that restart. Summarize with librarian-audit --root {root} report.")
-    elif not can_audit:
-        print("Audit: unavailable; the installed adapter lacks "
-              f"{' and '.join(AUDIT_FLAGS)}. Reinstall it, then rerun with --audit.")
-    else:
-        print("Audit: disabled" + (" (previous audit flags removed)" if previously_audited else "")
-              + "; pass --audit to record every returned payload privately.")
-    for line in unmanaged_binding_report(unmanaged_binding_candidates(),
-                                         managed=[copilot_path] if copilot_path else ()):
-        print(line)
+    _write_copilot_librarian_mcp(copilot_target, server, root, reader, selection, audit)
+    copilot_path = copilot_target[0] if copilot_target is not None else None
+    _print_librarian_audit_status(root, audit, can_audit, previously_audited, copilot_path)
 
 
 def validate_key(key):
@@ -1301,19 +1349,14 @@ def advertised_model_limits(entry):
 def fetch_usai_catalog(base_url, key):
     """Return ``{"models": sorted IDs, "model_limits": {id: advertised limits}}``; never logs the key or body."""
     base_url = validate_base_url(base_url)
-
-    class NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, request, file_pointer, code, message, headers, new_url):
-            return None
-
     request = urllib.request.Request(
         base_url + "/models",
         headers={"Authorization": "Bearer " + key, "Accept": "application/json"},
     )
     try:
         with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as response:
-            body = response.read(4 * 1024 * 1024 + 1)
-            if len(body) > 4 * 1024 * 1024:
+            body = response.read(USAI_MAX_CATALOG_BYTES + 1)
+            if len(body) > USAI_MAX_CATALOG_BYTES:
                 raise RuntimeError("USAi model list exceeds the 4 MiB limit; no partial list was saved")
             payload = json.loads(body)
     except urllib.error.HTTPError as error:
@@ -1788,6 +1831,89 @@ def workspace_tmp_environment(shared_tmp, runtime_session_key):
     return {name: str(directory) for name in ("TMPDIR", "TMP", "TEMP")}
 
 
+PI_SAVED_MODEL_ERROR = "the local agent uses the saved USAi model; configure-provider to change it"
+
+
+def _consume_flag_value(args, index, flag):
+    """If ``args[index]`` matches ``--flag`` or ``--flag=val``, return ``(val, next_index)``."""
+    arg = args[index]
+    if arg == flag:
+        if index + 1 >= len(args):
+            raise RuntimeError(PI_SAVED_MODEL_ERROR)
+        return args[index + 1], index + 2
+    prefix = flag + "="
+    if arg.startswith(prefix):
+        return arg[len(prefix):], index + 1
+    return None, index
+
+
+def _parse_pi_launch_args(args):
+    requested_model = None
+    cleaned_args = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--api-key" or arg.startswith("--api-key="):
+            raise RuntimeError(PI_SAVED_MODEL_ERROR)
+        provider_val, next_index = _consume_flag_value(args, index, "--provider")
+        if next_index != index:
+            if provider_val != "usai":
+                raise RuntimeError(PI_SAVED_MODEL_ERROR)
+            index = next_index
+            continue
+        model_val, next_index = _consume_flag_value(args, index, "--model")
+        if next_index != index:
+            candidate = model_val.strip().removeprefix("usai/")
+            if not candidate:
+                raise RuntimeError(PI_SAVED_MODEL_ERROR)
+            requested_model = candidate
+            index = next_index
+            continue
+        cleaned_args.append(arg)
+        index += 1
+    return requested_model, cleaned_args
+
+
+def _resolve_and_sync_pi_model(requested_model):
+    if requested_model is not None and not (STATE / "usai.json").exists():
+        raise RuntimeError(PI_SAVED_MODEL_ERROR)
+    try:
+        usai_cfg = json.loads(private_read(STATE / "usai.json"))
+        default_model = usai_cfg["model"]
+        review_model = usai_cfg.get("review_model")
+        if review_model is not None:
+            validate_paired_models(default_model, review_model)
+        allowed_models = {default_model, ARGON_MODEL}
+        if review_model is not None:
+            allowed_models.add(review_model)
+        if requested_model is not None and requested_model not in allowed_models:
+            raise RuntimeError(PI_SAVED_MODEL_ERROR)
+        model = requested_model or default_model
+        models = json.loads(private_read(STATE / "pi/models.json"))
+        provider = models.get("providers", {}).get("usai", {})
+        entry = next((item for item in provider.get("models", []) if item.get("id") == model), None)
+        if entry is None:
+            raise RuntimeError(
+                "saved USAi model is missing from pi/models.json; restore its verified model "
+                "entry or explicitly configure-provider before launching; no custom-model fallback"
+            )
+        load_usai_key()  # fail early; the key itself is never placed in the Pi environment
+        dirty = False
+        if provider.get("apiKey") != usai_key_command():
+            # Older installs used a ${USAI_API_KEY} placeholder that needed the key in Pi's environment.
+            provider["apiKey"] = usai_key_command()
+            dirty = True
+        limits = launch_model_limits(model, os.environ)
+        if limits and any(entry.get(name) != value for name, value in limits.items()):
+            entry.update(limits)
+            dirty = True
+        if dirty:
+            json_write(STATE / "pi/models.json", models, replace=True)
+        return model
+    except FileNotFoundError as error:
+        raise RuntimeError("USAi is not ready: run configure-provider and set-key; no provider fallback") from error
+
+
 def pi_launch(args):
     config = settings()
     seed_isolated_gitconfig(STATE / "home")
@@ -1805,81 +1931,8 @@ def pi_launch(args):
         env["KATA_REF"] = kata_ref
     if args and (args[0] in PI_PASSTHROUGH_SUBCOMMANDS or args == ["--version"] or args == ["--help"]):
         return [executable, *args], env
-    requested_model = None
-    cleaned_args = []
-    index = 0
-    while index < len(args):
-        arg = args[index]
-        if arg == "--api-key" or arg.startswith("--api-key="):
-            raise RuntimeError("the local agent uses the saved USAi model; configure-provider to change it")
-        if arg == "--provider":
-            if index + 1 >= len(args) or args[index + 1] != "usai":
-                raise RuntimeError("the local agent uses the saved USAi model; configure-provider to change it")
-            index += 2
-            continue
-        if arg.startswith("--provider="):
-            if arg.split("=", 1)[1] != "usai":
-                raise RuntimeError("the local agent uses the saved USAi model; configure-provider to change it")
-            index += 1
-            continue
-        if arg == "--model":
-            if index + 1 >= len(args):
-                raise RuntimeError("the local agent uses the saved USAi model; configure-provider to change it")
-            candidate = args[index + 1].strip()
-            if candidate.startswith("usai/"):
-                candidate = candidate[len("usai/"):]
-            if not candidate:
-                raise RuntimeError("the local agent uses the saved USAi model; configure-provider to change it")
-            requested_model = candidate
-            index += 2
-            continue
-        if arg.startswith("--model="):
-            candidate = arg.split("=", 1)[1].strip()
-            if candidate.startswith("usai/"):
-                candidate = candidate[len("usai/"):]
-            if not candidate:
-                raise RuntimeError("the local agent uses the saved USAi model; configure-provider to change it")
-            requested_model = candidate
-            index += 1
-            continue
-        cleaned_args.append(arg)
-        index += 1
-    if requested_model is not None and not (STATE / "usai.json").exists():
-        raise RuntimeError("the local agent uses the saved USAi model; configure-provider to change it")
-    try:
-        usai_cfg = json.loads(private_read(STATE / "usai.json"))
-        default_model = usai_cfg["model"]
-        review_model = usai_cfg.get("review_model")
-        if review_model is not None:
-            validate_paired_models(default_model, review_model)
-        allowed_models = {default_model, ARGON_MODEL}
-        if review_model is not None:
-            allowed_models.add(review_model)
-        if requested_model is not None and requested_model not in allowed_models:
-            raise RuntimeError("the local agent uses the saved USAi model; configure-provider to change it")
-        model = requested_model or default_model
-        models = json.loads(private_read(STATE / "pi/models.json"))
-        provider = models.get("providers", {}).get("usai", {})
-        if not any(entry.get("id") == model for entry in provider.get("models", [])):
-            raise RuntimeError(
-                "saved USAi model is missing from pi/models.json; restore its verified model "
-                "entry or explicitly configure-provider before launching; no custom-model fallback"
-            )
-        load_usai_key()  # fail early; the key itself is never placed in the Pi environment
-        dirty = False
-        if provider.get("apiKey") != usai_key_command():
-            # Older installs used a ${USAI_API_KEY} placeholder that needed the key in Pi's environment.
-            provider["apiKey"] = usai_key_command()
-            dirty = True
-        limits = launch_model_limits(model, os.environ)
-        entry = next(entry for entry in provider["models"] if entry.get("id") == model)
-        if limits and any(entry.get(name) != value for name, value in limits.items()):
-            entry.update(limits)
-            dirty = True
-        if dirty:
-            json_write(STATE / "pi/models.json", models, replace=True)
-    except FileNotFoundError as error:
-        raise RuntimeError("USAi is not ready: run configure-provider and set-key; no provider fallback") from error
+    requested_model, cleaned_args = _parse_pi_launch_args(args)
+    model = _resolve_and_sync_pi_model(requested_model)
     if env.get(FORGE_TARGET_KEY_ENV) == JIRA_INTAKE_TARGET:
         env["KATA_AUTHOR"] = JIRA_INTAKE_TARGET
         env["JIRA_COLLECTOR_BUCKET"] = str((STATE / "forge/jira-collector-bucket").resolve())
@@ -3155,7 +3208,7 @@ def verify_handoff(workspace_id, commit=None):
         sha = git("rev-parse", commit or "HEAD")
         job = next((job for job in roborev_jobs(branch=workspace["git_head_ref"], status="done",
                                                 exclude_job_type="fix")
-                    if job["git_ref"].split("..")[-1] == sha and job["status"] == "done"
+                    if roborev_job_head(job) == sha and job["status"] == "done"
                     and job.get("job_type") != "fix"
                     and Path(job["worktree_path"]).resolve() == facts["worktree"]), None)
         if job is None:
@@ -3193,13 +3246,98 @@ def verify_handoff(workspace_id, commit=None):
     return failures
 
 
+def _planned_supervised_services(config, external):
+    agentsview = (
+        "agentsview", RUNTIME_ROOT / "agentsview/agentsview", agentsview_command()[1:],
+        loopback(AGENTSVIEW_PORT, "/api/ping"),
+    )
+    services = [agentsview]
+    if dev_tools_installed(config):
+        validate_roborev_config()
+        validate_kata_config()
+        forge = forge_command(config)
+        roborev = roborev_command()
+        services = [
+            ("roborev", Path(roborev[0]), roborev[1:], loopback(ROBOREV_PORT, "/api/status")),
+            ("kata", RUNTIME_ROOT / "kata/kata", kata_command()[1:], f"{KATA_URL}/api/v1/health"),
+            agentsview,
+            ("forge", Path(forge[0]), forge[1:], loopback(FORGE_PORT, "/healthz")),
+        ]
+    return [service for service in services if service[0] not in external]
+
+
+def _assert_service_healthy(name, process, health):
+    with HTTP.open(health, timeout=2) as response:
+        payload = json.load(response)
+    if not payload.get("version"):
+        raise RuntimeError(f"{name} health response has no version")
+    if name in ("kata", "agentsview") and payload.get("ok") is not True:
+        raise RuntimeError(f"{name} did not report a healthy API")
+    if name == "forge" and payload.get("status") != "ok":
+        raise RuntimeError("Forge did not report a healthy API")
+    if name == "agentsview" and (payload.get("pid") != process.pid or payload.get("healthy") is not True):
+        raise RuntimeError("AgentsView answered from another process or is unhealthy")
+
+
+def _spawn_supervised_service(name, binary, args):
+    if not binary.is_file():
+        raise RuntimeError(f"missing {name} binary: {binary}")
+    log_path = STATE / "logs" / f"{name}.log"
+    private_write(log_path, "")
+    env = agentsview_environment() if name == "agentsview" else base_environment()
+    if name == "kata":
+        env.update(kata_environment())
+    with open(log_path, "a") as log:
+        process = subprocess.Popen(
+            [str(binary), *args],
+            cwd=STATE / "home",
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+    return process, log_path
+
+
+def _await_service_ready(name, process, health, log_path, timeout=30):
+    deadline = time.monotonic() + timeout
+    while True:
+        if process.poll() is not None:
+            raise RuntimeError(f"{name} exited {process.returncode}; inspect {log_path}")
+        try:
+            _assert_service_healthy(name, process, health)
+            return
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"{name} readiness timed out; inspect {log_path}")
+            time.sleep(0.2)
+
+
+def _shutdown_supervised_services(children, saved_supervisor, owned_ports, lock_fd):
+    failures = []
+    for name, process in reversed(children):
+        if stop_process(process):
+            failures.append(f"{name} required SIGKILL")
+        print(f"{name} stopped", flush=True)
+    if children or saved_supervisor:
+        try:
+            check_ports(owned_ports)
+        except OSError:
+            failures.append("a documented listener port is still occupied")
+        json_write(STATE / "runtime/shutdown.json", {"ok": not failures, "errors": failures}, replace=True)
+        (STATE / "runtime/supervisor.json").unlink(missing_ok=True)
+    os.close(lock_fd)
+    if failures:
+        raise RuntimeError("; ".join(failures))
+
+
 def serve():
     config = settings()
     verify_pi(config)
-    lock_fd = os.open(STATE / "runtime/owner.lock",
-                      os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    lock_fd = os.open(STATE / "runtime/owner.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     children = []
     saved_supervisor = False
+    owned_ports = ()
     try:
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -3208,65 +3346,19 @@ def serve():
         external = managed_services()
         owned_ports = supervised_ports(external)
         check_ports(owned_ports)
-        agentsview = ("agentsview", RUNTIME_ROOT / "agentsview/agentsview", agentsview_command()[1:],
-                      loopback(AGENTSVIEW_PORT, "/api/ping"))
-        services = [agentsview]
-        if dev_tools_installed(config):
-            validate_roborev_config()
-            validate_kata_config()
-            forge = forge_command(config)
-            roborev = roborev_command()
-            services = [
-                ("roborev", Path(roborev[0]), roborev[1:],
-                 loopback(ROBOREV_PORT, "/api/status")),
-                ("kata", RUNTIME_ROOT / "kata/kata", kata_command()[1:],
-                 f"{KATA_URL}/api/v1/health"),
-                agentsview,
-                ("forge", Path(forge[0]), forge[1:], loopback(FORGE_PORT, "/healthz")),
-            ]
-        services = [service for service in services if service[0] not in external]
+        services = _planned_supervised_services(config, external)
         for name, service in external.items():
             print(f"{name} retained under {service['unit']} (PID {service['pid']})", flush=True)
+
         def interrupted(signum, _frame):
             raise SystemExit(128 + signum)
 
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, interrupted)
         for name, binary, args, health in services:
-            if not binary.is_file():
-                raise RuntimeError(f"missing {name} binary: {binary}")
-            log_path = STATE / "logs" / f"{name}.log"
-            private_write(log_path, "")
-            env = agentsview_environment() if name == "agentsview" else base_environment()
-            if name == "kata":
-                env.update(kata_environment())
-            with open(log_path, "a") as log:
-                process = subprocess.Popen([str(binary), *args], cwd=STATE / "home",
-                                           env=env,
-                                           stdin=subprocess.DEVNULL,
-                                           stdout=log, stderr=subprocess.STDOUT)
+            process, log_path = _spawn_supervised_service(name, binary, args)
             children.append((name, process))
-            deadline = time.monotonic() + 30
-            while True:
-                if process.poll() is not None:
-                    raise RuntimeError(f"{name} exited {process.returncode}; inspect {log_path}")
-                try:
-                    with HTTP.open(health, timeout=2) as response:
-                        payload = json.load(response)
-                    if not payload.get("version"):
-                        raise RuntimeError(f"{name} health response has no version")
-                    if name in ("kata", "agentsview") and payload.get("ok") is not True:
-                        raise RuntimeError(f"{name} did not report a healthy API")
-                    if name == "forge" and payload.get("status") != "ok":
-                        raise RuntimeError("Forge did not report a healthy API")
-                    if name == "agentsview" and (
-                            payload.get("pid") != process.pid or payload.get("healthy") is not True):
-                        raise RuntimeError("AgentsView answered from another process or is unhealthy")
-                    break
-                except (urllib.error.URLError, TimeoutError, ConnectionError):
-                    if time.monotonic() >= deadline:
-                        raise RuntimeError(f"{name} readiness timed out; inspect {log_path}")
-                    time.sleep(0.2)
+            _await_service_ready(name, process, health, log_path)
             print(f"{name} ready (PID {process.pid})", flush=True)
         saved = {"pid": os.getpid(), "start_time": process_identity(os.getpid()),
                  "children": {name: process.pid for name, process in children},
@@ -3282,22 +3374,7 @@ def serve():
                     raise RuntimeError(f"{name} exited {process.returncode}; stopping owned services")
             time.sleep(0.5)
     finally:
-        failures = []
-        for name, process in reversed(children):
-            if stop_process(process):
-                failures.append(f"{name} required SIGKILL")
-            print(f"{name} stopped", flush=True)
-        if children or saved_supervisor:
-            try:
-                check_ports(owned_ports)
-            except OSError:
-                failures.append("a documented listener port is still occupied")
-            json_write(STATE / "runtime/shutdown.json", {"ok": not failures, "errors": failures},
-                       replace=True)
-            (STATE / "runtime/supervisor.json").unlink(missing_ok=True)
-        os.close(lock_fd)
-        if failures:
-            raise RuntimeError("; ".join(failures))
+        _shutdown_supervised_services(children, saved_supervisor, owned_ports, lock_fd)
 
 
 def stop():

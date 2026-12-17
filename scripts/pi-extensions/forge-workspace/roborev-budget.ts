@@ -147,3 +147,93 @@ export function createBudgetStore() {
 		},
 	};
 }
+
+export type BudgetStore = ReturnType<typeof createBudgetStore>;
+
+export async function guardReviewBudget(
+	budgets: BudgetStore,
+	command: string,
+	ctx: any,
+): Promise<{ block: true; reason: string } | undefined> {
+	const kinds = roborevInvocations(command);
+	const wide = kinds.filter((kind) => kind === "branch").length;
+	const loops = kinds.filter((kind) => kind === "loop").length;
+	if (wide + loops === 0) {
+		return undefined;
+	}
+	const budget = budgets.read(ctx.cwd);
+	if (loops === 0 && budget.branchReviews + wide <= 1) {
+		budgets.write(ctx.cwd, (state) => {
+			state.branchReviews += wide;
+		});
+		return undefined;
+	}
+	const detail = loops
+		? "`roborev refine` and unscoped `roborev fix` loop over the whole branch"
+		: "the one full-branch review for this branch is spent";
+	if (ctx.hasUI && (await ctx.ui.confirm("Another roborev review pass? Possible review loop; human approval required", command))) {
+		budgets.write(ctx.cwd, (state) => {
+			state.branchReviews += wide;
+			state.escalation = "";
+		});
+		return undefined;
+	}
+	budgets.write(ctx.cwd, (state) => {
+		state.escalation = state.escalation || "A further full-branch review or review loop was blocked.";
+	});
+	return {
+		block: true,
+		reason: `roborev review budget: ${detail}. Stop and assess whether you are in a review loop and need a human. Verify fixes against the original findings only (\`roborev respond <job>\` dispositions plus targeted tests, or \`roborev review <sha>\` of the fix commit), summarize open findings, and hand off by PR comment, Forge or Kata. A human can approve another pass in the Pi UI.`,
+	};
+}
+
+// Record the first review's findings; screen fix-commit reviews against them.
+// Output is processed even when bash reports a nonzero exit, because a
+// completed failing review exits 1.
+export function screenReviewResult(budgets: BudgetStore, command: string, text: string, cwd: string): string | null {
+	const kinds = roborevInvocations(command);
+	const wide = kinds.includes("branch");
+	const narrow = kinds.includes("narrow") && !wide;
+	const enqueued = Number(text.match(/Enqueued job (\d+)/)?.[1] ?? 0);
+	let budget = budgets.read(cwd);
+	if (enqueued && budget.branchReviews >= 1) {
+		budget = budgets.write(cwd, (state) => {
+			if (wide && !state.branchJob) state.branchJob = enqueued;
+			else if (narrow && !state.fixJobs.includes(enqueued)) state.fixJobs.push(enqueued);
+		});
+	}
+	if (!isReviewText(text) || budget.branchReviews < 1) {
+		return null;
+	}
+	const shown = showJobId(command);
+	const found = parseReviewFindings(text).filter(actionable);
+	const isFixReview = narrow || (shown > 0 && budget.fixJobs.includes(shown));
+	if (!budget.originalsRecorded && !isFixReview && (wide || shown > 0)) {
+		budgets.write(cwd, (state) => {
+			state.originalsRecorded = true;
+			state.originals = found;
+		});
+		return null;
+	}
+	const fixShown = shown > 0 ? budget.fixJobs.includes(shown) : true;
+	if (!budget.originalsRecorded || !isFixReview || !fixShown || found.length === 0) {
+		return null;
+	}
+	const recurring = found.filter((item) => budget.originals.some((original) => sameFinding(item, original)));
+	const outside = found.filter((item) => !recurring.includes(item));
+	const lines = ["", "## Pi review-loop guard"];
+	if (outside.length) {
+		lines.push(
+			`${outside.length} medium-or-higher finding(s) on this fix commit are outside the original findings (${outside.map((item) => item.path || "unknown location").join(", ")}). Do not action them: record them with \`roborev respond <job>\` and hand them to the owner.`,
+		);
+	}
+	if (recurring.length) {
+		lines.push(`${recurring.length} finding(s) are recurring from the original review (${recurring.map((item) => item.path).join(", ")}): the fix did not resolve them.`);
+	}
+	lines.push(REVIEW_LOOP_PROMPT);
+	budgets.write(cwd, (state) => {
+		state.ownerFindings.push(...outside);
+		state.escalation = recurring.length ? "A finding recurred on a fix commit." : "A fix-commit review raised new findings.";
+	});
+	return lines.join("\n");
+}

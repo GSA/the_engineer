@@ -464,8 +464,7 @@ def load_collector_bucket(bucket_dir, *, key=None, receipt_id=None):
 
 def ensure_private(directory):
     """Refuse a destination that Git would track; restricted text stays private."""
-    if private_io.git_would_track(directory):
-        raise IntakeError(f"{directory} is inside a Git checkout and not ignored by Git")
+    private_io.require_untracked(directory, IntakeError)
 
 
 def _toml_str(value):
@@ -679,6 +678,46 @@ def _resolve_intake_path(raw_path):
     return path
 
 
+def _diff_comments(old_ticket, new_ticket):
+    old_comments = {(c.get("id") or f"idx-{i}"): c for i, c in enumerate(old_ticket.get("comments") or [])}
+    new_comments = {(c.get("id") or f"idx-{i}"): c for i, c in enumerate(new_ticket.get("comments") or [])}
+    added = [new_comments[cid] for cid in new_comments if cid not in old_comments]
+    removed = [old_comments[cid] for cid in old_comments if cid not in new_comments]
+    modified = [
+        {"before": old_comments[cid], "after": new_comments[cid]}
+        for cid in new_comments
+        if cid in old_comments and old_comments[cid] != new_comments[cid]
+    ]
+    return added, modified, removed
+
+
+def _diff_attachments(old_prov, new_receipt):
+    old_att = [(a.get("attachment_id"), a.get("filename"), a.get("sha256")) for a in (old_prov.get("attachments") or [])]
+    new_att = [(a.get("attachment_id"), a.get("filename"), a.get("sha256")) for a in (new_receipt.get("attachments") or [])]
+    if old_att == new_att:
+        return False, []
+    old_set, new_set = set(old_att), set(new_att)
+    changes = [
+        {"change": "added_or_updated", "attachment_id": att_id, "filename": fname, "sha256": digest}
+        for att_id, fname, digest in sorted(new_set - old_set)
+    ]
+    changes += [
+        {"change": "removed_or_replaced", "attachment_id": att_id, "filename": fname, "sha256": digest}
+        for att_id, fname, digest in sorted(old_set - new_set)
+    ]
+    return True, changes
+
+
+def _handling_changed(old_handling, new_handling):
+    if not (old_handling or new_handling):
+        return False
+    return (
+        old_handling.get("cui") != new_handling.get("cui")
+        or sorted(old_handling.get("markings") or []) != sorted(new_handling.get("markings") or [])
+        or old_handling.get("source_scope") != new_handling.get("source_scope")
+    )
+
+
 def diff_ticket_revisions(old_source, new_ticket, new_receipt, new_sha256):
     """Compare retained source against a newer Collector receipt and determine re-approval need."""
     old_ticket = old_source["ticket"]
@@ -693,58 +732,25 @@ def diff_ticket_revisions(old_source, new_ticket, new_receipt, new_sha256):
             changed_fields.append(field)
             field_diffs[field] = {"before": old_val, "after": new_val}
 
-    old_comments = {
-        (c.get("id") or f"idx-{i}"): c for i, c in enumerate(old_ticket.get("comments") or [])
-    }
-    new_comments = {
-        (c.get("id") or f"idx-{i}"): c for i, c in enumerate(new_ticket.get("comments") or [])
-    }
-    added_comments = [new_comments[cid] for cid in new_comments if cid not in old_comments]
-    removed_comments = [old_comments[cid] for cid in old_comments if cid not in new_comments]
-    modified_comments = [
-        {"before": old_comments[cid], "after": new_comments[cid]}
-        for cid in new_comments
-        if cid in old_comments and old_comments[cid] != new_comments[cid]
-    ]
+    added_comments, modified_comments, removed_comments = _diff_comments(old_ticket, new_ticket)
     if added_comments or removed_comments or modified_comments:
         changed_fields.append("comments")
 
-    old_att = [
-        (a.get("attachment_id"), a.get("filename"), a.get("sha256"))
-        for a in (old_prov.get("attachments") or [])
-    ]
-    new_att = [
-        (a.get("attachment_id"), a.get("filename"), a.get("sha256"))
-        for a in (new_receipt.get("attachments") or [])
-    ]
-    attachments_changed = []
-    if old_att != new_att:
+    att_changed, attachments_changed = _diff_attachments(old_prov, new_receipt)
+    if att_changed:
         changed_fields.append("attachments")
-        old_set = set(old_att)
-        new_set = set(new_att)
-        for att_id, fname, digest in sorted(new_set - old_set):
-            attachments_changed.append({"change": "added_or_updated", "attachment_id": att_id, "filename": fname, "sha256": digest})
-        for att_id, fname, digest in sorted(old_set - new_set):
-            attachments_changed.append({"change": "removed_or_replaced", "attachment_id": att_id, "filename": fname, "sha256": digest})
 
     old_handling = old_prov.get("handling") or {}
     new_handling = new_receipt.get("handling") or {}
-    if (
-        old_handling.get("cui") != new_handling.get("cui")
-        or sorted(old_handling.get("markings") or []) != sorted(new_handling.get("markings") or [])
-        or old_handling.get("source_scope") != new_handling.get("source_scope")
-    ):
-        if old_handling or new_handling:
-            changed_fields.append("handling")
-            field_diffs["handling"] = {"before": old_handling, "after": new_handling}
+    if _handling_changed(old_handling, new_handling):
+        changed_fields.append("handling")
+        field_diffs["handling"] = {"before": old_handling, "after": new_handling}
 
-    metadata_changes = []
-    for meta_field in ("updated", "assignee", "reporter"):
-        if old_ticket.get(meta_field) != new_ticket.get(meta_field):
-            metadata_changes.append(meta_field)
-
+    metadata_changes = [
+        meta_field for meta_field in ("updated", "assignee", "reporter")
+        if old_ticket.get(meta_field) != new_ticket.get(meta_field)
+    ]
     new_upstream_version = new_receipt["origin"].get("upstream_version") or new_ticket.get("updated") or None
-    needs_reapproval = bool(changed_fields)
     return {
         "key": new_ticket["key"],
         "previous_receipt_id": old_prov.get("collector_receipt_id"),
@@ -763,7 +769,7 @@ def diff_ticket_revisions(old_source, new_ticket, new_receipt, new_sha256):
         "modified_comments_detail": modified_comments,
         "removed_comments_detail": removed_comments,
         "attachments_changed": attachments_changed,
-        "needs_reapproval": needs_reapproval,
+        "needs_reapproval": bool(changed_fields),
         "refreshed_at": _utc_now(),
     }
 
@@ -964,61 +970,77 @@ def _approved(entry):
     return [f"missing {field}" for field in ("approved_by", "approved_at") if not str(entry.get(field, "")).strip()]
 
 
-def load_intake(path):
-    """Return (intake, source, problems) for an intake.toml."""
-    path = _resolve_intake_path(path)
-    intake = tomllib.loads(path.read_text())
-    source = json.loads((path.parent / "source.json").read_text())
+def _verify_intake_provenance(intake_dir, ticket, source):
     problems = []
-    ticket = intake.get("ticket", {})
     if ticket.get("key") != source["ticket"]["key"]:
         problems.append("ticket.key does not match source.json")
-
     prov = source.get("provenance", {})
-    if prov.get("collector_receipt_id") or (path.parent / "collector-receipt.json").exists():
-        ticket_path = path.parent / "ticket.json"
-        receipt_path = path.parent / "collector-receipt.json"
-        if not ticket_path.is_file() or not receipt_path.is_file():
-            problems.append("retained ticket.json or collector-receipt.json is missing")
-        else:
-            ticket_bytes = ticket_path.read_bytes()
-            receipt_bytes = receipt_path.read_bytes()
-            ticket_digest = sha256(ticket_bytes)
-            receipt_digest = sha256(receipt_bytes)
-            try:
-                receipt_obj = json.loads(receipt_bytes)
-                norm_ref = validate_collector_receipt(receipt_obj)
-                _verify_bytes_against_ref(ticket_bytes, norm_ref, "ticket.json")
-            except (IntakeError, json.JSONDecodeError) as exc:
-                problems.append(f"collector receipt verification failed: {exc}")
-            if ticket_digest != prov.get("sha256") or receipt_digest != prov.get("receipt_sha256"):
-                problems.append("ticket.json or collector-receipt.json no longer matches its recorded sha256")
-            if not _intake_matches_provenance(ticket, prov):
-                if (source.get("refresh") or {}).get("needs_reapproval"):
-                    problems.append(
-                        f"ticket was refreshed to receipt {prov.get('collector_receipt_id')} "
-                        f"(upstream_version {prov.get('upstream_version')}); "
-                        "intake.toml needs re-approval after reviewing refresh-diff.md"
-                    )
-                else:
-                    problems.append("intake.toml [ticket] provenance does not match source.json (re-approval required)")
-    else:
-        xml_digest = sha256((path.parent / "source.xml").read_bytes())
+    if not (prov.get("collector_receipt_id") or (intake_dir / "collector-receipt.json").exists()):
+        xml_digest = sha256((intake_dir / "source.xml").read_bytes())
         if xml_digest != prov.get("sha256") or ticket.get("source_sha256") != xml_digest:
             problems.append("source.xml no longer matches its recorded sha256")
+        return problems
 
-    refinements = {}
-    for entry in intake.get("refinement", []):
-        rid = entry.get("id", "?")
-        problems += [f"{rid}: {p}" for p in _approved(entry)]
-        if not entry.get("text"):
-            problems.append(f"{rid}: missing text")
-        refinements[rid] = entry
-    for entry in intake.get("question", []):
-        if entry.get("blocking") and not str(entry.get("resolution", "")).strip():
-            problems.append(f"{entry.get('id', '?')}: blocking question is unresolved")
+    ticket_path = intake_dir / "ticket.json"
+    receipt_path = intake_dir / "collector-receipt.json"
+    if not ticket_path.is_file() or not receipt_path.is_file():
+        problems.append("retained ticket.json or collector-receipt.json is missing")
+        return problems
+    ticket_bytes = ticket_path.read_bytes()
+    receipt_bytes = receipt_path.read_bytes()
+    try:
+        norm_ref = validate_collector_receipt(json.loads(receipt_bytes))
+        _verify_bytes_against_ref(ticket_bytes, norm_ref, "ticket.json")
+    except (IntakeError, json.JSONDecodeError) as exc:
+        problems.append(f"collector receipt verification failed: {exc}")
+    if sha256(ticket_bytes) != prov.get("sha256") or sha256(receipt_bytes) != prov.get("receipt_sha256"):
+        problems.append("ticket.json or collector-receipt.json no longer matches its recorded sha256")
+    if not _intake_matches_provenance(ticket, prov):
+        if (source.get("refresh") or {}).get("needs_reapproval"):
+            problems.append(
+                f"ticket was refreshed to receipt {prov.get('collector_receipt_id')} "
+                f"(upstream_version {prov.get('upstream_version')}); "
+                "intake.toml needs re-approval after reviewing refresh-diff.md"
+            )
+        else:
+            problems.append("intake.toml [ticket] provenance does not match source.json (re-approval required)")
+    return problems
 
-    tasks = intake.get("task", [])
+
+def _validate_single_task(task, ids, refinements):
+    problems = []
+    tid = task.get("id", "?")
+    for field in ("project", "title", "outcome"):
+        if not str(task.get(field, "")).strip():
+            problems.append(f"{tid}: missing {field}")
+    acceptance = task.get("acceptance")
+    if not (
+        isinstance(acceptance, list)
+        and acceptance
+        and all(isinstance(item, str) and item.strip() for item in acceptance)
+    ):
+        problems.append(f"{tid}: acceptance must be a nonempty list of nonempty strings")
+    if "generated_by" in task:
+        if not isinstance(task["generated_by"], str) or not task["generated_by"].strip():
+            problems.append(f"{tid}: generated_by must name the generating agent")
+        if "approved_by" in task or "approved_at" in task:
+            problems.append(f"{tid}: use generated_by or manual approval, not both")
+    else:
+        problems += [f"{tid}: {p}" for p in _approved(task)]
+    adopt = task.get("adopt")
+    if adopt is not None and not re.fullmatch(rf"{re.escape(str(task.get('project', '')))}#\w+", str(adopt)):
+        problems.append(f"{tid}: adopt must be {task.get('project', '?')}#<short id>")
+    for dep in task.get("depends_on", []):
+        if dep not in ids:
+            problems.append(f"{tid}: unknown dependency {dep}")
+    for ref in task.get("refinements", []):
+        if ref not in refinements:
+            problems.append(f"{tid}: {ref} is not an approved refinement")
+    return problems
+
+
+def _validate_intake_tasks(tasks, refinements):
+    problems = []
     if not tasks:
         problems.append("no tasks: record the decomposition in intake.toml")
     ids = [task.get("id") for task in tasks]
@@ -1032,38 +1054,34 @@ def load_intake(path):
         ids_valid = False
         problems.append("task ids must be unique")
     for task in tasks:
-        tid = task.get("id", "?")
-        for field in ("project", "title", "outcome"):
-            if not str(task.get(field, "")).strip():
-                problems.append(f"{tid}: missing {field}")
-        acceptance = task.get("acceptance")
-        if not (
-            isinstance(acceptance, list)
-            and acceptance
-            and all(isinstance(item, str) and item.strip() for item in acceptance)
-        ):
-            problems.append(f"{tid}: acceptance must be a nonempty list of nonempty strings")
-        if "generated_by" in task:
-            if not isinstance(task["generated_by"], str) or not task["generated_by"].strip():
-                problems.append(f"{tid}: generated_by must name the generating agent")
-            if "approved_by" in task or "approved_at" in task:
-                problems.append(f"{tid}: use generated_by or manual approval, not both")
-        else:
-            problems += [f"{tid}: {p}" for p in _approved(task)]
-        adopt = task.get("adopt")
-        if adopt is not None and not re.fullmatch(rf"{re.escape(str(task.get('project', '')))}#\w+", str(adopt)):
-            problems.append(f"{tid}: adopt must be {task.get('project', '?')}#<short id>")
-        for dep in task.get("depends_on", []):
-            if dep not in ids:
-                problems.append(f"{tid}: unknown dependency {dep}")
-        for ref in task.get("refinements", []):
-            if ref not in refinements:
-                problems.append(f"{tid}: {ref} is not an approved refinement")
+        problems += _validate_single_task(task, ids, refinements)
     if ids_valid and tasks and not any("unknown dependency" in p for p in problems):
         try:
             ordered(tasks)
         except IntakeError as exc:
             problems.append(str(exc))
+    return problems
+
+
+def load_intake(path):
+    """Return (intake, source, problems) for an intake.toml."""
+    path = _resolve_intake_path(path)
+    intake = tomllib.loads(path.read_text())
+    source = json.loads((path.parent / "source.json").read_text())
+    problems = _verify_intake_provenance(path.parent, intake.get("ticket", {}), source)
+
+    refinements = {}
+    for entry in intake.get("refinement", []):
+        rid = entry.get("id", "?")
+        problems += [f"{rid}: {p}" for p in _approved(entry)]
+        if not entry.get("text"):
+            problems.append(f"{rid}: missing text")
+        refinements[rid] = entry
+    for entry in intake.get("question", []):
+        if entry.get("blocking") and not str(entry.get("resolution", "")).strip():
+            problems.append(f"{entry.get('id', '?')}: blocking question is unresolved")
+
+    problems += _validate_intake_tasks(intake.get("task", []), refinements)
     return intake, source, problems
 
 

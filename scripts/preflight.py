@@ -21,7 +21,7 @@ from script_loader import load_script
 
 HERE = Path(__file__).resolve().parent
 SCHEMA = "engineer.preflight/v1"
-PROTECTED_BRANCHES = ("main", "master")
+PROTECTED_BRANCHES = local_env.PROTECTED_BRANCHES
 BASE_FALLBACKS = ("origin/main", "main")
 BUDGET_FILE = "forge-roborev-budget.json"
 COMMAND_TIMEOUT = 30
@@ -197,7 +197,7 @@ def check_evidence(repo, base, task, ref):
 
 # Job types that review a commit or range; fix, task, insights and classifier
 # jobs produce no review of the branch.
-REVIEW_JOB_TYPES = ("review", "range")
+REVIEW_JOB_TYPES = local_env.ROBOREV_REVIEW_JOB_TYPES
 
 
 def covering_jobs(jobs, head):
@@ -205,7 +205,7 @@ def covering_jobs(jobs, head):
     done = [job for job in reviews if job.get("status") == "done"]
 
     def ends_at_head(job):
-        end = str(job.get("git_ref", "")).split("..")[-1]
+        end = local_env.roborev_job_head(job)
         return len(end) >= 7 and head.startswith(end) or end == head
 
     return reviews, [job for job in done if ends_at_head(job)], [

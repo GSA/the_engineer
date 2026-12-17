@@ -54,8 +54,8 @@ def reduction_percent(raw, compressed):
     return 0.0 if raw == 0 else round(100.0 * (raw - compressed) / raw, 1)
 
 
-def retained_facts(output, facts):
-    return [fact for fact in facts if fact in output]
+def missing_facts(output, facts):
+    return [fact for fact in facts if fact not in output]
 
 
 # ---- fixture ----------------------------------------------------------------
@@ -221,6 +221,22 @@ def measure(command, cwd, env, runs):
     return outputs[-1], codes, statistics.median(times), sizes
 
 
+def _record_outcome(result, status, exit_code, output, elapsed_ms, raw_len, exit_preserved, facts):
+    missing = missing_facts(output.decode("utf-8", "replace"), facts)
+    result.update(
+        status=status,
+        rtk_exit=exit_code,
+        rtk_bytes=len(output),
+        rtk_tokens=estimate_tokens(len(output)),
+        rtk_ms=round(elapsed_ms, 1),
+        reduction_pct=0.0 if status == "pass-through" else reduction_percent(raw_len, len(output)),
+        exit_preserved=exit_preserved,
+        facts_retained=not missing,
+        missing_facts=missing,
+    )
+    return result
+
+
 def evaluate_case(case, rtk, repo, env, runs):
     missing = [tool for tool in case.needs if not shutil.which(tool, path=env["PATH"])]
     result = {"name": case.name, "command": case.command}
@@ -237,23 +253,18 @@ def evaluate_case(case, rtk, repo, env, runs):
     expected_exit = case.expect_exit is None or raw_code == case.expect_exit
     if rewritten is None:
         # Unfiltered commands run as written; the fixture must still behave.
-        missing_facts = [fact for fact in case.facts if fact not in raw_output.decode("utf-8", "replace")]
-        result.update(status="pass-through", rtk_exit=raw_code, rtk_bytes=len(raw_output),
-                      rtk_tokens=estimate_tokens(len(raw_output)), rtk_ms=round(raw_ms, 1),
-                      reduction_pct=0.0, exit_preserved=len(raw_codes) == 1 and expected_exit,
-                      facts_retained=not missing_facts, missing_facts=missing_facts)
-        return result
+        return _record_outcome(
+            result, "pass-through", raw_code, raw_output, raw_ms, len(raw_output),
+            len(raw_codes) == 1 and expected_exit, case.facts,
+        )
     rtk_output, rtk_codes, rtk_ms, _ = measure(rewritten, cwd, env, runs)
     rtk_code = max(rtk_codes)
-    text = rtk_output.decode("utf-8", "replace")
-    missing_facts = [fact for fact in case.facts if fact not in text]
     exit_preserved = len(raw_codes) == 1 and len(rtk_codes) == 1 and raw_code == rtk_code and expected_exit
-    result.update(
-        status="rewritten", rtk_exit=rtk_code, rtk_bytes=len(rtk_output),
-        rtk_tokens=estimate_tokens(len(rtk_output)), rtk_ms=round(rtk_ms, 1),
-        reduction_pct=reduction_percent(len(raw_output), len(rtk_output)),
-        overhead_ms=round(rtk_ms - raw_ms, 1), exit_preserved=exit_preserved,
-        facts_retained=not missing_facts, missing_facts=missing_facts)
+    _record_outcome(
+        result, "rewritten", rtk_code, rtk_output, rtk_ms, len(raw_output),
+        exit_preserved, case.facts,
+    )
+    result["overhead_ms"] = round(rtk_ms - raw_ms, 1)
     return result
 
 

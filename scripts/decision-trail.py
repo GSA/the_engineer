@@ -33,7 +33,7 @@ import private_io
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LOCAL = REPO_ROOT / ".local"
 AUDIT_SCHEMA = "librarian-mcp-audit-v1"
-REVIEW_JOB_TYPES = ("review", "range")
+REVIEW_JOB_TYPES = local_env.ROBOREV_REVIEW_JOB_TYPES
 CALL_ROWS = 200
 QUOTE_CHARS = 600
 GAPS = {
@@ -71,7 +71,7 @@ def short(sha):
 
 
 def ref_end(job):
-    return str(job.get("git_ref", "")).split("..")[-1]
+    return local_env.roborev_job_head(job)
 
 
 def read_session(path):
@@ -95,6 +95,26 @@ def read_session(path):
     return session
 
 
+def _parse_audit_line(line):
+    try:
+        record = json.loads(line)
+        if record.get("schema") != AUDIT_SCHEMA or "returned_text" not in record:
+            return None
+        return record
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def _extract_qualification(text):
+    try:
+        packet = json.loads(text)
+    except ValueError:
+        return ""
+    if isinstance(packet, dict) and packet.get("audience"):
+        return f"audience={packet['audience']}"
+    return ""
+
+
 def read_audit(paths, window):
     """Body-free view of audit records: counts, hash checks and per-call rows."""
     evidence = {"records": 0, "invalid_lines": 0, "hash_mismatches": 0, "outcomes": {}, "labels": {},
@@ -102,16 +122,13 @@ def read_audit(paths, window):
                 "qualifications": []}
     for path in paths:
         for line in Path(path).read_text().splitlines():
-            try:
-                record = json.loads(line)
-                assert record["schema"] == AUDIT_SCHEMA
-                text = record["returned_text"]
-            except (ValueError, KeyError, TypeError, AssertionError):
+            record = _parse_audit_line(line)
+            if record is None:
                 evidence["invalid_lines"] += 1
                 continue
+            text = record["returned_text"]
             evidence["records"] += 1
-            digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-            if digest != record.get("returned_sha256"):
+            if hashlib.sha256(text.encode("utf-8")).hexdigest() != record.get("returned_sha256"):
                 evidence["hash_mismatches"] += 1
             for bucket, key in (("outcomes", "outcome"), ("labels", "agent_label"), ("tools", "tool")):
                 value = str(record.get(key))
@@ -120,15 +137,9 @@ def read_audit(paths, window):
             inside = window is not None and started is not None and window[0] <= started <= window[1]
             if inside:
                 evidence["in_session_window"] += 1
-            qualification = ""
-            try:
-                packet = json.loads(text)
-                if isinstance(packet, dict) and packet.get("audience"):
-                    qualification = f"audience={packet['audience']}"
-                    if qualification not in evidence["qualifications"]:
-                        evidence["qualifications"].append(qualification)
-            except ValueError:
-                pass
+            qualification = _extract_qualification(text)
+            if qualification and qualification not in evidence["qualifications"]:
+                evidence["qualifications"].append(qualification)
             references = record.get("references") or {}
             evidence["calls"].append({
                 "at": record.get("started_at"), "label": record.get("agent_label"), "tool": record.get("tool"),
@@ -154,14 +165,7 @@ def read_intake(directory, kata_ref):
     return None
 
 
-def build(spec, sources):
-    gaps = []
-
-    def gap(name):
-        if name not in gaps:
-            gaps.append(name)
-
-    report = {"name": spec.get("name"), "gaps": gaps, "generated_at": datetime.now(timezone.utc).isoformat()}
+def _build_ticket_and_rationale(spec, sources, gap):
     kata = sources.kata(spec["kata"])
     issue = kata["issue"]
     approval = read_intake(spec["intake"], spec["kata"]) if spec.get("intake") else None
@@ -170,34 +174,115 @@ def build(spec, sources):
     if approval is None:
         gap("ticket-approval")
     body = issue.get("body", "")
-    report["ticket"] = {"ref": spec["kata"], "title": issue.get("title"), "status": issue.get("status"),
-                        "revision": issue.get("revision"), "updated_at": issue.get("updated_at"),
-                        "body_sha256": hashlib.sha256(body.encode("utf-8")).hexdigest(),
-                        "approval": approval, "jira_key": (approval or {}).get("jira_key")}
-    report["rationale"] = [
+    ticket = {
+        "ref": spec["kata"],
+        "title": issue.get("title"),
+        "status": issue.get("status"),
+        "revision": issue.get("revision"),
+        "updated_at": issue.get("updated_at"),
+        "body_sha256": hashlib.sha256(body.encode("utf-8")).hexdigest(),
+        "approval": approval,
+        "jira_key": (approval or {}).get("jira_key"),
+    }
+    rationale = [
         {"source": f"Kata comment by {c.get('author')}", "at": c.get("created_at"), "text": c.get("body", "")}
-        for c in kata.get("comments", [])]
+        for c in kata.get("comments", [])
+    ]
+    return ticket, rationale
+
+
+def _build_workspace_info(spec, sources, session, gap):
+    info = {"id": spec.get("workspace_id")}
+    if not spec.get("workspace_id"):
+        gap("workspace")
+        return info
+    try:
+        workspace = sources.workspace(spec["workspace_id"])
+    except (OSError, ValueError, KeyError) as error:
+        info["error"] = str(error)
+        gap("workspace")
+        return info
+    info.update(workspace)
+    same_task = workspace.get("qualified_id") == spec["kata"]
+    same_session = session is not None and session["id"] in workspace.get("session_ids", [])
+    if not (same_task and same_session):
+        gap("workspace-link")
+    return info
+
+
+def _build_commits_and_reviews(spec, sources, rationale, gap):
+    commits = sources.commits(spec["repo"], spec["commits"])
+    jobs = [job for job in sources.review_jobs(spec["repo"])
+            if job.get("status") == "done" and job.get("job_type") in REVIEW_JOB_TYPES]
+    reviews, commit_rows = [], []
+    for commit in commits:
+        covering = [job for job in jobs if commit["sha"] in sources.covered(spec["repo"], job)]
+        if not covering:
+            gap(f"review:{short(commit['sha'])}")
+        commit_rows.append({**commit, "reviews": [job["id"] for job in covering]})
+        reviews.extend(job for job in covering if job not in reviews)
+    review_rows = []
+    for job in reviews:
+        findings = sources.review_findings(job["id"])
+        responses = sources.review_responses(job["id"])
+        if job.get("verdict") != "P" and not job.get("closed") and not responses:
+            gap(f"disposition:{job['id']}")
+        review_rows.append({
+            "job": job["id"], "commit": ref_end(job), "agent": job.get("agent"),
+            "model": job.get("model"), "reasoning": job.get("reasoning"),
+            "verdict": job.get("verdict"), "closed": job.get("closed"),
+            "finished_at": job.get("finished_at"), "findings": findings,
+            "responses": responses,
+        })
+        for response in responses:
+            rationale.append({
+                "source": f"review {job['id']} response by {response.get('commenter')}",
+                "at": response.get("created_at"),
+                "text": response.get("response", ""),
+            })
+    reviewers = sorted({f"{j.get('agent')}/{j.get('model')} ({j.get('reasoning')})" for j in reviews})
+    return jobs, commit_rows, review_rows, reviewers
+
+
+def _build_pr_and_publication(spec, sources, jobs, rationale, gap):
+    pr = sources.pull_request(spec["pr"]) if spec.get("pr") else None
+    publication = {"decision": None}
+    if pr is None:
+        for missing in ("pr", "human-decision", "check-outcomes"):
+            gap(missing)
+        return pr, publication
+    if pr.get("body"):
+        rationale.append({"source": "pull request description", "at": None, "text": pr["body"]})
+    if not any(ref_end(job) == pr.get("headRefOid") for job in jobs):
+        gap("pr-head-reviewed")
+    if not pr.get("statusCheckRollup"):
+        gap("check-outcomes")
+    merger = pr.get("mergedBy") or {}
+    if pr.get("mergedAt") and merger.get("login") and not merger.get("is_bot"):
+        publication["decision"] = (
+            f"merged by human {merger['login']} at {pr['mergedAt']} as {(pr.get('mergeCommit') or {}).get('oid')}"
+        )
+    else:
+        gap("human-decision")
+    return pr, publication
+
+
+def build(spec, sources):
+    gaps = []
+
+    def gap(name):
+        if name not in gaps:
+            gaps.append(name)
+
+    report = {"name": spec.get("name"), "gaps": gaps, "generated_at": datetime.now(timezone.utc).isoformat()}
+    report["ticket"], report["rationale"] = _build_ticket_and_rationale(spec, sources, gap)
 
     session = read_session(spec["session_file"]) if spec.get("session_file") else None
     window = (session["start"], session["end"]) if session and session["start"] else None
     if session is None:
         gap("session")
     report["session"] = session
-    report["workspace"] = {"id": spec.get("workspace_id")}
-    if not spec.get("workspace_id"):
-        gap("workspace")
-    else:
-        try:
-            workspace = sources.workspace(spec["workspace_id"])
-        except (OSError, ValueError, KeyError) as error:
-            report["workspace"]["error"] = str(error)
-            gap("workspace")
-        else:
-            report["workspace"].update(workspace)
-            same_task = workspace.get("qualified_id") == spec["kata"]
-            same_session = session is not None and session["id"] in workspace.get("session_ids", [])
-            if not (same_task and same_session):
-                gap("workspace-link")
+    report["workspace"] = _build_workspace_info(spec, sources, session, gap)
 
     paths = [Path(p) for p in spec.get("audit_logs", [])]
     if not paths:
@@ -210,54 +295,16 @@ def build(spec, sources):
     report["evidence"] = evidence
     if not spec.get("qualifier_model"):
         gap("qualifier-model")
-    report["models"] = {"coder": session["models"] if session else [], "qualifier": spec.get("qualifier_model")}
 
-    commits = sources.commits(spec["repo"], spec["commits"])
-    jobs = [job for job in sources.review_jobs(spec["repo"])
-            if job.get("status") == "done" and job.get("job_type") in REVIEW_JOB_TYPES]
-    reviews, report["commits"] = [], []
-    for commit in commits:
-        covering = [job for job in jobs if commit["sha"] in sources.covered(spec["repo"], job)]
-        if not covering:
-            gap(f"review:{short(commit['sha'])}")
-        report["commits"].append({**commit, "reviews": [job["id"] for job in covering]})
-        reviews.extend(job for job in covering if job not in reviews)
-    report["reviews"] = []
-    for job in reviews:
-        findings = sources.review_findings(job["id"])
-        responses = sources.review_responses(job["id"])
-        if job.get("verdict") != "P" and not job.get("closed") and not responses:
-            gap(f"disposition:{job['id']}")
-        report["reviews"].append({"job": job["id"], "commit": ref_end(job), "agent": job.get("agent"),
-                                  "model": job.get("model"), "reasoning": job.get("reasoning"),
-                                  "verdict": job.get("verdict"), "closed": job.get("closed"),
-                                  "finished_at": job.get("finished_at"), "findings": findings,
-                                  "responses": responses})
-        for response in responses:
-            report["rationale"].append({"source": f"review {job['id']} response by {response.get('commenter')}",
-                                        "at": response.get("created_at"), "text": response.get("response", "")})
-    report["models"]["reviewers"] = sorted({f"{j.get('agent')}/{j.get('model')} ({j.get('reasoning')})" for j in reviews})
-
-    pr = sources.pull_request(spec["pr"]) if spec.get("pr") else None
-    report["pr"] = pr
-    report["publication"] = {"decision": None}
-    if pr is None:
-        gap("pr")
-        gap("human-decision")
-        gap("check-outcomes")
-    else:
-        if pr.get("body"):
-            report["rationale"].append({"source": "pull request description", "at": None, "text": pr["body"]})
-        if not any(ref_end(job) == pr.get("headRefOid") for job in jobs):
-            gap("pr-head-reviewed")
-        if not pr.get("statusCheckRollup"):
-            gap("check-outcomes")
-        merger = pr.get("mergedBy") or {}
-        if pr.get("mergedAt") and merger.get("login") and not merger.get("is_bot"):
-            report["publication"]["decision"] = (
-                f"merged by human {merger['login']} at {pr['mergedAt']} as {(pr.get('mergeCommit') or {}).get('oid')}")
-        else:
-            gap("human-decision")
+    jobs, commits, reviews, reviewers = _build_commits_and_reviews(spec, sources, report["rationale"], gap)
+    report["models"] = {
+        "coder": session["models"] if session else [],
+        "qualifier": spec.get("qualifier_model"),
+        "reviewers": reviewers,
+    }
+    report["commits"] = commits
+    report["reviews"] = reviews
+    report["pr"], report["publication"] = _build_pr_and_publication(spec, sources, jobs, report["rationale"], gap)
     return report
 
 
@@ -266,14 +313,12 @@ def clip(text):
     return text if len(text) <= QUOTE_CHARS else text[:QUOTE_CHARS] + " ..."
 
 
-def render(report):
-    out = []
-    ticket, evidence = report["ticket"], report["evidence"]
-    out += [f"# Decision trail: {report.get('name') or ticket['ref']}", "",
-            f"Generated {report['generated_at']}. Private: built from existing outputs; no document text is copied.", ""]
-    out += ["## 1. Approved ticket and revision",
-            f"- Task {ticket['ref']} ({ticket['status']}), revision {ticket['revision']} at report time, "
-            f"updated {ticket['updated_at']}; body SHA-256 {ticket['body_sha256']}"]
+def _render_ticket_section(ticket):
+    out = [
+        "## 1. Approved ticket and revision",
+        f"- Task {ticket['ref']} ({ticket['status']}), revision {ticket['revision']} at report time, "
+        f"updated {ticket['updated_at']}; body SHA-256 {ticket['body_sha256']}",
+    ]
     approval = ticket["approval"]
     if approval:
         out.append(f"- Approved by {approval['approved_by']} at {approval['approved_at']} ({approval['source']})")
@@ -281,32 +326,43 @@ def render(report):
             out.append(f"- Jira {ticket['jira_key']}, source SHA-256 {approval.get('jira_sha256')}")
     else:
         out.append("- MISSING ticket-approval: " + GAPS["ticket-approval"])
-    out += ["", "## 2. Evidence actually returned by the Librarian"]
+    return out
+
+
+def _render_evidence_section(evidence, gaps):
+    out = ["", "## 2. Evidence actually returned by the Librarian"]
     if not evidence["records"] and not evidence["invalid_lines"]:
         out.append("- MISSING audit-log: " + GAPS["audit-log"])
-    else:
-        window = evidence["in_session_window"]
-        out += [f"- {evidence['records']} call(s); outcomes {evidence['outcomes']}; tools {evidence['tools']}; "
-                f"agent labels {evidence['labels']}",
-                f"- Hash check: {evidence['hash_mismatches']} mismatch(es); {evidence['invalid_lines']} unreadable line(s)",
-                "- Qualifications seen: " + (", ".join(evidence["qualifications"]) or "none recorded"),
-                "- Calls inside the session window by time overlap: "
-                + ("unknown (no session)" if window is None else str(window)),
-                "- An agent label is a name for a binding, not proof of task or session identity; "
-                "only time overlap with the session below links these calls to the work.", "",
-                "| started | label | tool | outcome | returned sha256 | chars | in window | locators / source hashes |",
-                "|---|---|---|---|---|---|---|---|"]
-        for call in evidence["calls"][:CALL_ROWS]:
-            refs = ", ".join(call["locators"] + call["source_hashes"])
-            out.append(f"| {call['at']} | {call['label']} | {call['tool']} | {call['outcome']} | "
-                       f"{str(call['sha256'])[:16]} | {call['chars']} | {call['in_window']} | {refs} |")
-        if len(evidence["calls"]) > CALL_ROWS:
-            out.append(f"\n{len(evidence['calls']) - CALL_ROWS} further call(s) omitted from this table.")
-        for name in ("audit-hash-mismatch", "audit-invalid-lines"):
-            if name in report["gaps"]:
-                out.append(f"- MISSING {name}: {GAPS[name]}")
-    session, workspace = report["session"], report["workspace"]
-    out += ["", "## 3. Task, workspace and session"]
+        return out
+    window = evidence["in_session_window"]
+    out += [
+        f"- {evidence['records']} call(s); outcomes {evidence['outcomes']}; tools {evidence['tools']}; "
+        f"agent labels {evidence['labels']}",
+        f"- Hash check: {evidence['hash_mismatches']} mismatch(es); {evidence['invalid_lines']} unreadable line(s)",
+        "- Qualifications seen: " + (", ".join(evidence["qualifications"]) or "none recorded"),
+        "- Calls inside the session window by time overlap: "
+        + ("unknown (no session)" if window is None else str(window)),
+        "- An agent label is a name for a binding, not proof of task or session identity; "
+        "only time overlap with the session below links these calls to the work.",
+        "",
+        "| started | label | tool | outcome | returned sha256 | chars | in window | locators / source hashes |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for call in evidence["calls"][:CALL_ROWS]:
+        refs = ", ".join(call["locators"] + call["source_hashes"])
+        out.append(f"| {call['at']} | {call['label']} | {call['tool']} | {call['outcome']} | "
+                   f"{str(call['sha256'])[:16]} | {call['chars']} | {call['in_window']} | {refs} |")
+    if len(evidence["calls"]) > CALL_ROWS:
+        out.append(f"\n{len(evidence['calls']) - CALL_ROWS} further call(s) omitted from this table.")
+    for name in ("audit-hash-mismatch", "audit-invalid-lines"):
+        if name in gaps:
+            out.append(f"- MISSING {name}: {GAPS[name]}")
+    return out
+
+
+def _render_session_and_models_sections(report):
+    session, workspace, models = report["session"], report["workspace"], report["models"]
+    out = ["", "## 3. Task, workspace and session"]
     if session:
         out.append(f"- Pi session {session['id']} from {session['start']} to {session['end']}")
     else:
@@ -317,12 +373,18 @@ def render(report):
     for name in ("workspace", "workspace-link"):
         if name in report["gaps"]:
             out.append(f"- MISSING {name}: {GAPS[name]}")
-    models = report["models"]
-    out += ["", "## 4. Model roles (as recorded; hidden reasoning is not captured)",
-            "- Coder: " + (", ".join(models["coder"]) or "unknown"),
-            "- Reviewer: " + ("; ".join(models["reviewers"]) or "no finished reviews"),
-            "- Librarian qualifier: " + (models["qualifier"] or "MISSING qualifier-model: " + GAPS["qualifier-model"])]
-    out += ["", "## 5. Commits and review"]
+    out += [
+        "",
+        "## 4. Model roles (as recorded; hidden reasoning is not captured)",
+        "- Coder: " + (", ".join(models["coder"]) or "unknown"),
+        "- Reviewer: " + ("; ".join(models["reviewers"]) or "no finished reviews"),
+        "- Librarian qualifier: " + (models["qualifier"] or "MISSING qualifier-model: " + GAPS["qualifier-model"]),
+    ]
+    return out
+
+
+def _render_reviews_section(report):
+    out = ["", "## 5. Commits and review"]
     for commit in report["commits"]:
         reviewed = ", ".join(f"job {job}" for job in commit["reviews"]) or f"MISSING review:{short(commit['sha'])}"
         out.append(f"- {short(commit['sha'])} {commit.get('date')} {commit.get('subject')} -> {reviewed}")
@@ -336,22 +398,48 @@ def render(report):
                        f"{clip(response.get('response'))}")
         if f"disposition:{review['job']}" in report["gaps"]:
             out.append(f"  - MISSING disposition:{review['job']}: failing review without a comment or close")
-    out += ["", "## 6. Checks, pull request and human decision"]
+    return out
+
+
+def _render_pr_section(report):
+    out = ["", "## 6. Checks, pull request and human decision"]
     pr = report["pr"]
     if pr:
-        out += [f"- PR {pr.get('url')} state {pr.get('state')}, head {short(pr.get('headRefOid'))}"]
+        out.append(f"- PR {pr.get('url')} state {pr.get('state')}, head {short(pr.get('headRefOid'))}")
         for check in pr.get("statusCheckRollup") or []:
-            out.append(f"- Check {check.get('name') or check.get('context')}: "
-                       f"{check.get('conclusion') or check.get('state') or 'none'} "
-                       f"({check.get('status') or 'status unknown'}) {check.get('detailsUrl') or check.get('targetUrl') or ''}".rstrip())
-        out += [
-                f"- Review decision: {pr.get('reviewDecision') or 'none recorded'}; "
-                f"{len(pr.get('reviews') or [])} review(s)"]
+            out.append(
+                f"- Check {check.get('name') or check.get('context')}: "
+                f"{check.get('conclusion') or check.get('state') or 'none'} "
+                f"({check.get('status') or 'status unknown'}) "
+                f"{check.get('detailsUrl') or check.get('targetUrl') or ''}".rstrip()
+            )
+        out.append(
+            f"- Review decision: {pr.get('reviewDecision') or 'none recorded'}; "
+            f"{len(pr.get('reviews') or [])} review(s)"
+        )
     for name in ("pr", "pr-head-reviewed", "check-outcomes"):
         if name in report["gaps"]:
             out.append(f"- MISSING {name}: {GAPS[name]}")
     decision = report["publication"]["decision"]
-    out.append("- Publication authorized: " + decision if decision else "- MISSING human-decision: " + GAPS["human-decision"])
+    out.append(
+        "- Publication authorized: " + decision if decision else "- MISSING human-decision: " + GAPS["human-decision"]
+    )
+    return out
+
+
+def render(report):
+    ticket = report["ticket"]
+    out = [
+        f"# Decision trail: {report.get('name') or ticket['ref']}",
+        "",
+        f"Generated {report['generated_at']}. Private: built from existing outputs; no document text is copied.",
+        "",
+    ]
+    out += _render_ticket_section(ticket)
+    out += _render_evidence_section(report["evidence"], report["gaps"])
+    out += _render_session_and_models_sections(report)
+    out += _render_reviews_section(report)
+    out += _render_pr_section(report)
     out += ["", "## 7. Stated rationale (what people and tools wrote, quoted; hidden reasoning is not captured)"]
     out += [f"- {item['source']}{' at ' + item['at'] if item['at'] else ''}: {clip(item['text'])}"
             for item in report["rationale"] if item["text"]] or ["- none recorded"]
