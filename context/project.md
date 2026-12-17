@@ -34,11 +34,6 @@ separation of authority) and their private project instances:
    orchestration across Forge, Pi (`usai`), Superpowers, roborev, Kata, and
    AgentsView.
 
-Engineer currently hosts the stdlib-only cross-repository seam scanner
-(`src/engineer_context/seams.py`), which is scheduled for extraction into
-`GSA/the_explorer` (`the_engineer#8s8d` / `the_explorer#p0yt`) so Engineer stays
-focused on the coding platform.
-
 ## Product identity
 
 - Product name: **Engineer** (`engineer`) in user-facing documentation and UI

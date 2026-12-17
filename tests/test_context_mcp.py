@@ -38,7 +38,7 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
     async def test_only_read_tools_are_discoverable(self):
         tools,_=await self.tools_and_report(seal_packet(packet_value()))
         self.assertEqual({tool.name for tool in tools.tools},
-                         {'collect','report','revalidate','reread_plan','upstream_check','seams'})
+                         {'collect','report','revalidate','reread_plan','upstream_check'})
         self.assertTrue(all(tool.annotations.read_only_hint for tool in tools.tools))
 
     async def test_tool_result_preserves_packet_without_duplicate_payload(self):
@@ -51,29 +51,6 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(result.structured_content)
                 self.assertEqual(len(result.content),1)
                 self.assertEqual(json.loads(result.content[0].text)['readiness'],'blocked')
-
-    async def test_seams_tool_returns_cross_repo_report(self):
-        (self.root/'repo-a').mkdir(exist_ok=True)
-        async with stdio_client(_server_params(self.config)) as (r,w):
-            async with ClientSession(r,w) as session:
-                await session.initialize()
-                result=await session.call_tool('seams',{'workspace_root':str(self.root),'format':'json'})
-                self.assertFalse(result.is_error)
-                payload=json.loads(result.content[0].text)
-                self.assertEqual(payload['schema'],'engineer.cross-repo-seams/v1')
-
-    async def test_seams_tool_applies_the_configured_time_budget(self):
-        (self.root/'repo-a'/'lib').mkdir(parents=True)
-        (self.root/'repo-a'/'lib'/'stack.ts').write_text("const x = Fn.importValue('e');\n")
-        self.config.write_text(json.dumps(dict(config_value(),limits={'timeout_seconds':1e-9})))
-        async with stdio_client(_server_params(self.config)) as (r,w):
-            async with ClientSession(r,w) as session:
-                await session.initialize()
-                result=await session.call_tool('seams',{'workspace_root':str(self.root),'format':'json'})
-                self.assertFalse(result.is_error)
-                payload=json.loads(result.content[0].text)
-                self.assertEqual(payload['total_seams'],0)
-                self.assertIn('time budget',payload['scan_truncated'][0])
 
     async def test_malicious_source_text_is_returned_as_data_not_executed(self):
         value=packet_value(); marker=self.root/'executed'

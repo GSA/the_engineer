@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "engineer-task-context"
 version = "1.0.0"
-description = "Task-bound qualified business evidence consumer and cross-repository seam scanner"
+description = "Task-bound qualified business evidence consumer"
 license = "CC0-1.0"
 license-files = ["LICENSE.md"]
 requires-python = ">=3.14"
@@ -17,7 +17,6 @@ test = ["build>=1.2,<2", "pillow>=10"]
 [project.scripts]
 engineer-context = "engineer_context.cli:main"
 engineer-context-mcp = "engineer_context.mcp_server:main"
-engineer-seams = "engineer_context.seams:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

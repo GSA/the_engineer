@@ -234,24 +234,16 @@ adversarial pairing via `--review-model`:
   - Runs `ruff check --no-cache` before an agent `git push` (`ruff-gate.ts`) in any repository that configures ruff (`ruff.toml`, `.ruff.toml` or `[tool.ruff]` in `pyproject.toml`), preferring the repository's `.venv/bin/ruff`, then the pinned `.local/tools/ruff-<version>/bin/ruff` on `PATH`. Findings block the push with the ruff output so the lint failure is fixed locally instead of in CI; a missing ruff, a ruff error (exit 2) or `ENGINEER_DISABLE_RUFF_GATE=1` lets the push run. Repositories that pin another version must keep `required-version` in step with `RUFF_VERSION` in `scripts/local_env.py`.
   - Seeds `.local/environment/home/.gitconfig` and `.config/git/ignore`, and exposes `jq` (`.local/tools/jq-<version>/bin`) and shared Python test dependencies (`.local/tools/pydeps`) on `PATH`/`PYTHONPATH`.
 
-## Task-bound evidence consumer and seam scanner
+## Task-bound evidence consumer
 
 `engineer-task-context` (`src/engineer_context/`, CLI `engineer-context`, stdio
 MCP `engineer-context-mcp`) is optional and needs a bound Librarian. It composes `engineer.task-context/v2` packets from the
 Librarian MCP server, routed explicitly per `engineer.context-config/v2`. The
 consumer never discovers providers, writes provider state, or mutates a task.
 Shared helpers: `storage.read_bounded` (every budgeted read), `revalidate.build_collect_request` / `merge_hint` / `index_by_scope` (collect requests and reread hints for `reread_plan` and `check_upstream_changes`), and `superseded_validation` in `tests/test_context_packet.py` (superseded-receipt test fixture).
-The same package ships the stdlib-only cross-repository seam scanner
-(`src/engineer_context/seams.py`, CLI `engineer-seams` / `engineer-context
-seams`, MCP tool `seams`) for UI, API Gateway, CDK, Lambda, async and
-CloudFormation edges across repositories. It is content-driven and
-project-agnostic: no repository names, routes or behavior notes are embedded,
-and every `detail` is derived from the scanned files. Keep project-specific
-rules out of this public module. Scans are bounded by `ScanLimits` (files,
-bytes per file, total bytes, seconds); each file is read once per scan and
-truncation is reported in the output. `scan_seams` is one function per seam
-kind sharing one `_Emitter` dedup policy; `engineer-context seams` reuses
-`seams.add_arguments`/`seams.run`.
+The cross-repository seam scanner (`engineer_context/seams.py`, `engineer-seams`,
+`engineer-context seams`, MCP `seams`) was removed; its last source is at commit
+`2021c5a0cd584cef6d2059859c77346cae656214` for any future reuse.
 
 Librarian facts to respect when extending it: identity is `the-librarian`
 0.3.0, it requires fresh `status` and returns exactly one JSON `TextContent`;
