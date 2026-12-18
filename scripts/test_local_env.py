@@ -194,7 +194,7 @@ class PortOffsetTests(unittest.TestCase):
 
     def test_invalid_or_colliding_offsets_are_rejected(self):
         # 1 maps roborev 17373 onto 17374; 11 maps AgentsView 18080 onto Forge 18091.
-        for value in ("abc", "1", "11"):
+        for value in ("abc", True, -5, "1", "11", "48000"):
             with self.subTest(value=value), self.assertRaises(RuntimeError):
                 local_env.parse_port_offset(value)
 

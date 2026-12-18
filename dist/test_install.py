@@ -68,13 +68,23 @@ class InstallerTests(unittest.TestCase):
                 patch.object(installer.platform, "machine", return_value="aarch64"):
             self.assertTrue(any("x86_64" in error for error in installer.prerequisites(self.corpus)))
 
-    def test_node_and_pi_versions_are_checked(self):
+    def prerequisites_with(self, node="v26.9.0", pi=None, venv=None, c_toolchain=None):
+        pi = pi or installer.PI_VERSION
         with patch.object(installer.shutil, "which", return_value="/fake/tool"), \
                 patch.object(installer, "capture", side_effect=lambda command, **kw:
-                             "v22.0.0" if command[0] == "node" else "0.87.1"), \
-                patch.object(installer, "check_c_toolchain"):
-            errors = installer.prerequisites(self.corpus)
-        self.assertTrue(errors)
+                             node if command[0] == "node" else pi), \
+                patch.object(installer, "check_c_toolchain", side_effect=c_toolchain), \
+                patch.object(installer, "check_python_venv", side_effect=venv), \
+                patch.object(installer.importlib.util, "find_spec", return_value=object()):
+            return installer.prerequisites(self.corpus)
+
+    def test_each_unsupported_toolchain_is_rejected_on_its_own(self):
+        self.assertEqual(self.prerequisites_with(), [])
+        for label, kwargs in (("node", {"node": "v22.0.0"}), ("pi", {"pi": "0.0.1"}),
+                              ("venv", {"venv": RuntimeError("no venv")}),
+                              ("c toolchain", {"c_toolchain": RuntimeError("no headers")})):
+            with self.subTest(label):
+                self.assertTrue(self.prerequisites_with(**kwargs))
 
     def test_missing_pillow_is_reported_with_package(self):
         with patch.object(installer.shutil, "which", return_value="/fake/tool"), \
