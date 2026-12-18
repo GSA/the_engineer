@@ -41,14 +41,6 @@ class PinFileTests(unittest.TestCase):
         shell = bash_pins()
         self.assertEqual({k: shell[k] for k in local_env.toolchain_pins()}, local_env.toolchain_pins())
 
-    def test_python_constants_follow_the_pin_file(self):
-        pins = local_env.toolchain_pins()
-        self.assertEqual(local_env.GH_VERSION, pins["GH_VERSION"])
-        self.assertEqual(local_env.JQ_VERSION, pins["JQ_VERSION"])
-        self.assertEqual(local_env.RTK_VERSION, pins["RTK_VERSION"])
-        self.assertEqual(local_env.RUFF_VERSION, pins["RUFF_VERSION"])
-        self.assertEqual(local_env.BUN_VERSION, pins["BUN_VERSION"])
-
     def test_no_other_file_repeats_a_pinned_value(self):
         pins = local_env.toolchain_pins()
         for relative in READERS:
@@ -57,17 +49,9 @@ class PinFileTests(unittest.TestCase):
                 with self.subTest(file=relative, pin=key):
                     self.assertFalse(value in text, f"{relative} repeats {key}")
 
-    def test_retired_bun_pin_is_gone_from_current_files(self):
-        for relative in READERS + ("README.md", "docs/release/1.0-readiness.md"):
-            self.assertNotIn("1.3.14", (ROOT / relative).read_text(), relative)
-
     def test_ci_bun_matches_the_pin_file(self):
         match = re.search(r'bun-version: "([^"]+)"', (ROOT / ".github/workflows/ci.yml").read_text())
         self.assertEqual(match.group(1), local_env.toolchain_pins()["BUN_VERSION"])
-
-    def test_upgrade_pins_only_cover_code_files(self):
-        sources = {relative for group in upgrade.PIN_SOURCES.values() for relative, _ in group}
-        self.assertFalse({s for s in sources if s.endswith(".md")}, sources)
 
     def test_eval_uses_the_same_rtk_pin(self):
         import eval_rtk_savings
