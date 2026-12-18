@@ -4,7 +4,7 @@ The [README](../README.md) covers everyday installation and use through
 `./engineer`. This guide covers lower-level `scripts/local_env.py` commands,
 corporate proxy setup, manual Jira intake, optional Librarian bindings, and
 maintainer operations. Pinned versions: Pi is `PI_VERSION` in
-`scripts/local_env.py`; Go, Bun, `gh`, `jq`, RTK and ruff are in
+`scripts/env_core.py`; Go, Bun, `gh`, `jq`, RTK and ruff are in
 `scripts/toolchain.env`.
 
 ## Contents

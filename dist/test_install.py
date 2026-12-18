@@ -367,9 +367,9 @@ class InstallerTests(unittest.TestCase):
                            if " daemon start --foreground " in line)
         else:
             environment = installer.load_environment(installer.ROOT)
-            with patch.object(environment, "STATE", home.parent), \
-                    patch.object(environment, "settings", return_value={}), \
-                    patch.object(environment, "managed_kata", return_value={}), \
+            with patch.object(environment.env_core, "STATE", home.parent), \
+                    patch.object(environment.env_core, "settings", return_value={}), \
+                    patch.object(environment.services, "managed_kata", return_value={}), \
                     patch.object(environment.subprocess, "run", return_value=MagicMock(returncode=0)), \
                     contextlib.redirect_stdout(io.StringIO()):
                 environment.install_kata_service()
@@ -1107,7 +1107,7 @@ class InstallerTests(unittest.TestCase):
             self.skipTest("Requires locally built binaries and Pi for the isolated runtime check")
         environment = installer.load_environment(root)
         state = self.root / "private-state"
-        with patch.object(environment, "STATE", state), contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(environment.env_core, "STATE", state), contextlib.redirect_stdout(io.StringIO()):
             environment.setup(self.corpus, forge)
             environment.configure_private_pi_tracking()
             env = environment.agentsview_environment()

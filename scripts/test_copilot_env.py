@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import copilot_env
 import local_env
+import services
 import test_support
 
 
@@ -125,7 +126,7 @@ class CopilotEnvironmentTests(unittest.TestCase):
 
     def test_check_reports_skip_when_copilot_was_never_configured(self):
         local_env.private_dir(self.state / "agentsview")
-        with patch.object(local_env, "direct_api_dirs", return_value=[str(self.root / "direct-api")]), \
+        with patch.object(services, "direct_api_dirs", return_value=[str(self.root / "direct-api")]), \
                 contextlib.redirect_stdout(io.StringIO()):
             local_env.configure_private_pi_tracking()
         self.assertEqual(copilot_env.check()[0], "SKIP")
