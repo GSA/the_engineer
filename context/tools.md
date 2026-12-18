@@ -14,7 +14,8 @@ URLs are in `README.md` ("Everyday commands"); API and MCP ports in
 | AgentsView (`v0.50.0-89-g39cd4083d`) | `engineer-agentsview.service` | `agentsview/data/sessions.db` |
 | Forge (`v0.11.0`) | `engineer-forge.service` | `forge/config.toml`, `forge/forge.db` |
 
-`scripts/local_env.py` is the one home of each service, port, model and key name:
+`scripts/local_env.py` re-exports the one home of each service, port, model and key name
+(`scripts/env_core.py`, `scripts/usai.py`; layout in `context/local-env-modules.md`):
 `SERVICES` (start order), `UNITS`, `DASHBOARDS`/`dashboard_links()`, `USAI_BASE_URL`,
 `DEFAULT_CODER_MODEL`, `DEFAULT_REVIEWER_MODEL`, `ARGON_MODEL`, `dev_tool_mcp_servers()`
 (the Kata and Forge MCP blocks Pi and Copilot share) and `usai_key_path()`/`save_key()`.
@@ -160,7 +161,7 @@ there, copy it here, update the pin.
 
 ## Pi and subagent configuration
 
-Pi is pinned by `PI_VERSION` in both `scripts/local_env.py` and
+Pi is pinned by `PI_VERSION` in both `scripts/env_core.py` and
 `dist/install.py`; `verify_pi()` rejects any other `--version`. When the saved
 `pi_executable` is upgraded in place, rerunning `setup` with the same arguments
 rewrites only the stale `pi_version` in `environment.json` after `verify_pi()`

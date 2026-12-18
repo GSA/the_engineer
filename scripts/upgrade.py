@@ -53,11 +53,11 @@ SEMVER = r"([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?)"
 # Every tracked code mention of a pin (docs point at the code, not the version); read_pins() requires all of them to agree.
 PIN_SOURCES = {
     "pi": (
-        ("scripts/local_env.py", rf'^PI_VERSION = "{SEMVER}"$'),
+        ("scripts/env_core.py", rf'^PI_VERSION = "{SEMVER}"$'),
         ("dist/install.py", rf'^PI_VERSION = "{SEMVER}"$'),
     ),
     "pi-subagents": (
-        ("scripts/local_env.py", rf'"npm:pi-subagents@{SEMVER}"'),
+        ("scripts/env_core.py", rf'"npm:pi-subagents@{SEMVER}"'),
     ),
 }
 

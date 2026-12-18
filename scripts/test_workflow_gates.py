@@ -11,6 +11,7 @@ import tempfile
 import unittest
 import unittest.mock
 
+import accept
 
 from script_loader import load_script
 
@@ -610,7 +611,7 @@ class PreflightTests(unittest.TestCase):
             queries.append((service, path))
             return pages[len(queries) - 1]
 
-        with unittest.mock.patch.object(preflight.local_env, "handoff_get", fake_get), \
+        with unittest.mock.patch.object(accept, "handoff_get", fake_get), \
                 unittest.mock.patch.object(preflight.subprocess, "run") as run:
             jobs = preflight.Probes().roborev_jobs(self.repo, "feature/x")
         self.assertEqual([job["id"] for job in jobs], [1, 3])

@@ -15,4 +15,4 @@ workspace's description).
   for a failing `gh pr edit` (for example the Projects (classic) GraphQL
   deprecation error).
 - Test: `test_forge_workspaces_get_private_scratch_directories` in
-  `scripts/test_local_env.py` (two workspaces get distinct private scratch).
+  `scripts/test_pi_launchers.py` (two workspaces get distinct private scratch).

@@ -6,11 +6,13 @@ import unittest
 from unittest.mock import Mock, patch
 import urllib.error
 
+import accept
 import desktop
 import engineer
 import host_setup
 import local_env
 import test_support
+import usai
 
 
 def answers(*replies):
@@ -101,7 +103,7 @@ class KeyTests(EngineerTestCase):
 
     def save(self, fetch, ask=None, key="test-only-token"):
         with patch.object(engineer.getpass, "getpass", return_value=key), \
-                patch.object(engineer.local_env, "fetch_usai_catalog", side_effect=lambda base, key: {"models": fetch(base, key), "model_limits": {}}), \
+                patch.object(usai, "fetch_usai_catalog", side_effect=lambda base, key: {"models": fetch(base, key), "model_limits": {}}), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             engineer.save_key(ask or answers())
         return output.getvalue()
@@ -132,8 +134,8 @@ class KeyTests(EngineerTestCase):
     def test_key_accepts_piped_stdin_and_refuses_offline_save_without_tty(self):
         output = io.StringIO()
         with patch.object(engineer.sys, "stdin", io.StringIO("piped-test-only-token\n")), \
-                patch.object(engineer.local_env.getpass, "getpass", side_effect=AssertionError("tty prompt")), \
-                patch.object(engineer.local_env, "fetch_usai_catalog",
+                patch.object(engineer.getpass, "getpass", side_effect=AssertionError("tty prompt")), \
+                patch.object(usai, "fetch_usai_catalog",
                              return_value={"models": ["claude-sonnet-5.5", "gpt-6.1-sol-latest-guardrails-defaultv2"],
                                            "model_limits": {}}), \
                 contextlib.redirect_stdout(output):
@@ -144,7 +146,7 @@ class KeyTests(EngineerTestCase):
         self.assertNotIn("piped-test-only-token", output.getvalue())
         path.unlink()
         with patch.object(engineer.sys, "stdin", io.StringIO("piped-test-only-token\n")), \
-                patch.object(engineer.local_env, "fetch_usai_catalog",
+                patch.object(usai, "fetch_usai_catalog",
                              side_effect=urllib.error.URLError("no route")), \
                 contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(RuntimeError, "Nothing was saved"):
@@ -359,7 +361,7 @@ class PocketEngineerTests(EngineerTestCase):
             if fetch:
                 return fetch(base, key)
             return {"models": ["claude-sonnet-5.5"], "model_limits": {}}
-        with patch.object(engineer.local_env, "fetch_usai_catalog", side_effect=fake_fetch), \
+        with patch.object(usai, "fetch_usai_catalog", side_effect=fake_fetch), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             saved = engineer.reuse_pocket_key(ask)
         return saved, calls, output.getvalue()
@@ -561,7 +563,7 @@ class AddRepoTests(EngineerTestCase):
         def init(path):
             local_env.repo_init_module().install_guard(repo)
             return 0
-        with patch.object(engineer.local_env, "init_repo", side_effect=init), \
+        with patch.object(accept, "init_repo", side_effect=init), \
                 contextlib.redirect_stdout(io.StringIO()):
             engineer.add_repo(engineer.build_parser().parse_args(["add-repo", str(repo)]))
         self.assertEqual(engineer.load_manifest()["repos"],
@@ -578,10 +580,10 @@ class AddRepoTests(EngineerTestCase):
             hook = repo / ".git/hooks/post-commit"
             hook.write_text("#!/bin/sh\nroborev post-commit\n")
             return 1
-        with patch.object(engineer.local_env, "init_repo", side_effect=partial), \
+        with patch.object(accept, "init_repo", side_effect=partial), \
                 contextlib.redirect_stdout(io.StringIO()):
             engineer.add_repo(engineer.build_parser().parse_args(["add-repo", str(repo)]))
-        with patch.object(engineer.local_env, "init_repo", return_value=0), \
+        with patch.object(accept, "init_repo", return_value=0), \
                 contextlib.redirect_stdout(io.StringIO()):
             engineer.add_repo(engineer.build_parser().parse_args(["add-repo", str(repo)]))
         self.assertTrue(engineer.load_manifest()["repos"][0]["hooks_added"])
@@ -591,7 +593,7 @@ class DoctorTests(EngineerTestCase):
     def test_failures_are_translated_into_engineer_commands(self):
         self.installed_state()
         engineer.save_manifest({"units": [], "repos": []})
-        with patch.object(engineer.local_env, "accept", return_value=["usai-key", "service:forge", "github-login"]), \
+        with patch.object(accept, "accept", return_value=["usai-key", "service:forge", "github-login"]), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertFalse(engineer.doctor())
         text = output.getvalue()
@@ -603,7 +605,7 @@ class DoctorTests(EngineerTestCase):
         self.installed_state()
         engineer.save_manifest({"units": ["engineer-agentsview.service"], "repos": [],
                                 "choices": {"dev_tools": False}})
-        with patch.object(engineer.local_env, "accept", return_value=[]), \
+        with patch.object(accept, "accept", return_value=[]), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertTrue(engineer.doctor())
         self.assertIn("--dev-tools yes", output.getvalue())

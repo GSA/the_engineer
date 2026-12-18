@@ -47,8 +47,9 @@ separation of authority) and their private project instances:
 
 ## Repository structure
 
-- `scripts/local_env.py`: configures and inspects the persistent `.local/environment/`
-  stack (Forge, Kata, roborev, AgentsView, Pi/USAi, and user systemd units).
+- `scripts/local_env.py`: CLI and facade that configures and inspects the persistent
+  `.local/environment/` stack (Forge, Kata, roborev, AgentsView, Pi/USAi, and user
+  systemd units); modules in `context/local-env-modules.md`.
 - `engineer` / `scripts/engineer.py`: teammate front door; `scripts/host_setup.py`
   (Ubuntu packages with consent, Node, Pi, Copilot CLI, `~/.bashrc` block) and
   `scripts/copilot_env.py` (private `COPILOT_HOME` on USAi BYOK).
