@@ -47,6 +47,7 @@ class CopilotEnvironmentTests(unittest.TestCase):
         self.assertEqual(servers["kata"]["env"]["KATA_SERVER"], local_env.KATA_URL)
         self.assertEqual(servers["kenn-forge"]["url"], f"http://127.0.0.1:{local_env.FORGE_MCP_PORT}/mcp")
         self.assertEqual((home / "copilot-instructions.md").read_text(), local_env.CODER_CONTRACT.read_text())
+        self.assertEqual((home / "copilot-instructions.md").read_text().count("- **Tests:**"), 1)
         for path in home.rglob("*"):
             if path.is_file():
                 self.assertNotIn("test-only-token", path.read_text())

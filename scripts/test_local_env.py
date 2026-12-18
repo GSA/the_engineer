@@ -1248,6 +1248,7 @@ class LocalEnvironmentTests(unittest.TestCase):
     def test_setup_installs_tracked_coder_contract(self):
         installed = self.state / "pi/AGENTS.md"
         self.assertEqual(installed.read_text(), local_env.CODER_CONTRACT.read_text())
+        self.assertEqual(installed.read_text().count("- **Tests:**"), 1)  # Pi and Forge-launched Pi
         self.assertEqual(installed.stat().st_mode & 0o777, 0o600)
         installed.write_text("stale\n")
         with contextlib.redirect_stdout(io.StringIO()):
@@ -1261,21 +1262,27 @@ class LocalEnvironmentTests(unittest.TestCase):
                      "roborev review --branch --wait --min-severity medium",
                      "at most once per", "at most one focused fix pass",
                      "pause publication", "out-of-scope findings open",
-                     "Pi enforces this", "addresses only the original findings",
-                     "possible review loop"):
+                     "Pi enforces this", "possible review loop"):
             self.assertIn(duty, text)
         self.assertNotIn("gh pr create", text)  # Forge delivery lives in the forge-workspace extension
         self.assertLess(len(text), 4096)
         self.assertIn("`mktemp`", text)
         self.assertNotIn("repeat until", text)
 
-    def test_agents_md_matches_enforced_review_budget(self):
-        agents = " ".join((Path(__file__).resolve().parents[1] / "AGENTS.md").read_text().split())
-        for phrase in ("Pi enforces the budget", "second full-branch review",
-                       "`roborev refine`", "address only the original findings",
-                       "`roborev review <sha>`", "loop self-check",
-                       "Copilot has no runtime hook"):
+    def test_review_budget_has_one_detailed_source_and_short_pointers(self):
+        root = Path(__file__).resolve().parents[1]
+        agents = " ".join((root / "AGENTS.md").read_text().split())
+        for phrase in ("at most one branch review plus one verified fix pass",
+                       "context/engineering-workflow.md#bounded-delivery-review-and-dispositions"):
             self.assertIn(phrase, agents)
+        guide = " ".join((root / "context/engineering-workflow.md").read_text().split())
+        for phrase in ("full-branch reviews", "`roborev refine`", "addresses only the findings",
+                       "`roborev review <sha>`", "loop self-check", "Copilot has no runtime hook"):
+            self.assertIn(phrase, guide)
+        forge = (root / "scripts/pi-extensions/forge-workspace/prompts.ts").read_text()
+        for phrase in ("Pi enforces the review budget", "unscoped `roborev fix`",
+                       "addresses only the findings recorded in the first review"):
+            self.assertIn(phrase, forge)
 
     def test_policy_expectations_per_surface(self):
         private = str(self.state / "pi/AGENTS.md")
