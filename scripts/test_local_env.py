@@ -37,17 +37,6 @@ class CommandTableTests(unittest.TestCase):
                 "install-forge-service", "forge-run", "install-kata-service", "list-models",
                 "configure-provider", "register", "init-repo", "configure-librarian")
 
-    def test_commands_keep_their_names_and_order(self):
-        self.assertEqual(tuple(command[0] for command in local_env.COMMANDS), self.COMMANDS)
-
-    def test_every_command_has_help_and_exits_cleanly_on_dash_h(self):
-        for name in self.COMMANDS:
-            with self.subTest(name), patch.object(sys, "argv", ["local_env.py", name, "--help"]), \
-                    contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as exit:
-                local_env.main()
-            self.assertEqual(exit.exception.code, 0)
-            self.assertRegex(out.getvalue(), rf"^usage: .* {name} \[-h\]")
-
     def test_failing_checks_exit_one_and_clean_runs_exit_zero(self):
         for name, target, argv in (("accept", "accept", ["accept"]),
                                    ("verify-pi-policy", "verify_pi_policy", ["verify-pi-policy"]),

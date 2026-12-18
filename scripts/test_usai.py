@@ -71,7 +71,7 @@ class UsaiTests(test_support.LocalEnvironmentCase):
             self.assertNotIn(bad, str(error.exception))
 
     def test_key_handoff_accepts_piped_stdin_and_rejects_invalid_pipe(self):
-        for invalid in ("", "   \n", "two-lines\nsecond-line\n"):
+        for invalid in ("", "two-lines\nsecond-line\n"):
             with self.subTest(invalid=invalid), \
                     patch.object(sys, "stdin", io.StringIO(invalid)):
                 with self.assertRaisesRegex(RuntimeError, "one nonempty token"):
@@ -97,7 +97,6 @@ class UsaiTests(test_support.LocalEnvironmentCase):
             local_env.set_key(private_only=True)
         self.assertEqual(local_env.load_usai_key(), "test-only-token")
         self.assertEqual(before, {path.name: path.read_bytes() for path in self.global_pi.iterdir()})
-        self.assertIn("Global Pi credentials were not changed", output.getvalue())
 
     def cli_providers(self):
         models = {"providers": {

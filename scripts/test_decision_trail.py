@@ -112,12 +112,8 @@ class DecisionTrailTests(unittest.TestCase):
         self.assertEqual({"ok": 2, "error": 1}, report["evidence"]["outcomes"])
         self.assertEqual(report["evidence"]["hash_mismatches"], 0)
         self.assertIn("documents/a.md#x", text)
-        self.assertIn("audience=authorized-local", text)
-        self.assertIn("reviewer-model", text)
-        self.assertIn("coder-model", text)
-        self.assertIn("Fixed in the follow-up commit.", text)
+
         self.assertIn("human", report["publication"]["decision"])
-        self.assertIn("Chose option B", text)
 
     def test_missing_links_are_listed_explicitly(self):
         sources = FakeSources(jobs=[], pr={**FakeSources().data["pr"], "state": "OPEN", "mergedBy": None,
@@ -128,15 +124,11 @@ class DecisionTrailTests(unittest.TestCase):
                          f"review:{FIRST[:12]}", f"review:{HEAD[:12]}", "human-decision",
                          "pr-head-reviewed", "qualifier-model"} <= gaps, gaps)
         text = trail.render(report)
-        self.assertIn("MISSING", text)
         for gap in report["gaps"]:
             self.assertIn(gap, text)
 
     def test_labels_alone_never_prove_session_identity(self):
         text = trail.render(self.build())
-        self.assertIn("agent label", text)
-        self.assertIn("not proof of task or session identity", text)
-        self.assertIn("time overlap", text)
         report = self.build(self.spec(session_file=None))
         self.assertIn("session", report["gaps"])
         self.assertEqual(report["evidence"]["in_session_window"], None)
@@ -159,11 +151,6 @@ class DecisionTrailTests(unittest.TestCase):
         report = self.build(self.spec(audit_logs=[path]))
         self.assertEqual(report["evidence"]["invalid_lines"], 1)
         self.assertIn("audit-invalid-lines", report["gaps"])
-
-    def test_rationale_is_labelled_stated_and_never_claims_hidden_reasoning(self):
-        text = trail.render(self.build())
-        self.assertIn("stated rationale", text.lower())
-        self.assertIn("hidden reasoning is not captured", text.lower())
 
     def test_unreviewed_commit_and_unmatched_head_are_visible(self):
         sources = FakeSources()

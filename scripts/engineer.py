@@ -29,7 +29,7 @@ ADD_DEV_TOOLS = "./engineer install --dev-tools yes"
 PURGE_PHRASE = "delete my data"
 # Pocket Engineer (GSA/pocket-engineer) names, kept in one place so a rename touches one line.
 # Its Linux installer keeps files in ~/.local/share/<name> and ~/.config/<name>.
-POCKET_NAMES = ("pocket-engineer", "simple-engineer")
+POCKET_NAME = "pocket-engineer"
 POCKET_KEY_FILE = local_env.USAI_KEY_FILE
 MIN_PYTHON = (3, 14)
 WSL_GUIDE = "docs/try-in-a-second-wsl-distro.md"
@@ -158,19 +158,16 @@ def detect_pocket_engineer():
     ``key`` is the path of its USAi key only when that file is safe to read: a regular file
     that this user owns and that no one else can read. Otherwise ``key`` is None.
     """
-    fallback = None
-    for name in POCKET_NAMES:
-        app, config = HOME / ".local/share" / name, HOME / ".config" / name
-        if not (app.is_dir() or config.is_dir()):
-            continue
-        key = config / POCKET_KEY_FILE
-        try:
-            local_env.private_read(key)  # refuses symlinks, other owners and group/other access
-        except (OSError, RuntimeError):
-            fallback = fallback or PocketEngineer(name, None)
-            continue
-        return PocketEngineer(name, key)
-    return fallback
+    app = HOME / ".local/share" / POCKET_NAME
+    config = HOME / ".config" / POCKET_NAME
+    if not (app.is_dir() or config.is_dir()):
+        return None
+    key = config / POCKET_KEY_FILE
+    try:
+        local_env.private_read(key)
+    except (OSError, RuntimeError):
+        return PocketEngineer(POCKET_NAME, None)
+    return PocketEngineer(POCKET_NAME, key)
 
 
 def check_pocket_host(version=None):

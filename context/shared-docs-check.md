@@ -8,7 +8,10 @@ checks that stop parallel Forge workspaces from conflicting on shared docs
 
 Compares the branch with the merge base of `origin/main` and reports edits to
 **pre-existing** shared docs. New files always pass. Shared docs are
-`README.md`, `AGENTS.md`, `context/*.md` and `docs/**/*.md`.
+`README.md`, `AGENTS.md`, `context/*.md` and `docs/*.md` (matched with
+`fnmatch.fnmatchcase`, where `*` also crosses `/`: `docs/*.md` covers
+`docs/a.md` and `docs/x/a.md`, while `context/*.md` covers `context/a.md` and
+`context/x/a.md`; `docs/**/*.md` would miss top-level `docs/a.md`).
 
 - `warn`: a doc loses more than 20 lines, or has more than 60 changed lines
   (added plus removed). A rewritten line counts as one removed and one added.

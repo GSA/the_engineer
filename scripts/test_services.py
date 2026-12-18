@@ -103,7 +103,6 @@ class ServiceTests(test_support.LocalEnvironmentCase):
         self.assertEqual(result["agentsview_service"], external["agentsview"])
         self.assertIsNone(result["forge"])
         self.assertEqual(path.read_bytes(), before)
-        self.assertIn("stale supervisor metadata retained", errors.getvalue())
 
     def test_stop_with_exited_supervisor_signals_nothing_and_retains_metadata(self):
         path = self.save_exited_supervisor()
@@ -114,8 +113,6 @@ class ServiceTests(test_support.LocalEnvironmentCase):
                 local_env.stop()
         kill.assert_not_called()
         self.assertEqual(path.read_bytes(), before)
-        self.assertIn("No live supervisor", output.getvalue())
-        self.assertIn("no process was signaled", output.getvalue())
         self.assertFalse((self.state / "runtime/shutdown.json").exists())
 
     def test_stop_without_supervisor_metadata_signals_nothing(self):

@@ -140,8 +140,15 @@ class AssessTests(unittest.TestCase):
         entries = [("README.md", 500, 0, True), ("src/a.py", 90, 90, False), ("notes/y.md", 90, 90, False)]
         self.assertEqual(shared_docs.assess(entries), [])
 
-    def test_nested_docs_are_shared(self):
-        self.assertEqual(len(shared_docs.assess([("docs/x/y.md", 0, 30, False)])), 1)
+    def test_top_level_and_nested_docs_are_shared(self):
+        for path in ("docs/y.md", "docs/x/y.md", "context/y.md"):
+            with self.subTest(path=path):
+                self.assertEqual(len(shared_docs.assess([(path, 0, 30, False)])), 1)
+
+    def test_documented_patterns_match_the_code(self):
+        text = (Path(__file__).resolve().parents[1] / "context/shared-docs-check.md").read_text(encoding="utf-8")
+        for pattern in shared_docs.DEFAULT_PATTERNS:
+            self.assertIn(f"`{pattern}`", text)
 
     def test_thresholds_are_inclusive_limits(self):
         at_limit = shared_docs.assess([("README.md", 40, 20, False)])[0]

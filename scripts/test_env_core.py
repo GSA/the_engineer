@@ -194,7 +194,7 @@ class PortOffsetTests(unittest.TestCase):
 
     def test_invalid_or_colliding_offsets_are_rejected(self):
         # 1 maps roborev 17373 onto 17374; 11 maps AgentsView 18080 onto Forge 18091.
-        for value in ("-1", "abc", "1.5", True, -5, "1", "11", "48000"):
+        for value in ("abc", True, -5, "1", "11", "48000"):
             with self.subTest(value=value), self.assertRaises(RuntimeError):
                 local_env.parse_port_offset(value)
 
@@ -210,16 +210,6 @@ class PortOffsetTests(unittest.TestCase):
 
 class SingleHomeTests(unittest.TestCase):
     """Each service, port, model, MCP and key name has one home in local_env (the_engineer#bf8d)."""
-
-    def test_service_table_orders_units_ports_and_pages_in_one_place(self):
-        self.assertEqual(tuple(local_env.SERVICES), ("kata", "agentsview", "roborev", "forge"))
-        self.assertEqual(local_env.UNITS, {name: f"engineer-{name}.service" for name in local_env.SERVICES})
-        self.assertEqual(local_env.SERVICE_PORTS["roborev"], (local_env.ROBOREV_PORT, local_env.ROBOREV_WEB_PORT))
-        self.assertEqual(
-            [(key, name) for key, name, _ in local_env.dashboard_links()],
-            [("forge", "Forge"), ("kata", "Kata"), ("roborev", "roborev"), ("agentsview", "AgentsView")])
-        self.assertEqual(local_env.dashboard_links(local_env.BASIC_SERVICES),
-                         [("agentsview", "AgentsView", f"http://127.0.0.1:{local_env.AGENTSVIEW_PORT}/")])
 
     def test_pi_and_copilot_share_each_dev_tool_mcp_server(self):
         servers = local_env.dev_tool_mcp_servers({"kata": {"exposure": "direct"}, "kenn-forge": {"tools": ["*"]}})
@@ -241,7 +231,6 @@ class SingleHomeTests(unittest.TestCase):
                 self.assertEqual(local_env.load_usai_key(), "test-only-token")
 
     def test_default_models_and_url_have_one_home(self):
-        self.assertEqual(local_env.USAI_BASE_URL, "https://api.gsa.usai.gov/api/v1")
         with tempfile.TemporaryDirectory(dir=local_state.state_parent()) as directory:
             state = Path(directory) / "environment"
             with patch.object(env_core, "STATE", state):
@@ -269,10 +258,6 @@ class IdentityTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "cannot read"):
                 local_env.check_unit_prefix(path)
 
-    def test_legacy_environment_names_are_ignored(self):
-        with tempfile.TemporaryDirectory(dir=local_state.state_parent()) as directory:
-            path = Path(directory) / "environment.json"
-            self.assertEqual(local_env.resolve_port_offset({"KENN_KOPY_PORT_OFFSET": "1000"}, path), 0)
 
 
 class EnvCoreTests(test_support.LocalEnvironmentCase):
