@@ -326,15 +326,11 @@ class PocketEngineerTests(EngineerTestCase):
         found = engineer.detect_pocket_engineer()
         self.assertEqual(found.key, config / "usai-api-key")
 
-    def test_the_older_simple_engineer_name_is_detected_too(self):
-        config = self.make_pocket("simple-engineer")
-        self.assertEqual(engineer.detect_pocket_engineer().key, config / "usai-api-key")
-
-    def test_a_usable_key_under_the_older_name_wins_over_a_keyless_newer_install(self):
+    def test_an_old_install_is_not_detected_or_used_for_key_reuse(self):
+        self.make_pocket("simple-engineer")
+        self.assertIsNone(engineer.detect_pocket_engineer())
         self.make_pocket(key=None)
-        config = self.make_pocket("simple-engineer")
-        found = engineer.detect_pocket_engineer()
-        self.assertEqual(found.key, config / "usai-api-key")
+        self.assertIsNone(engineer.detect_pocket_engineer().key)
 
     def test_pocket_engineer_without_a_key_is_detected_with_no_key(self):
         self.make_pocket(key=None)
