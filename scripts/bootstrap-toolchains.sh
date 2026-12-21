@@ -118,12 +118,14 @@ if [[ "$("$go_root/bin/go" version)" != "go version go$GO_VERSION linux/amd64" ]
     exit 1
 fi
 
-binary=".local/tools/bun-$BUN_VERSION/node_modules/@oven/bun-linux-x64/bin/bun"
-if [[ ! -x "$binary" ]]; then
-    npm install --prefix ".local/tools/bun-$BUN_VERSION" --ignore-scripts \
-        --no-audit --no-fund --save-exact "@oven/bun-linux-x64@$BUN_VERSION"
-fi
-if [[ "$("$binary" --version)" != "$BUN_VERSION" ]]; then
-    echo "Bun version mismatch in $binary" >&2
-    exit 1
-fi
+for bun_version in "$BUN_VERSION" "$AGENTSVIEW_BUN_VERSION"; do
+    binary=".local/tools/bun-$bun_version/node_modules/@oven/bun-linux-x64/bin/bun"
+    if [[ ! -x "$binary" ]]; then
+        npm install --prefix ".local/tools/bun-$bun_version" --ignore-scripts \
+            --no-audit --no-fund --save-exact "@oven/bun-linux-x64@$bun_version"
+    fi
+    if [[ "$("$binary" --version)" != "$bun_version" ]]; then
+        echo "Bun version mismatch in $binary" >&2
+        exit 1
+    fi
+done
