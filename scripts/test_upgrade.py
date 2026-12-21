@@ -197,6 +197,7 @@ class LiveRollbackTests(TempRoot):
             # Every live command is `python local_env.py <subcommand> ...`.
             "sh": lambda command, **kw: self.calls.append(("sh", command[2])) or "",
             "gate": lambda timeout=180: self.calls.append(("gate",)),
+            "migrate_kata": lambda: self.calls.append(("migrate_kata",)),
         }.items():
             patcher = patch.object(upgrade, name, value)
             patcher.start()
@@ -289,7 +290,7 @@ class LiveRollbackTests(TempRoot):
         units = [upgrade.UNITS[name] for name in upgrade.SERVICES]
         self.assertEqual(self.calls, [
             *(("stop", unit) for unit in reversed(units)), ("install_pi", "1.5.0"),
-            ("sh", "setup"), ("sh", "install-pi-extensions"),
+            ("sh", "setup"), ("sh", "install-pi-extensions"), ("migrate_kata",),
             *(("restart", unit) for unit in units), ("gate",),
         ])
 
@@ -311,7 +312,7 @@ class LiveRollbackTests(TempRoot):
         units = [upgrade.UNITS[name] for name in upgrade.SERVICES]
         stops = [("stop", unit) for unit in reversed(units)]
         self.assertEqual(self.calls, [
-            *stops, ("install_pi", "1.5.0"), ("sh", "setup"), ("sh", "install-pi-extensions"),
+            *stops, ("install_pi", "1.5.0"), ("sh", "setup"), ("sh", "install-pi-extensions"), ("migrate_kata",),
             *(("restart", unit) for unit in units), ("gate",),
             *stops, ("install_pi", "1.4.0"), ("sh", "install-pi-extensions"),
             *(("start", unit) for unit in units), ("gate",),

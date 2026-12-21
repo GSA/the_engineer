@@ -29,7 +29,7 @@ fi
 for project in "$@"; do
     case "$project" in
         roborev|kata|forge) bun_version=$BUN_VERSION ;;
-        agentsview) bun_version= ;;
+        agentsview) bun_version=$AGENTSVIEW_BUN_VERSION ;;
         *) echo "Unknown build target: $project" >&2; exit 2 ;;
     esac
 
@@ -50,7 +50,8 @@ for project in "$@"; do
                 echo "Expected workspace-local Bun $bun_version; see context/tools.md." >&2
                 exit 1
             fi
-            bun install --frozen-lockfile
+            # AgentsView's Makefile installs its own frontend/ packages.
+            [[ "$project" == agentsview ]] || bun install --frozen-lockfile
             # Forge's frontend target otherwise invokes an unfrozen install.
             if [[ "$project" == forge ]]; then
                 make build -o frontend-deps

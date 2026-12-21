@@ -47,7 +47,7 @@ shortcuts on WSL (see `README.md`, "Windows desktop shortcuts").
   manage it with `scripts/local_env.py` (`./engineer install`/`uninstall`
   refuse it).
 - Services, pinned versions, ports and models: `context/tools.md` (URLs in
-  `README.md`). Pi `1.8.0` runs with `pi-subagents` `0.90.0`.
+  `README.md`). Pi `1.10.0` runs with `pi-subagents` `0.91.0`.
 - Registered Forge repositories: `gsa/the_engineer` (`~/engineer`) and
   `gsa/the_librarian` (`~/the_librarian`). Forge Kata mappings:
   `gsa/the_engineer` -> `the_engineer`, `gsa/the_librarian` -> `the_librarian`,

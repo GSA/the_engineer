@@ -466,6 +466,37 @@ def restart_services():
         systemctl("restart", UNITS[name])
 
 
+def migrate_kata(timeout=180):
+    """Start Kata once with migration consent, so a development build can upgrade the schema.
+
+    Kata development builds refuse to migrate an existing SQLite database
+    without consent. Cutover holds a fresh snapshot, and rollback restores it.
+    """
+    command = [*local_env.kata_service_command(), "--allow-dev-migration"]
+    log("migrating Kata data with the candidate binary")
+    process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + timeout
+    try:
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise UpgradeError(f"Kata migration failed: {process.stderr.read().strip()}")
+            try:
+                sh(["curl", "-fsS", "-o", "/dev/null", f"{local_env.KATA_URL}/api/v1/health"], capture=True, timeout=10)
+            except UpgradeError:
+                time.sleep(1)
+                continue
+            return
+        raise UpgradeError(f"Kata did not become healthy within {timeout}s while migrating")
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
 def cutover(manifest, gate_timeout=180):
     """Switch live services to the checked-out candidate, rolling back to `manifest` on failure.
 
@@ -496,6 +527,7 @@ def cutover(manifest, gate_timeout=180):
             install_pi(candidate["pins"]["pi"], config["pi_executable"])
         sh(setup_command(config), timeout=300)
         sh(local_env_command("install-pi-extensions"), timeout=600)
+        migrate_kata()
         restart_services()
         gate(gate_timeout)
     except BaseException as error:

@@ -9,10 +9,10 @@ URLs are in `README.md` ("Everyday commands"); API and MCP ports in
 
 | Service (running version) | Systemd unit | Persistent data under `.local/environment/` |
 | --- | --- | --- |
-| Kata (`v0.26.0-2-gaea21117`) | `engineer-kata.service` | `kata/kata.db` |
-| roborev (`v0.78.0-1-g4d51f9cc`) | `engineer-roborev.service` | `roborev/config.toml`, `roborev/reviews.db` |
-| AgentsView (`v0.50.0-89-g39cd4083d`) | `engineer-agentsview.service` | `agentsview/data/sessions.db` |
-| Forge (`v0.11.0`) | `engineer-forge.service` | `forge/config.toml`, `forge/forge.db` |
+| Kata (`v0.27.0-75-gc00b1770`) | `engineer-kata.service` | `kata/kata.db` |
+| roborev (`v0.79.0-73-g31e2fa3c`) | `engineer-roborev.service` | `roborev/config.toml`, `roborev/reviews.db` |
+| AgentsView (`v0.52.0-124-g72ecca030`) | `engineer-agentsview.service` | `agentsview/data/sessions.db` |
+| Forge (`v0.12.0-62-g0fab4952f`) | `engineer-forge.service` | `forge/config.toml`, `forge/forge.db` |
 
 `scripts/local_env.py` re-exports the one home of each service, port, model and key name
 (`scripts/env_core.py`, `scripts/usai.py`; layout in `context/local-env-modules.md`):
@@ -300,7 +300,8 @@ evidence.
   sources it; `local_env.toolchain_pins()` parses it; `fetch_verified` in
   `bootstrap-toolchains.sh` is the one download-and-checksum helper. Bump a
   version and its checksum together. CI's `setup-bun` version must equal
-  `BUN_VERSION` (`test_toolchain_pins.py` checks it):
+  `BUN_VERSION` (`test_toolchain_pins.py` checks it). AgentsView builds with
+  its own `AGENTSVIEW_BUN_VERSION`, from its `packageManager` field:
   ```sh
   bash scripts/bootstrap-toolchains.sh
   bash scripts/build.sh agentsview kata
