@@ -61,7 +61,7 @@ STATE = RUNTIME_ROOT / ".local/environment"
 
 GLOBAL_PI = Path.home() / ".pi/agent"
 
-PI_VERSION = "1.8.0"
+PI_VERSION = "1.10.0"
 
 LEGACY_PI_REVIEW_EXTENSION = "npm:@nqbao/pi-json-schema@0.1.1"
 
