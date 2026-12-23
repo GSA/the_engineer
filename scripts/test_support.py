@@ -41,8 +41,8 @@ def private_environment(case, *, prefix="engineer-test-", state="environment", h
     return paths
 
 
-class LocalEnvironmentCase(unittest.TestCase):
-    """A configured private environment: `setup` has run against a synthetic corpus and Forge binary."""
+class IsolatedStateCase(unittest.TestCase):
+    """A private STATE, HOME and global Pi directory; `state` itself is not created."""
 
     def setUp(self):
         private = private_environment(self, prefix="local-env-test-", home="real-home")
@@ -53,6 +53,41 @@ class LocalEnvironmentCase(unittest.TestCase):
         self.global_pi = self.root / "global-pi"
         self.global_pi.mkdir()
         patch.object(env_core, "GLOBAL_PI", self.global_pi).start()
+
+    def key(self):
+        local_env.private_write(self.state / "secrets/usai-api-key", "test-only-token\n", replace=True)
+
+    def save_catalog(self, limits):
+        local_env.save_usai_catalog("https://usai.example.test/v1", sorted(limits), limits)
+
+    def provider(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            local_env.configure_provider("https://usai.example.test/v1", "demo-model", "openai-completions")
+
+
+class PrivateStateCase(IsolatedStateCase):
+    """Isolated state holding only `environment.json`, `secrets` and `pi`, with no `setup` output.
+
+    For tests that read or write a few files under `state`; use `LocalEnvironmentCase` when a
+    test needs the generated configs, extension copy, or any installation, migration, permission
+    or launch behavior of `setup`.
+    """
+
+    def setUp(self):
+        super().setUp()
+        for name in ("", "secrets", "pi"):
+            env_core.private_dir(self.state / name)
+        config = {"unit_prefix": "engineer"}
+        if env_core.PORT_OFFSET:
+            config["port_offset"] = env_core.PORT_OFFSET
+        env_core.json_write(self.state / "environment.json", config)
+
+
+class LocalEnvironmentCase(IsolatedStateCase):
+    """A configured private environment: `setup` has run against a synthetic corpus and Forge binary."""
+
+    def setUp(self):
+        super().setUp()
         self.corpus = self.root / "corpus"
         server = self.corpus / "tools/context-mcp/.venv/bin/qualified-context-mcp"
         server.parent.mkdir(parents=True)
@@ -71,13 +106,3 @@ class LocalEnvironmentCase(unittest.TestCase):
         patch.object(services, "forge_probe", return_value=None).start()
         with contextlib.redirect_stdout(io.StringIO()):
             local_env.setup(self.corpus, self.binary)
-
-    def provider(self):
-        with contextlib.redirect_stdout(io.StringIO()):
-            local_env.configure_provider("https://usai.example.test/v1", "demo-model", "openai-completions")
-
-    def key(self):
-        local_env.private_write(self.state / "secrets/usai-api-key", "test-only-token\n", replace=True)
-
-    def save_catalog(self, limits):
-        local_env.save_usai_catalog("https://usai.example.test/v1", sorted(limits), limits)

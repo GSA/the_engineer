@@ -15,7 +15,7 @@ import test_support
 import usai
 
 
-class UsaiTests(test_support.LocalEnvironmentCase):
+class UsaiTests(test_support.PrivateStateCase):
     """Tests for USAi keys, the model catalog and model limits."""
 
     def test_provider_reads_the_key_through_the_helper_command_per_request(self):
@@ -32,6 +32,7 @@ class UsaiTests(test_support.LocalEnvironmentCase):
         config["providers"]["usai"]["models"] = [{"id": "new-unverified-model"}]
         local_env.json_write(path, config, replace=True)
         with patch.object(usai, "load_usai_key") as key, \
+                patch.object(local_env.env_core, "verify_pi", return_value="/usr/bin/pi"), \
                 self.assertRaisesRegex(RuntimeError, "missing from pi/models.json"):
             local_env.pi_launch(["--no-session", "-p", "Synthetic test"])
         key.assert_not_called()
@@ -114,6 +115,7 @@ class UsaiTests(test_support.LocalEnvironmentCase):
 
     def test_set_key_links_both_profiles_without_copying_token_or_settings(self):
         models, settings = self.cli_providers()
+        local_env.json_write(self.state / "pi/settings.json", {"defaultThinkingLevel": "off"})
         before = (self.state / "pi/settings.json").read_bytes()
         output = io.StringIO()
         for token in ("first-test-only-token", "rotated-test-only-token"):
