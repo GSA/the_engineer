@@ -14,7 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import accept
+import handoff
 import env_core
 import local_env
 import local_state
@@ -426,7 +426,7 @@ class SharedHelperTests(unittest.TestCase):
             cursor = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query).get("cursor")
             return pages[cursor[0] if cursor else None]
 
-        with patch.object(accept, "handoff_get", get):
+        with patch.object(handoff, "handoff_get", get):
             jobs = local_env.roborev_jobs(branch="feature/x")
             self.assertEqual(next(jobs)["id"], 1)
             self.assertEqual(len(paths), 1)

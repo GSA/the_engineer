@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import accept
+import handoff
 import local_env
 import services
 
@@ -17,6 +18,14 @@ class FacadeTests(unittest.TestCase):
         for name, module in local_env._OWNERS.items():
             with self.subTest(name):
                 self.assertIs(getattr(local_env, name), getattr(module, name))
+
+    def test_no_two_modules_define_the_same_facade_name(self):
+        seen = {}
+        for module in local_env._MODULES:
+            for name in local_env._exported(module):
+                with self.subTest(name):
+                    self.assertNotIn(name, seen, f"{module.__name__} and {seen.get(name)} both define it")
+                seen.setdefault(name, module.__name__)
 
     def test_unknown_names_are_missing(self):
         with self.assertRaises(AttributeError):
@@ -38,12 +47,13 @@ class CommandTableTests(unittest.TestCase):
                 "configure-provider", "register", "init-repo", "configure-librarian")
 
     def test_failing_checks_exit_one_and_clean_runs_exit_zero(self):
-        for name, target, argv in (("accept", "accept", ["accept"]),
-                                   ("verify-pi-policy", "verify_pi_policy", ["verify-pi-policy"]),
-                                   ("verify-handoff", "verify_handoff", ["verify-handoff", "ws1"])):
+        for name, module, target, argv in (("accept", accept, "accept", ["accept"]),
+                                           ("verify-pi-policy", accept, "verify_pi_policy", ["verify-pi-policy"]),
+                                           ("verify-handoff", handoff, "verify_handoff",
+                                            ["verify-handoff", "ws1"])):
             for failures, status in (([], 0), (["check"], 1)):
                 with self.subTest(name, failures=failures), \
-                        patch.object(accept, target, return_value=failures), \
+                        patch.object(module, target, return_value=failures), \
                         patch.object(sys, "argv", ["local_env.py", *argv]):
                     self.assertEqual(local_env.main(), status)
 

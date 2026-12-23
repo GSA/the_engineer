@@ -11,6 +11,7 @@ import desktop
 import engineer
 import host_setup
 import local_env
+import repo_setup
 import test_support
 import usai
 
@@ -563,7 +564,7 @@ class AddRepoTests(EngineerTestCase):
         def init(path):
             local_env.repo_init_module().install_guard(repo)
             return 0
-        with patch.object(accept, "init_repo", side_effect=init), \
+        with patch.object(repo_setup, "init_repo", side_effect=init), \
                 contextlib.redirect_stdout(io.StringIO()):
             engineer.add_repo(engineer.build_parser().parse_args(["add-repo", str(repo)]))
         self.assertEqual(engineer.load_manifest()["repos"],
@@ -580,10 +581,10 @@ class AddRepoTests(EngineerTestCase):
             hook = repo / ".git/hooks/post-commit"
             hook.write_text("#!/bin/sh\nroborev post-commit\n")
             return 1
-        with patch.object(accept, "init_repo", side_effect=partial), \
+        with patch.object(repo_setup, "init_repo", side_effect=partial), \
                 contextlib.redirect_stdout(io.StringIO()):
             engineer.add_repo(engineer.build_parser().parse_args(["add-repo", str(repo)]))
-        with patch.object(accept, "init_repo", return_value=0), \
+        with patch.object(repo_setup, "init_repo", return_value=0), \
                 contextlib.redirect_stdout(io.StringIO()):
             engineer.add_repo(engineer.build_parser().parse_args(["add-repo", str(repo)]))
         self.assertTrue(engineer.load_manifest()["repos"][0]["hooks_added"])
