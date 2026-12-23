@@ -1232,8 +1232,7 @@ test("the finishing prompt verifies the PR link and reports an unverified one wi
     expect(FINISHING_BRANCH_OVERRIDE).toContain("do not republish");
 });
 
-// Repositories that configure ruff gate CI on `ruff check`; Pi runs it before `git push` so a
-// lint failure is fixed locally instead of burning a CI run and the tokens to read its log.
+// The push guard runs repository checks before publication; fixtures model tool results.
 function ruffFixture({ exit = 1, output = "tools/x.py:1:1: F401 `os` imported but unused\n", config = "ruff.toml" } = {}) {
     const bin = join(cwd, "ruffbin");
     mkdirSync(bin, { recursive: true });
@@ -1259,7 +1258,7 @@ test("git push is blocked with ruff's findings when the repository's ruff check 
     expect(calls()[0].args).toEqual(expect.arrayContaining(["check", "--no-cache"]));
 });
 
-test("git push runs when ruff passes, is not configured, or is not installed", async () => {
+test("git push runs when ruff passes or is not configured, but blocks a missing tool", async () => {
     const calls = ruffFixture({ exit: 0, output: "All checks passed!\n" });
     expect((await bashCall(load(), "git push -u origin HEAD")).outcome).toBeUndefined();
     expect(calls()).toHaveLength(1);
@@ -1270,12 +1269,12 @@ test("git push runs when ruff passes, is not configured, or is not installed", a
     writeFileSync(join(cwd, "pyproject.toml"), "[tool.ruff.lint]\nselect = ['F']\n");
     expect((await bashCall(load(), "git push")).outcome.block).toBe(true);
     process.env.PATH = "/usr/bin:/bin";
-    expect((await bashCall(load(), "git push")).outcome).toBeUndefined();
+    expect((await bashCall(load(), "git push")).outcome.block).toBe(true);
 });
 
-test("a ruff configuration or runtime error (exit 2) does not block the push", async () => {
+test("a ruff configuration or runtime error blocks the push", async () => {
     ruffFixture({ exit: 2, output: "ruff failed\n" });
-    expect((await bashCall(load(), "git push")).outcome).toBeUndefined();
+    expect((await bashCall(load(), "git push")).outcome.block).toBe(true);
 });
 
 test("only real git push commands are checked, through git options, wrappers and bash -c", async () => {
@@ -1333,9 +1332,57 @@ if (existsSync("bad")) { console.log("F401 in " + process.cwd()); process.exit(1
     expect((await bashCall(load(), "git -C repo-a push")).outcome).toBeUndefined();
 });
 
-test("ENGINEER_DISABLE_RUFF_GATE=1 lets a failing push run", async () => {
+test("explicit lint commands override detection and stop on a failed check", async () => {
     const calls = ruffFixture();
-    process.env.ENGINEER_DISABLE_RUFF_GATE = "1";
+    writeFileSync(join(cwd, ".engineer-lint.json"), JSON.stringify({ commands: [
+        [process.execPath, "-e", "process.exit(0)"],
+        [process.execPath, "-e", "console.error('custom lint failure'); process.exit(1)"],
+    ] }));
+    const { outcome } = await bashCall(load(), "git push");
+    expect(outcome.block).toBe(true);
+    expect(outcome.reason).toContain("custom lint failure");
+    expect(calls()).toHaveLength(0);
+    writeFileSync(join(cwd, ".engineer-lint.json"), JSON.stringify({ commands: [[process.execPath, "-e", "process.exit(0)"]] }));
+    expect((await bashCall(load(), "git push")).outcome).toBeUndefined();
+});
+
+test("invalid repository lint configuration blocks publication", async () => {
+    writeFileSync(join(cwd, ".engineer-lint.json"), '{"commands":[]}');
+    expect((await bashCall(load(), "git push")).outcome.block).toBe(true);
+});
+
+function lintToolFixture(program, exit, output = "lint finding") {
+    const bin = join(cwd, "lintbin");
+    mkdirSync(bin, { recursive: true });
+    const log = join(cwd, "lint-calls.json");
+    writeFileSync(join(bin, program), `#!${process.execPath}\nimport { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)));\nconsole.log(${JSON.stringify(output)});\nprocess.exit(${exit});\n`, { mode: 0o700 });
+    process.env.PATH = `${bin}:${saved.PATH}`;
+    return () => JSON.parse(readFileSync(log, "utf8"));
+}
+
+test("Go modules run golint with failure exit status, or configured golangci-lint", async () => {
+    writeFileSync(join(cwd, "go.mod"), "module example.test/lint\n");
+    const golint = lintToolFixture("golint", 1);
+    expect((await bashCall(load(), "git push")).outcome.block).toBe(true);
+    expect(golint()).toEqual(["-set_exit_status", "./..."]);
+    writeFileSync(join(cwd, ".golangci.yml"), "version: '2'\n");
+    const golangci = lintToolFixture("golangci-lint", 0);
+    expect((await bashCall(load(), "git push")).outcome).toBeUndefined();
+    expect(golangci()).toEqual(["run", "./..."]);
+});
+
+test("package lint uses the repository package manager and reports failures", async () => {
+    writeFileSync(join(cwd, "package.json"), JSON.stringify({ packageManager: "pnpm@10.0.0", scripts: { lint: "eslint ." } }));
+    const calls = lintToolFixture("pnpm", 1, "eslint finding");
+    const { outcome } = await bashCall(load(), "git push");
+    expect(outcome.block).toBe(true);
+    expect(outcome.reason).toContain("eslint finding");
+    expect(calls()).toEqual(["run", "lint"]);
+});
+
+test("ENGINEER_DISABLE_LINT_GATE=1 lets the operator bypass checks", async () => {
+    const calls = ruffFixture();
+    process.env.ENGINEER_DISABLE_LINT_GATE = "1";
     expect((await bashCall(load(), "git push")).outcome).toBeUndefined();
     expect(calls()).toHaveLength(0);
 });

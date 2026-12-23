@@ -43,6 +43,14 @@ https://github.com/kenn-io/constitution).
   transitions reuse the allowance. In a Forge workspace Pi enforces this budget;
   on a possible review loop, stop reviewing and hand off, but still push the
   feature branch and open a draft PR.
+- Before pushing or creating/updating a PR, run the repository's CI lint,
+  format-check and static-analysis commands from its workflow, `AGENTS.md`
+  or documented check script, using its pinned tools and CI scope. Rerun after
+  code changes, conflict resolution or review fixes. Fix failures before
+  ready-for-review publication; report missing tools or unresolved failures as
+  blockers, with a draft PR only for explicit handoff. Record commands and
+  results in the PR or Kata. Passing tests or Engineer preflight do not replace
+  lint checks.
 - Before pushing or opening a PR, run
   `python3 scripts/workflow-gates.py preflight` (or `./engineer preflight`)
   where that script exists: a read-only report with `next_steps`; exit 1 is

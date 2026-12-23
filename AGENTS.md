@@ -7,6 +7,11 @@
 - Ask before consequential assumptions. Prefer simple code and a useful,
   maintainable result over extensive prose or fast delivery.
 - Work incrementally; verify actual behavior before claiming completion.
+- Before pushing or creating/updating a PR, run the repository's CI lint,
+  format-check and static-analysis commands with its pinned tools. Rerun after
+  code changes or conflict resolution. Record commands and results in the PR
+  or Kata; resolve failures before ready-for-review publication. Report missing
+  tools or unresolved failures as blockers; use a draft PR only for handoff.
 - Use native `kata` commands and repository `.kata.toml` bindings for tasks.
   Search before creating, claim before working, and close only with verified
   completion/evidence.
