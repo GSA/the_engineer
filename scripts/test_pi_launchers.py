@@ -141,6 +141,109 @@ class PiLauncherTests(test_support.LocalEnvironmentCase):
                 self.assertEqual(command, ["/usr/bin/pi", *subcmd])
                 self.assertNotIn("USAI_API_KEY", env)
 
+    def test_permissive_key_is_rejected(self):
+        self.provider()
+        self.key()
+        (self.state / "secrets/usai-api-key").chmod(0o644)
+        with self.assertRaisesRegex(RuntimeError, "private regular file"):
+            local_env.pi_launch([])
+
+    def test_symlink_key_is_rejected(self):
+        self.provider()
+        target = self.root / "outside-key"
+        target.write_text("test-only-token")
+        (self.state / "secrets/usai-api-key").symlink_to(target)
+        with self.assertRaises(OSError):
+            local_env.pi_launch([])
+        with self.assertRaises(OSError):
+            local_env.private_write(self.state / "secrets/usai-api-key", "replacement", replace=True)
+        self.assertEqual(target.read_text(), "test-only-token")
+
+    def test_model_and_key_overrides_are_rejected(self):
+        for flag in ("--api-key", "--api-key=anything", "--provider", "--model=other"):
+            with self.subTest(flag=flag), self.assertRaisesRegex(RuntimeError, "saved USAi model"):
+                local_env.pi_launch([flag])
+
+    def test_pi_launch_honors_forge_limit_env_without_exceeding_tracked_limits(self):
+        self.provider()
+        self.key()
+        local_env.json_write(self.state / "usai.json", {"model": "gemini-4-argon"}, replace=True)
+        path = self.state / "pi/models.json"
+
+        def window():
+            entries = json.loads(path.read_text())["providers"]["usai"]["models"]
+            return next(e for e in entries if e["id"] == "gemini-4-argon")
+        with patch.dict(os.environ, {"ENGINEER_MODEL": "gemini-4-argon", "ENGINEER_MODEL_CONTEXT_WINDOW": "150000",
+                                     "ENGINEER_MODEL_MAX_TOKENS": "20000"}):
+            local_env.pi_launch(["--no-session"])
+        self.assertEqual((window()["contextWindow"], window()["maxTokens"]), (150_000, 20_000))
+        with patch.dict(os.environ, {"ENGINEER_MODEL_CONTEXT_WINDOW": "900000"}):
+            local_env.pi_launch(["--no-session"])
+        self.assertEqual(window()["contextWindow"], 200_000)
+        # A limit pinned for another model is ignored.
+        with patch.dict(os.environ, {"ENGINEER_MODEL": "claude-sonnet-5.5", "ENGINEER_MODEL_CONTEXT_WINDOW": "1000"}):
+            local_env.pi_launch(["--no-session"])
+        self.assertEqual(window()["contextWindow"], 200_000)
+        for bad in ({"ENGINEER_MODEL_CONTEXT_WINDOW": "lots"}, {"ENGINEER_MODEL_CONTEXT_WINDOW": "0"},
+                    {"ENGINEER_MODEL_CONTEXT_WINDOW": "10000", "ENGINEER_MODEL_MAX_TOKENS": "10000"}):
+            with self.subTest(bad=bad), patch.dict(os.environ, bad), self.assertRaises(RuntimeError):
+                local_env.pi_launch(["--no-session"])
+
+    def test_configure_provider_supports_adversarial_coder_reviewer_pairings_and_rollback(self):
+        self.key()
+        for coder, reviewer, coder_family, reviewer_family in (
+            ("claude-opus-5.5", "gpt-6.1-sol-latest-guardrails-defaultv2", "claude", "openai"),
+            ("gpt-6.1-sol-latest-guardrails-defaultv2", "claude-opus-5.5", "openai", "claude"),
+            ("gemini-4-argon", "gpt-6.1-sol-latest-guardrails-defaultv2", "gemini", "openai"),
+        ):
+            with self.subTest(coder=coder, reviewer=reviewer):
+                local_env.configure_provider(
+                    "https://usai.example.test/v1",
+                    coder,
+                    "openai-completions",
+                    review_model=reviewer,
+                )
+                usai_cfg = json.loads((self.state / "usai.json").read_text())
+                self.assertEqual(usai_cfg, {"model": coder, "review_model": reviewer})
+                roborev_cfg = tomllib.loads((self.state / "roborev/config.toml").read_text())
+                self.assertEqual(roborev_cfg["default_model"], reviewer)
+                self.assertEqual(roborev_cfg["review_model"], reviewer)
+                local_env.validate_roborev_config()
+                coder_cmd, _ = local_env.pi_launch(["-p", "code"])
+                self.assertEqual(coder_cmd[1:5], ["--provider", "usai", "--model", coder])
+                reviewer_cmd, _ = local_env.pi_launch(["--model", reviewer, "-p", "--no-session"])
+                self.assertEqual(reviewer_cmd[1:5], ["--provider", "usai", "--model", reviewer])
+                self.assertEqual(reviewer_cmd[5:], ["-p", "--no-session"])
+                argon_cmd, _ = local_env.pi_launch(["--model", "gemini-4-argon", "-p", "--no-session"])
+                self.assertEqual(argon_cmd[1:5], ["--provider", "usai", "--model", "gemini-4-argon"])
+                routing = local_env.model_routing()
+                self.assertEqual(
+                    routing,
+                    {
+                        "coder_model": coder,
+                        "coder_family": coder_family,
+                        "reviewer_model": reviewer,
+                        "reviewer_family": reviewer_family,
+                        "paired_adversarial": True,
+                    },
+                )
+        local_env.configure_provider(
+            "https://usai.example.test/v1",
+            "claude-opus-5.5",
+            "openai-completions",
+        )
+        self.assertEqual(json.loads((self.state / "usai.json").read_text()), {"model": "claude-opus-5.5"})
+        roborev_cfg = tomllib.loads((self.state / "roborev/config.toml").read_text())
+        self.assertNotIn("default_model", roborev_cfg)
+        self.assertNotIn("review_model", roborev_cfg)
+        local_env.validate_roborev_config()
+        with self.assertRaisesRegex(RuntimeError, "saved USAi model"):
+            local_env.pi_launch(["--model", "gpt-6.1-sol-latest-guardrails-defaultv2"])
+
+
+class TerminalAndGithubLauncherTests(test_support.PrivateStateCase):
+    """Tests for the terminal, GitHub CLI and exec launchers, which need only private state."""
+
     def test_terminal_uses_separate_private_socket_and_native_copilot_home(self):
         with patch.object(shutil, "which", return_value="/usr/bin/tmux"), \
                 patch.dict(os.environ, {
@@ -233,29 +336,6 @@ class PiLauncherTests(test_support.LocalEnvironmentCase):
                 runpy.run_path(str(local_env.ROOT / "scripts/terminal-local.py"), run_name="__main__")
         self.assertEqual(exit_result.exception.code, 2)
 
-    def test_permissive_key_is_rejected(self):
-        self.provider()
-        self.key()
-        (self.state / "secrets/usai-api-key").chmod(0o644)
-        with self.assertRaisesRegex(RuntimeError, "private regular file"):
-            local_env.pi_launch([])
-
-    def test_symlink_key_is_rejected(self):
-        self.provider()
-        target = self.root / "outside-key"
-        target.write_text("test-only-token")
-        (self.state / "secrets/usai-api-key").symlink_to(target)
-        with self.assertRaises(OSError):
-            local_env.pi_launch([])
-        with self.assertRaises(OSError):
-            local_env.private_write(self.state / "secrets/usai-api-key", "replacement", replace=True)
-        self.assertEqual(target.read_text(), "test-only-token")
-
-    def test_model_and_key_overrides_are_rejected(self):
-        for flag in ("--api-key", "--api-key=anything", "--provider", "--model=other"):
-            with self.subTest(flag=flag), self.assertRaisesRegex(RuntimeError, "saved USAi model"):
-                local_env.pi_launch([flag])
-
     def test_github_cli_uses_private_profile_without_inherited_tokens(self):
         with patch.object(Path, "is_file", return_value=True):
             with patch.object(os, "access", return_value=True):
@@ -274,82 +354,6 @@ class PiLauncherTests(test_support.LocalEnvironmentCase):
         with patch.object(Path, "is_file", return_value=False):
             with self.assertRaisesRegex(RuntimeError, "bootstrap-toolchains"):
                 local_env.github_cli_launch(["--version"])
-
-    def test_pi_launch_honors_forge_limit_env_without_exceeding_tracked_limits(self):
-        self.provider()
-        self.key()
-        local_env.json_write(self.state / "usai.json", {"model": "gemini-4-argon"}, replace=True)
-        path = self.state / "pi/models.json"
-
-        def window():
-            entries = json.loads(path.read_text())["providers"]["usai"]["models"]
-            return next(e for e in entries if e["id"] == "gemini-4-argon")
-        with patch.dict(os.environ, {"ENGINEER_MODEL": "gemini-4-argon", "ENGINEER_MODEL_CONTEXT_WINDOW": "150000",
-                                     "ENGINEER_MODEL_MAX_TOKENS": "20000"}):
-            local_env.pi_launch(["--no-session"])
-        self.assertEqual((window()["contextWindow"], window()["maxTokens"]), (150_000, 20_000))
-        with patch.dict(os.environ, {"ENGINEER_MODEL_CONTEXT_WINDOW": "900000"}):
-            local_env.pi_launch(["--no-session"])
-        self.assertEqual(window()["contextWindow"], 200_000)
-        # A limit pinned for another model is ignored.
-        with patch.dict(os.environ, {"ENGINEER_MODEL": "claude-sonnet-5.5", "ENGINEER_MODEL_CONTEXT_WINDOW": "1000"}):
-            local_env.pi_launch(["--no-session"])
-        self.assertEqual(window()["contextWindow"], 200_000)
-        for bad in ({"ENGINEER_MODEL_CONTEXT_WINDOW": "lots"}, {"ENGINEER_MODEL_CONTEXT_WINDOW": "0"},
-                    {"ENGINEER_MODEL_CONTEXT_WINDOW": "10000", "ENGINEER_MODEL_MAX_TOKENS": "10000"}):
-            with self.subTest(bad=bad), patch.dict(os.environ, bad), self.assertRaises(RuntimeError):
-                local_env.pi_launch(["--no-session"])
-
-    def test_configure_provider_supports_adversarial_coder_reviewer_pairings_and_rollback(self):
-        self.key()
-        for coder, reviewer, coder_family, reviewer_family in (
-            ("claude-opus-5.5", "gpt-6.1-sol-latest-guardrails-defaultv2", "claude", "openai"),
-            ("gpt-6.1-sol-latest-guardrails-defaultv2", "claude-opus-5.5", "openai", "claude"),
-            ("gemini-4-argon", "gpt-6.1-sol-latest-guardrails-defaultv2", "gemini", "openai"),
-        ):
-            with self.subTest(coder=coder, reviewer=reviewer):
-                local_env.configure_provider(
-                    "https://usai.example.test/v1",
-                    coder,
-                    "openai-completions",
-                    review_model=reviewer,
-                )
-                usai_cfg = json.loads((self.state / "usai.json").read_text())
-                self.assertEqual(usai_cfg, {"model": coder, "review_model": reviewer})
-                roborev_cfg = tomllib.loads((self.state / "roborev/config.toml").read_text())
-                self.assertEqual(roborev_cfg["default_model"], reviewer)
-                self.assertEqual(roborev_cfg["review_model"], reviewer)
-                local_env.validate_roborev_config()
-                coder_cmd, _ = local_env.pi_launch(["-p", "code"])
-                self.assertEqual(coder_cmd[1:5], ["--provider", "usai", "--model", coder])
-                reviewer_cmd, _ = local_env.pi_launch(["--model", reviewer, "-p", "--no-session"])
-                self.assertEqual(reviewer_cmd[1:5], ["--provider", "usai", "--model", reviewer])
-                self.assertEqual(reviewer_cmd[5:], ["-p", "--no-session"])
-                argon_cmd, _ = local_env.pi_launch(["--model", "gemini-4-argon", "-p", "--no-session"])
-                self.assertEqual(argon_cmd[1:5], ["--provider", "usai", "--model", "gemini-4-argon"])
-                routing = local_env.model_routing()
-                self.assertEqual(
-                    routing,
-                    {
-                        "coder_model": coder,
-                        "coder_family": coder_family,
-                        "reviewer_model": reviewer,
-                        "reviewer_family": reviewer_family,
-                        "paired_adversarial": True,
-                    },
-                )
-        local_env.configure_provider(
-            "https://usai.example.test/v1",
-            "claude-opus-5.5",
-            "openai-completions",
-        )
-        self.assertEqual(json.loads((self.state / "usai.json").read_text()), {"model": "claude-opus-5.5"})
-        roborev_cfg = tomllib.loads((self.state / "roborev/config.toml").read_text())
-        self.assertNotIn("default_model", roborev_cfg)
-        self.assertNotIn("review_model", roborev_cfg)
-        local_env.validate_roborev_config()
-        with self.assertRaisesRegex(RuntimeError, "saved USAi model"):
-            local_env.pi_launch(["--model", "gpt-6.1-sol-latest-guardrails-defaultv2"])
 
 
 if __name__ == "__main__":
