@@ -131,6 +131,9 @@ there, copy it here, update the pin.
   `forge-roborev-budget.json` budget file, `roborev job list`, `kata show` and
   Forge's workspace and targets API, and enqueues, claims or registers
   nothing. Run it once before `git push`; agents follow its `next_steps`.
+- `python3 scripts/bounded-run.py run|wait|status|stop`: owned command with a total
+  deadline, durable log, exit status and process-tree cleanup; usage in
+  `context/bounded-waits.md`.
 - `scripts/tool-failures.py`: mines Pi and Copilot session history for failed tool
   calls by tool and cause; the latest report and fixes are in
   `context/tool-failures.md`. The Forge extension appends a `Recovery:` line to
