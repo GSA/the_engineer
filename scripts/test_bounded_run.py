@@ -55,7 +55,7 @@ class BoundedRunCase(unittest.TestCase):
 
     def detached(self, timeout, code, *args, name="bg"):
         run_dir = self.root / name
-        self.tool("run", "--detach", "--timeout", str(timeout), "--dir", str(run_dir), "--",
+        self.tool("run", "--detach", "--timeout", str(timeout), "--dir", str(run_dir), "--log-bytes", "1000", "--",
                   sys.executable, "-c", code, *args).check_returncode()
         return run_dir
 
@@ -135,6 +135,43 @@ class BoundedRunCase(unittest.TestCase):
         self.assertLessEqual((run_dir / "output.log").stat().st_size, 1000)
         self.assertGreater(status["dropped_bytes"], 0)
         self.assertIn("LAST LINE", (run_dir / "tail.log").read_text())
+
+    def test_launch_failure_reports_127_without_a_traceback(self):
+        done = self.tool("run", "--timeout", "5", "--dir", str(self.root / "nope"), "--", "/nonexistent/command")
+        self.assertEqual(done.returncode, 127)
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertEqual(json.loads((self.root / "nope/status.json").read_text())["state"], "failed")
+
+    def test_session_escaping_child_is_stopped_on_timeout(self):
+        pid_file = self.root / "escaped.pid"
+        code = ("import subprocess,sys,time;"
+                "p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(300)'],start_new_session=True);"
+                "open(sys.argv[1],'w').write(str(p.pid));time.sleep(300)")
+        done, status, _ = self.run_command(1.5, code, str(pid_file), name="escape")
+        child = self.child_pid(pid_file)
+        self.assertEqual(status["state"], "timed_out")
+        self.assertFalse(alive(child))
+
+    def test_final_burst_and_later_stage_survive_a_small_log_cap(self):
+        run_dir = self.root / "burst"
+        code = "print('x'*500000);print('Ran 9 tests');print('OK')"
+        done = self.tool("run", "--timeout", "30", "--dir", str(run_dir), "--log-bytes", "1000", "--progress", "0",
+                         "--", sys.executable, "-c", code)
+        self.assertIn("Ran 9 tests", done.stdout)
+        self.assertIn("OK", (run_dir / "tail.log").read_text())
+
+    def test_running_status_shows_the_latest_stage_after_the_log_cap(self):
+        run_dir = self.detached(60, "import time;print('x'*5000,flush=True);print('STAGE two',flush=True);"
+                                    "time.sleep(300)", name="stage")
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            status = json.loads(self.tool("status", str(run_dir)).stdout)
+            if any("STAGE two" in line for line in status["summary"]):
+                break
+            time.sleep(0.3)
+        else:
+            self.fail("latest stage never became observable")
+        self.tool("stop", str(run_dir))
 
 
 if __name__ == "__main__":

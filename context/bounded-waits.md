@@ -33,7 +33,8 @@ python3 scripts/bounded-run.py status "$d"
 python3 scripts/bounded-run.py stop "$d"
 ```
 
-It starts the command in its own session, writes `output.log` (size-capped),
+It starts the command in its own session (the supervisor is a child subreaper,
+so orphaned and `setsid` descendants stay tracked while it lives), writes `output.log` (size-capped),
 `tail.log` and `status.json` (0700 run directory, default under `$TMPDIR`),
 and stops the whole owned session on deadline, `stop`, SIGINT/SIGTERM/SIGHUP,
 leaving no child running. Evidence is kept after every outcome. It is a
@@ -65,7 +66,8 @@ Use `stop <run dir>`. It signals only the session the run started (SIGTERM,
 then SIGKILL) and verifies the start times recorded in `status.json`, so reused
 PIDs, other workspaces and shared services are not touched. Never `pkill` by
 name. After a crashed owner session, `status` reports `interrupted` with
-`supervisor_lost`; `stop` then reaps the leftover tree and keeps the logs.
+`supervisor_lost`; `stop` then reaps the leftover session and keeps the logs; a descendant that
+already escaped to init cannot be tied back, so check `ps` for it.
 
 For live diagnostics outside tests (HTTP sweeps, vault scans), apply the same
 shape: a total deadline, a request cap including retries, per-request timeouts

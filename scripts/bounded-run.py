@@ -58,37 +58,61 @@ def proc_stat(pid):
             "start": int(fields[19])}
 
 
-def group_members(pgid, since_start=0):
-    """Live (non-zombie) processes this run owns: the leader's session, started with the leader."""
-    members = []
+def group_members(pgid, since_start=0, root=None):
+    """Live (non-zombie) processes this run owns.
+
+    Owned: the leader's session, plus every descendant of `root` (the supervisor, a
+    child subreaper, so orphans and `setsid` children stay under it; after a lost
+    supervisor, the leader). Only processes started with the leader qualify.
+    """
+    procs = {}
     for entry in os.scandir("/proc"):
         if entry.name.isdigit() and (stat := proc_stat(entry.name)):
-            if stat["session"] == pgid and stat["state"] != "Z" and stat["start"] >= since_start:
-                members.append(stat)
-    return members
+            procs[stat["pid"]] = stat
+    children = {}
+    for stat in procs.values():
+        children.setdefault(stat["ppid"], []).append(stat["pid"])
+    owned, queue = {pid for pid, stat in procs.items() if stat["session"] == pgid}, [root or pgid]
+    while queue:
+        for pid in children.get(queue.pop(), []):
+            if pid not in owned:
+                owned.add(pid)
+                queue.append(pid)
+    return [procs[pid] for pid in owned
+            if procs[pid]["state"] != "Z" and procs[pid]["start"] >= since_start and pid != os.getpid()]
 
 
-def terminate_group(pgid, since_start=0, grace=GRACE_SECONDS):
+def become_subreaper():
+    """Adopt orphaned descendants (Linux PR_SET_CHILD_SUBREAPER) so they stay trackable."""
+    try:
+        import ctypes
+        ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0)
+    except (OSError, AttributeError):
+        pass
+
+
+def terminate_group(pgid, since_start=0, grace=GRACE_SECONDS, root=None):
     """SIGTERM, then SIGKILL after `grace`, the owned group; returns how many members were signalled."""
-    members = group_members(pgid, since_start)
+    members = group_members(pgid, since_start, root)
     if not members:
         return 0
+    count = len(members)
     for sig, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, 2.0)):
         try:
             os.killpg(pgid, sig)
         except ProcessLookupError:
             pass
-        for member in group_members(pgid, since_start):  # children that moved to their own group
+        for member in group_members(pgid, since_start, root):  # children in their own session or group
             try:
                 os.kill(member["pid"], sig)
             except ProcessLookupError:
                 pass
         deadline = time.monotonic() + wait
-        while time.monotonic() < deadline and group_members(pgid, since_start):
+        while time.monotonic() < deadline and group_members(pgid, since_start, root):
             time.sleep(0.05)
-        if not group_members(pgid, since_start):
+        if not group_members(pgid, since_start, root):
             break
-    return len(members)
+    return count
 
 
 def load_status(run_dir):
@@ -128,6 +152,7 @@ class Supervisor:
     def run(self):
         for name in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(name, self.on_signal)
+        become_subreaper()
         log_path, tail_path = self.run_dir / "output.log", self.run_dir / "tail.log"
         started, begun = time.time(), time.monotonic()
         env = {**os.environ, "PYTHONUNBUFFERED": "1"}
@@ -136,7 +161,9 @@ class Supervisor:
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         except OSError as error:
             status = {"state": "failed", "exit_code": 127, "error": str(error), "command": self.command,
-                      "cwd": str(self.cwd), "started_at": started, "run_dir": str(self.run_dir), "summary": []}
+                      "cwd": str(self.cwd), "started_at": started, "run_dir": str(self.run_dir), "summary": [str(error)],
+                      "elapsed_s": 0, "log": str(log_path), "tail_log": str(tail_path)}
+            log_path.write_text(f"{error}\n", encoding="utf-8")
             write_status(self.run_dir, status)
             return 127
         own = proc_stat(child.pid) or {}
@@ -153,7 +180,8 @@ class Supervisor:
         state = None
         with open(log_path, "wb") as log:
             while True:
-                for _ in selector.select(timeout=0.25):
+                events = selector.select(timeout=0.25)
+                for _ in events:
                     chunk = os.read(child.stdout.fileno(), 65536)
                     if not chunk:
                         selector.unregister(child.stdout)
@@ -169,10 +197,8 @@ class Supervisor:
                     while tail_size - len(tail[0]) >= TAIL_BYTES:
                         tail_size -= len(tail.popleft())
                 now = time.monotonic()
-                if not selector.get_map() and child.poll() is not None:
-                    break
-                if child.poll() is not None and not group_members(child.pid, own.get("start", 0)):
-                    break
+                if child.poll() is not None and (not events or not selector.get_map()):
+                    break  # leader exited and its pipe is drained; leftovers are cleaned up below
                 if self.stop_signal:
                     state = "interrupted"
                     break
@@ -181,14 +207,16 @@ class Supervisor:
                     break
                 if now - last_beat >= HEARTBEAT_SECONDS:
                     last_beat = now
-                    status.update(output_bytes=written, dropped_bytes=dropped, last_output_at=last_output)
+                    tail_path.write_bytes(b"".join(tail)[-TAIL_BYTES:])
+                    status.update(output_bytes=written, dropped_bytes=dropped, last_output_at=last_output,
+                                  summary=tail_summary(tail_path))
                     write_status(self.run_dir, status)
                 if self.progress and now - last_note >= self.progress:
                     last_note = now
                     quiet = f"{time.time() - last_output:.0f}s ago" if last_output else "no output yet"
                     print(f"[bounded-run] running {now - begun:.0f}s of {self.timeout:.0f}s; last output {quiet}; "
                           f"{written} log bytes", file=sys.stderr, flush=True)
-        cleaned = terminate_group(child.pid, own.get("start", 0))
+        cleaned = terminate_group(child.pid, own.get("start", 0), root=os.getpid())
         child_exit = exit_code = child.wait()
         if state is None:
             state = "completed" if exit_code == 0 else "failed"
@@ -222,7 +250,8 @@ def observe(run_dir):
         return status
     supervisor = proc_stat(status["supervisor_pid"])
     alive = bool(supervisor) and supervisor["start"] == status["supervisor_start"] and supervisor["state"] != "Z"
-    members = group_members(status["child_pid"], status["child_start"])
+    members = group_members(status["child_pid"], status["child_start"],
+                            status["supervisor_pid"] if alive else None)
     now = time.time()
     status["elapsed_s"] = round(now - status["started_at"], 1)
     status["seconds_since_output"] = round(now - status["last_output_at"], 1) if status["last_output_at"] else None
@@ -303,7 +332,7 @@ def command_stop(args):
     stopped = terminate_group(recorded["child_pid"], recorded["child_start"])
     recorded.update(state="interrupted", exit_code=None, supervisor_lost=True, processes_stopped=stopped,
                     elapsed_s=round(time.time() - recorded["started_at"], 1),
-                    summary=tail_summary(recorded["log"]))
+                    summary=tail_summary(recorded["tail_log"]))
     write_status(args.dir, recorded)
     return report(recorded)
 
