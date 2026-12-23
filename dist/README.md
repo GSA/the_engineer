@@ -156,3 +156,6 @@ for f in dist/install.sh dist/container/run-acceptance.sh engineer; do bash -n "
 GitHub Actions (`.github/workflows/ci.yml`) runs the same checks on every pull
 request and on `main`. Its jobs are `lint`, `python (3.14)` and
 `javascript`; mark them as required status checks in branch protection.
+The `python` job also checks out the `superpowers` submodule at its pin so
+`scripts/test_drift.py` runs rather than skips; to run it locally use
+`git submodule update --init superpowers`.
