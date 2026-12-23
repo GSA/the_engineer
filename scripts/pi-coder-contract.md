@@ -27,6 +27,13 @@ https://github.com/kenn-io/constitution).
 - Bound searches by path and time, never `/`. For Linux cgo, set
   `inc="$PI_CODING_AGENT_DIR/../../include/kata"`. If `$inc/sqlite3.h`
   exists, use `CGO_CFLAGS="-O2 -g -I$inc"` only for builds missing it.
+- Run long tests and commands as one owned process with a total deadline from
+  the repository's CI budget, a durable log and a recorded exit status
+  (`scripts/bounded-run.py`; `context/bounded-waits.md`). Run focused tests
+  first and the full suite once; never stack long `sleep` waits or restart a
+  full suite after recovery without reading the existing run's status. Treat a
+  quiet log or live PID as unproven; on timeout keep the logs, stop only the
+  owned process tree and report partial coverage.
 - Preserve work from the owner and other agents; inspect state before any
   destructive step and stop mutating state when corrected.
 - Before delivery, inspect roborev evidence (`roborev list`, `roborev show
