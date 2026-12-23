@@ -1,16 +1,11 @@
 import contextlib
 import io
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import unittest
-from unittest.mock import MagicMock, patch
-import urllib.error
-import urllib.parse
-import urllib.request
+from unittest.mock import patch
 
 import accept
 import env_core
@@ -147,64 +142,6 @@ class AcceptanceTests(test_support.LocalEnvironmentCase):
             failures, output = self.run_accept(home, [repo])
         self.assertEqual(failures, [], output)
 
-    def test_init_repo_command_passes_options_and_propagates_the_exit_status(self):
-        repo = self.root / "repo"
-        for status in (0, 1):
-            with patch.object(accept, "init_repo", return_value=status) as init, \
-                    patch.object(sys, "argv", ["local_env.py", "init-repo", str(repo), "--project", "demo",
-                                               "--skip-kata", "--remove-guard"]):
-                self.assertEqual(local_env.main(), status)
-            init.assert_called_once_with(repo, project="demo", skip_kata=True, remove_guard=True)
-
-    def test_init_repo_registers_through_forge_and_degrades_when_forge_is_down(self):
-        repo = self.root / "repo"
-        subprocess.run(["git", "init", "-q", str(repo)], check=True)
-        init_services = local_env.init_repo_services()
-        with patch.object(services, "forge_probe", return_value=None), \
-                self.assertRaises(local_env.repo_init_module().ServiceUnavailable):
-            init_services.register(repo.resolve())
-        with patch.object(services, "forge_probe", return_value={"version": "1"}), \
-                patch.object(services, "api", return_value={"projects": [{"local_path": str(repo)}]}):
-            self.assertEqual(init_services.register(repo.resolve())[0], "SKIP")
-        with patch.object(services, "forge_probe", return_value={"version": "1"}), \
-                patch.object(services, "api", return_value={"projects": []}), \
-                patch.object(services, "register_project") as register:
-            self.assertEqual(init_services.register(repo.resolve())[0], "OK")
-        register.assert_called_once_with(repo.resolve())
-
-    def test_init_repo_runs_native_roborev_and_kata_in_the_managed_environment(self):
-        repo = self.root / "repo"
-        repo.mkdir()
-        binary = self.root / "roborev"
-        binary.write_text("#!/bin/sh\n")
-        binary.chmod(0o755)
-        init_services = local_env.init_repo_services()
-        done = MagicMock(returncode=0, stdout="", stderr="")
-        with patch.object(env_core, "roborev_binary", return_value=binary), \
-                patch.object(subprocess, "run", return_value=done) as run:
-            init_services.roborev_init(repo)
-        self.assertEqual(run.call_args.args[0], [str(binary), "init", "--no-daemon", "--binary", str(binary)])
-        self.assertEqual(run.call_args.kwargs["cwd"], repo)
-        self.assertEqual(run.call_args.kwargs["env"]["ROBOREV_DATA_DIR"], str(self.state / "roborev"))
-        down = MagicMock(returncode=7, stdout="", stderr="kata: selected daemon is unavailable while connecting")
-        with patch.object(os, "access", return_value=True), \
-                patch.object(subprocess, "run", return_value=down) as run, \
-                self.assertRaises(local_env.repo_init_module().ServiceUnavailable):
-            init_services.kata_init(repo, "demo")
-        self.assertEqual(run.call_args.args[0][1:], ["init", "--project", "demo"])
-        self.assertEqual(run.call_args.kwargs["env"]["KATA_SERVER"], local_env.KATA_URL)
-
-    def test_init_repo_reads_the_forge_kata_mapping_for_the_project(self):
-        init_services = local_env.init_repo_services()
-        listing = {"projects": [{"project_name": "demo", "status": "mapped",
-                                 "repo": {"repo_path": "GSA/Demo"}},
-                                {"project_name": "other", "status": "unmapped"}]}
-        with patch.object(services, "forge_probe", return_value={"version": "1"}), \
-                patch.object(accept, "handoff_get", return_value=listing):
-            self.assertEqual(init_services.kata_mapping("demo"), ("mapped", "gsa/demo"))
-            self.assertEqual(init_services.kata_mapping("other"), ("unmapped", ""))
-            self.assertEqual(init_services.kata_mapping("absent"), ("", ""))
-
     def test_provider_requires_saved_model_entry(self):
         home = self.accepted_host()
         models = json.loads(local_env.private_read(self.state / "pi/models.json"))
@@ -277,136 +214,6 @@ class PolicyTests(test_support.LocalEnvironmentCase):
         Path(private).unlink()
         self.assertIn(f"private Pi coder contract {private} is missing",
                       local_env.policy_failures("forge", coder, cwd))
-
-
-class HandoffTests(unittest.TestCase):
-    """verify-handoff joins Forge, Kata, AgentsView and roborev records read-only."""
-
-    def setUp(self):
-        private = test_support.private_environment(self)
-        root = private.root
-        self.addCleanup(patch.stopall)
-        self.worktree = root / "worktree"
-        subprocess.run(["git", "init", "-q", "-b", "kenn-forge/kata/t1", str(self.worktree)], check=True)
-        subprocess.run(["git", "-C", str(self.worktree), "-c", "user.name=t", "-c", "user.email=t@t",
-                        "commit", "-q", "--allow-empty", "-m", "c"], check=True)
-        self.sha = subprocess.run(["git", "-C", str(self.worktree), "rev-parse", "HEAD"],
-                                  text=True, capture_output=True, check=True).stdout.strip()
-        self.state = private.state
-        sessions = self.state / "pi/sessions/--worktree--"
-        sessions.mkdir(parents=True)
-        (sessions / "2026-11-01T00-00-00-000Z_sess-1.jsonl").touch()
-        kata = {"daemon_id": "local", "project_uid": "P1", "issue_uid": "I1",
-                "qualified_id": "proj#t1", "title": "Task one"}
-        self.data = {
-            ("forge", "/workspaces/ws1"): {
-                "id": "ws1", "item_type": "kata_task", "repo_owner": "gsa", "repo_name": "repo",
-                "git_head_ref": "kenn-forge/kata/t1", "worktree_path": str(self.worktree),
-                "kata": kata},
-            ("forge", "/kata/daemons/local/issues/I1"): {
-                "daemon_health": "connected", "detail": {"issue": {"uid": "I1", "title": "Task one"}}},
-            ("forge", "/kata/project-mappings"): {"daemon_id": "local", "projects": [
-                {"project_uid": "P1", "status": "mapped", "repo": {"repo_path": "gsa/repo"}}]},
-            ("forge", "/workspaces/ws1/agent-sessions"): {"sessions": [
-                {"agent": "pi", "session_id": "sess-1", "target_key": "pi"}]},
-            ("agentsview", "/sessions/pi:sess-1"): {"id": "pi:sess-1", "cwd": str(self.worktree)},
-            ("roborev", "/jobs"): {"jobs": [
-                {"id": 7, "git_ref": f"abc..{self.sha}", "status": "done", "verdict": "F",
-                 "closed": False, "worktree_path": str(self.worktree),
-                 "web_url": "http://127.0.0.1:17374/reviews/7"}]},
-            ("roborev", "/comments?job_id=7"): {"responses": [{"response": "finding fixed in def"}]},
-        }
-        self.requests = []
-
-        def get(service, path, headers=None):
-            self.requests.append((service, path, headers))
-            if path.startswith("/jobs"):
-                cursor = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query).get("cursor")
-                key = (service, f"/jobs#{cursor[0]}" if cursor else "/jobs")
-            else:
-                key = (service, path)
-            if key not in self.data:
-                raise urllib.error.HTTPError(path, 404, "not found", {}, None)
-            return self.data[key]
-        patch.object(accept, "handoff_get", side_effect=get).start()
-
-    def run_verify(self, commit=None):
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            failures = local_env.verify_handoff("ws1", commit)
-        return failures, output.getvalue()
-
-    def test_complete_kata_handoff_passes_and_reports_review_ui_gap(self):
-        failures, output = self.run_verify()
-        self.assertEqual(failures, [], output)
-        for name in ("task-detail", "task-mapping", "worktree", "pi-launch", "agentsview",
-                     "resume", "review-job", "review-disposition"):
-            self.assertIn(f"PASS {name}", output)
-        self.assertIn("GAP native-review-ui", output)
-        self.assertIn("reviews/7", output)
-
-    def test_pull_request_workspace_has_native_review_ui(self):
-        self.data[("forge", "/workspaces/ws1")]["item_type"] = "pull_request"
-        failures, output = self.run_verify()
-        self.assertEqual(failures, [], output)
-        self.assertIn("PASS native-review-ui", output)
-
-    def test_undisposed_failing_review_fails(self):
-        self.data[("roborev", "/comments?job_id=7")] = {"responses": []}
-        failures, output = self.run_verify()
-        self.assertEqual(failures, ["review-disposition"], output)
-
-    def test_passing_or_closed_review_needs_no_comment(self):
-        self.data[("roborev", "/comments?job_id=7")] = {"responses": []}
-        self.data[("roborev", "/jobs")]["jobs"][0]["verdict"] = "P"
-        self.assertEqual(self.run_verify()[0], [])
-        job = self.data[("roborev", "/jobs")]["jobs"][0]
-        job.update(verdict="F", closed=True)
-        self.assertEqual(self.run_verify()[0], [])
-
-    def test_review_must_cover_exact_commit_in_this_worktree(self):
-        failures, output = self.run_verify(commit="f" * 40)
-        self.assertEqual(failures, ["review-job", "review-disposition"], output)
-        self.data[("roborev", "/jobs")]["jobs"][0]["worktree_path"] = "/elsewhere"
-        self.assertEqual(self.run_verify()[0], ["review-job", "review-disposition"])
-
-    def test_each_linkage_break_is_reported_separately(self):
-        self.data[("forge", "/kata/daemons/local/issues/I1")]["detail"]["issue"]["title"] = "Other"
-        self.data[("forge", "/kata/project-mappings")]["projects"][0]["repo"]["repo_path"] = "gsa/x"
-        self.data[("forge", "/workspaces/ws1/agent-sessions")]["sessions"][0]["agent"] = "claude"
-        del self.data[("agentsview", "/sessions/pi:sess-1")]
-        failures, _ = self.run_verify()
-        self.assertEqual(failures, ["task-detail", "task-mapping", "pi-launch", "agentsview", "resume"])
-
-    def test_branch_mismatch_and_missing_resume_file_fail(self):
-        self.data[("forge", "/workspaces/ws1")]["git_head_ref"] = "other"
-        for path in (self.state / "pi/sessions").rglob("*.jsonl"):
-            path.unlink()
-        failures, _ = self.run_verify()
-        self.assertEqual(failures, ["worktree", "resume"])
-
-    def test_only_get_requests_are_made(self):
-        self.run_verify()
-        self.assertTrue(self.requests)
-        jobs = [path for _, path, _ in self.requests if path.startswith("/jobs")]
-        self.assertEqual(jobs, ["/jobs?branch=kenn-forge%2Fkata%2Ft1&status=done"
-                                "&exclude_job_type=fix&limit=200"])
-
-    def test_project_mapping_uses_workspace_daemon(self):
-        self.run_verify()
-        headers = [h for _, path, h in self.requests if path == "/kata/project-mappings"]
-        self.assertEqual(headers, [{"X-Kenn-Forge-Kata-Daemon": "local"}])
-        self.data[("forge", "/kata/project-mappings")]["daemon_id"] = "other"
-        self.assertEqual(self.run_verify()[0], ["task-mapping"])
-
-    def test_review_lookup_follows_pages_and_skips_fix_jobs(self):
-        review = self.data[("roborev", "/jobs")]["jobs"][0]
-        fix = {**review, "id": 8, "job_type": "fix", "verdict": "F"}
-        self.data[("roborev", "/jobs")] = {"jobs": [fix], "has_more": True, "next_cursor": "c2"}
-        self.data[("roborev", "/jobs#c2")] = {"jobs": [review], "has_more": False}
-        failures, output = self.run_verify()
-        self.assertEqual(failures, [], output)
-        self.assertIn("job 7", output)
 
 
 if __name__ == "__main__":

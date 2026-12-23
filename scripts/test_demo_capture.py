@@ -604,7 +604,7 @@ class PreflightTests(unittest.TestCase):
 
         source = http.server.HTTPServer(("127.0.0.1", 0), Redirect)
         for server in (target, source):
-            threading.Thread(target=server.serve_forever, daemon=True).start()
+            threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         try:
             demo.preflight(f"http://127.0.0.1:{source.server_address[1]}/", 5)
         finally:

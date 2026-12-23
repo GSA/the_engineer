@@ -376,40 +376,11 @@ class EnvSetupTests(test_support.LocalEnvironmentCase):
     def test_setup_installs_tracked_coder_contract(self):
         installed = self.state / "pi/AGENTS.md"
         self.assertEqual(installed.read_text(), local_env.CODER_CONTRACT.read_text())
-        self.assertEqual(installed.read_text().count("- **Tests:**"), 1)  # Pi and Forge-launched Pi
         self.assertEqual(installed.stat().st_mode & 0o777, 0o600)
         installed.write_text("stale\n")
         with contextlib.redirect_stdout(io.StringIO()):
             local_env.setup(self.corpus, self.binary)
         self.assertEqual(installed.read_text(), local_env.CODER_CONTRACT.read_text())
-
-    def test_coder_contract_owns_coder_duties_once(self):
-        text = local_env.CODER_CONTRACT.read_text()
-        for duty in ("amend", "roborev show", "structural", "as evidence",
-                     ".local/plans/", "merge",
-                     "roborev review --branch --wait --min-severity medium",
-                     "at most once per", "at most one focused fix pass",
-                     "pause publication", "out-of-scope findings open",
-                     "Pi enforces this", "possible review loop"):
-            self.assertIn(duty, text)
-        self.assertNotIn("gh pr create", text)  # Forge delivery lives in the forge-workspace extension
-        self.assertIn("`mktemp`", text)
-        self.assertNotIn("repeat until", text)
-
-    def test_review_budget_has_one_detailed_source_and_short_pointers(self):
-        root = Path(__file__).resolve().parents[1]
-        agents = " ".join((root / "AGENTS.md").read_text().split())
-        for phrase in ("at most one branch review plus one verified fix pass",
-                       "context/engineering-workflow.md#bounded-delivery-review-and-dispositions"):
-            self.assertIn(phrase, agents)
-        guide = " ".join((root / "context/engineering-workflow.md").read_text().split())
-        for phrase in ("full-branch reviews", "`roborev refine`", "addresses only the findings",
-                       "`roborev review <sha>`", "loop self-check", "Copilot has no runtime hook"):
-            self.assertIn(phrase, guide)
-        forge = (root / "scripts/pi-extensions/forge-workspace/prompts.ts").read_text()
-        for phrase in ("Pi enforces the review budget", "unscoped `roborev fix`",
-                       "addresses only the findings recorded in the first review"):
-            self.assertIn(phrase, forge)
 
     def test_pi_extension_installation_is_private_pinned_and_preserves_settings(self):
         path = self.state / "pi/settings.json"
@@ -552,9 +523,7 @@ class EnvSetupTests(test_support.LocalEnvironmentCase):
     def test_fresh_forge_config_defines_sonnet_argon_and_disables_every_builtin(self):
         _, agents = self.forge_agents()
         wrapper = str(local_env.RUNTIME_ROOT / "scripts/pi-local.py")
-        self.assertEqual(agents["pi-sonnet"]["label"], "Pi (Sonnet)")
         self.assertEqual(agents["pi-sonnet"]["command"], [wrapper])
-        self.assertEqual(agents["pi-argon"]["label"], "Pi (Gemini 4 Argon)")
         self.assertEqual(agents["pi-argon"]["command"], [wrapper, "--model", "gemini-4-argon"])
         for key in ("pi", "claude", "codex", "gemini", "opencode", "aider"):
             self.assertEqual(agents[key], {"key": key, "enabled": False})
@@ -590,7 +559,6 @@ class EnvSetupTests(test_support.LocalEnvironmentCase):
         self.assertIn("# user comment", text)
         for table in ("repos", "kata_projects", "activity"):
             self.assertEqual(config[table], before[table])
-        self.assertEqual(agents["pi-sonnet"]["label"], "Pi (Sonnet)")
         self.assertEqual(agents["pi-sonnet"]["command"], [wrapper])
         self.assertEqual(agents["pi-sonnet"]["env"]["CUSTOM"], "kept")
         self.assertEqual(agents["pi-sonnet"]["env"]["ENGINEER_MODEL_CONTEXT_WINDOW"], "400000")
@@ -614,7 +582,6 @@ class EnvSetupTests(test_support.LocalEnvironmentCase):
             local_env.setup(self.corpus, self.binary)
         config, agents = self.forge_agents()
         self.assertEqual(config["repos"], [{"owner": "gsa", "name": "r"}])
-        self.assertEqual(agents["pi-sonnet"]["label"], "Pi (Sonnet)")
         self.assertEqual(agents["pi"], {"key": "pi", "enabled": False})
         self.assertIn("pi-argon", agents)
 

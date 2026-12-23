@@ -17,12 +17,14 @@ if str(Path(__file__).resolve().parent) not in sys.path:  # loaded by path from 
 import accept as acceptance  # noqa: E402
 import env_core  # noqa: E402
 import env_setup  # noqa: E402
+import handoff  # noqa: E402
 import librarian_binding as librarian  # noqa: E402
 import pi_launchers  # noqa: E402
+import repo_setup  # noqa: E402
 import services  # noqa: E402
 import usai  # noqa: E402
 
-_MODULES = (env_core, usai, librarian, env_setup, pi_launchers, services, acceptance)
+_MODULES = (env_core, usai, librarian, env_setup, pi_launchers, services, acceptance, handoff, repo_setup)
 
 
 def _exported(module):
@@ -189,7 +191,7 @@ COMMANDS = (
     ("verify-pi-policy", "show and check the policy coder and roborev review Pi load (no model call)",
      policy_options, lambda args: int(bool(acceptance.verify_pi_policy(args.cwd)))),
     ("verify-handoff", "check a Forge Kata workspace's task, Pi, AgentsView and roborev linkage",
-     handoff_options, lambda args: int(bool(acceptance.verify_handoff(args.workspace, args.commit)))),
+     handoff_options, lambda args: int(bool(handoff.verify_handoff(args.workspace, args.commit)))),
     ("set-key", "read the USAi key from a hidden terminal prompt or stdin; never supply it on the "
      "command line", key_options, lambda args: usai.set_key(private_only=args.private_only)),
     ("configure-agentsview-pricing", "price guarded USAi Sol deployments as their catalog models", None,
@@ -222,8 +224,8 @@ COMMANDS = (
     ("register", "register an existing local Git project without editing it", path_options,
      run_register),
     ("init-repo", "initialize Forge, roborev, Kata and the protected-branch push guard in another Git repo",
-     init_repo_options, lambda args: acceptance.init_repo(args.path, project=args.project, skip_kata=args.skip_kata,
-                                               remove_guard=args.remove_guard)),
+     init_repo_options, lambda args: repo_setup.init_repo(args.path, project=args.project, skip_kata=args.skip_kata,
+                                                 remove_guard=args.remove_guard)),
     ("configure-librarian", "rebind the private Librarian MCP server to an isolated Librarian instance",
      librarian_rebind_options, run_configure_librarian),
 )

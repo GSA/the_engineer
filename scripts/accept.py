@@ -1,20 +1,16 @@
-"""Read-only acceptance, Pi policy and handoff verification, and repository initialization."""
+"""Read-only host acceptance and Pi policy verification."""
 
-import contextlib
-import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
-import urllib.error
-import urllib.parse
-import urllib.request
 
 import env_core
 import usai
 import librarian_binding
 import pi_launchers
+import repo_init
 import services
 
 
@@ -48,89 +44,14 @@ def accept_repo(repo):
     hook = Path(hook)
     if not os.access(hook, os.X_OK) or "roborev" not in hook.read_text(errors="replace"):
         raise RuntimeError("post-commit hook does not run roborev; run roborev init --no-daemon")
-    if not repo_init_module().is_installed(repo):
+    if not repo_init.is_installed(repo):
         raise RuntimeError("protected-branch push guard missing; run "
-                           f"{sys.executable} {env_core.RUNTIME_ROOT / 'scripts/local_env.py'} init-repo {repo}")
+                           f"{local_env_command()} init-repo {repo}")
 
 
 def repo_init_module():
-    """Import scripts/repo_init.py even when this file was loaded by path from elsewhere."""
-    scripts = str(Path(__file__).resolve().parent)
-    if scripts not in sys.path:
-        sys.path.insert(0, scripts)
-    import repo_init
+    """The repo_init module, for callers that reach it through the `local_env` facade."""
     return repo_init
-
-
-def run_native(command, repo, label):
-    """Run a native CLI in a repo with the managed environment; return stderr+stdout on success."""
-    result = subprocess.run(command, cwd=repo, env=env_core.base_environment(), text=True,
-                            capture_output=True, timeout=120)
-    if result.returncode:
-        raise RuntimeError(f"{label} failed (exit {result.returncode}): "
-                           f"{(result.stderr or result.stdout).strip()}")
-    return result.stdout + result.stderr
-
-
-def init_repo_services():
-    """Real service bindings for repo_init.init_repo; tests replace them with fakes."""
-    module = repo_init_module()
-
-    def forge_up():
-        try:
-            if services.forge_probe() is None:
-                raise module.ServiceUnavailable(f"Forge is not answering on {env_core.loopback_address(env_core.FORGE_PORT)}")
-        except urllib.error.URLError as error:
-            raise module.ServiceUnavailable(f"Forge is unreachable: {error}") from error
-
-    def register(repo):
-        env_core.settings()
-        forge_up()
-        try:
-            if any(Path(project["local_path"]).resolve() == repo for project in services.api("GET", "/projects")["projects"]):
-                return "SKIP", "already registered with Forge"
-            with contextlib.redirect_stdout(io.StringIO()):
-                services.register_project(repo)
-        except urllib.error.URLError as error:
-            raise module.ServiceUnavailable(f"Forge is unreachable: {error}") from error
-        return "OK", "registered with Forge"
-
-    def roborev_init(repo):
-        binary = env_core.roborev_binary()
-        env_core.require_executable(binary, f"missing executable roborev binary: {binary}")
-        run_native([str(binary), "init", "--no-daemon", "--binary", str(binary)], repo, "roborev init")
-
-    def kata_init(repo, project):
-        binary = env_core.RUNTIME_ROOT / "kata/kata"
-        if not os.access(binary, os.X_OK):
-            raise RuntimeError(f"missing executable kata binary: {binary}")
-        try:
-            run_native([str(binary), "init", "--project", project], repo, "kata init")
-        except RuntimeError as error:
-            if "unavailable" in str(error):
-                raise module.ServiceUnavailable("Kata daemon is not reachable") from error
-            raise
-
-    def kata_mapping(project):
-        forge_up()
-        try:
-            listing = handoff_get("forge", "/kata/project-mappings")
-        except urllib.error.URLError as error:
-            raise module.ServiceUnavailable(f"Forge could not read Kata project mappings: {error}") from error
-        item = next((item for item in listing["projects"] if item["project_name"] == project), None)
-        if item is None:
-            return "", ""
-        return item["status"], ((item.get("repo") or {}).get("repo_path") or "").lower()
-
-    return module.InitServices(
-        command=f"{sys.executable} {env_core.RUNTIME_ROOT / 'scripts/local_env.py'}",
-        register=register, roborev_init=roborev_init, kata_init=kata_init,
-        kata_mapping=kata_mapping, verify=accept_repo)
-
-
-def init_repo(path, *, project=None, skip_kata=False, remove_guard=False):
-    return repo_init_module().init_repo(path, init_repo_services(), project=project,
-                                        skip_kata=skip_kata, remove_guard_only=remove_guard)
 
 
 def native_links(home):
@@ -149,107 +70,117 @@ def github_signed_in():
     return any(line.rstrip() == "github.com:" for line in hosts.splitlines())
 
 
-def accept(home=None, repos=()):
-    """Read-only fresh-host acceptance: report each check, never print secret values."""
-    home = Path.home() if home is None else Path(home)
-    command = f"{sys.executable} {env_core.RUNTIME_ROOT / 'scripts/local_env.py'}"
+def local_env_command():
+    return f"{sys.executable} {env_core.RUNTIME_ROOT / 'scripts/local_env.py'}"
 
-    def links():
-        for link, target in native_links(home):
-            if not link.is_symlink() or link.resolve() != target.resolve():
-                raise RuntimeError(f"{link} must link to {target}; rerun dist/install.sh")
 
-    def extensions():
-        packages = json.loads(env_core.private_read(env_core.STATE / "pi/settings.json")).get("packages", [])
-        missing = [name for name in env_core.PI_EXTENSIONS if name not in packages]
-        if missing:
-            raise RuntimeError(f"missing {', '.join(missing)}; run {command} install-pi-extensions")
-        if not env_core.PI_REVIEW_EXTENSION_PATH.is_file():
-            raise RuntimeError(f"missing {env_core.PI_REVIEW_EXTENSION_PATH}")
+def check_native_links(home):
+    for link, target in native_links(home):
+        if not link.is_symlink() or link.resolve() != target.resolve():
+            raise RuntimeError(f"{link} must link to {target}; rerun dist/install.sh")
 
-    def binaries():
-        missing = accept_binaries()
-        if missing:
-            raise RuntimeError(f"missing executables {', '.join(missing)}; rerun dist/install.sh")
 
-    def submodules():
-        drift = [line.split()[1] for line in accept_command_output("submodule").splitlines()
-                 if line and line[0] != " "]
-        if drift:
-            raise RuntimeError(f"not at pinned gitlinks: {', '.join(drift)}; "
-                               "run scripts/bootstrap-sources.sh after preserving local changes")
+def check_pi_extensions():
+    packages = json.loads(env_core.private_read(env_core.STATE / "pi/settings.json")).get("packages", [])
+    missing = [name for name in env_core.PI_EXTENSIONS if name not in packages]
+    if missing:
+        raise RuntimeError(f"missing {', '.join(missing)}; run {local_env_command()} install-pi-extensions")
+    if not env_core.PI_REVIEW_EXTENSION_PATH.is_file():
+        raise RuntimeError(f"missing {env_core.PI_REVIEW_EXTENSION_PATH}")
 
-    def mcp():
-        servers = json.loads(env_core.private_read(env_core.STATE / "pi/mcp.json"))["mcpServers"]
-        output = accept_command_output("mcp")
-        absent = [name for name in env_core.DEV_TOOL_MCP_SERVERS if name not in servers and dev_tools]
-        if absent:
-            raise RuntimeError(f"not configured: {', '.join(absent)}; rerun {command} setup")
-        if not servers:
-            return
-        missing = [name for name in servers if f"{name}: connected" not in output]
-        if missing:
-            raise RuntimeError(f"not connected: {', '.join(missing)}; "
-                               "inspect scripts/pi-local.py mcp list")
 
-    def provider():
-        try:
-            model = json.loads(env_core.private_read(env_core.STATE / "usai.json"))["model"]
-            entries = json.loads(env_core.private_read(env_core.STATE / "pi/models.json"))["providers"]["usai"]["models"]
-        except (FileNotFoundError, KeyError, TypeError) as error:
-            raise RuntimeError(f"run {command} configure-provider") from error
-        if not any(isinstance(entry, dict) and entry.get("id") == model for entry in entries):
-            raise RuntimeError(f"saved model is missing from pi/models.json; run {command} configure-provider")
+def check_binaries():
+    missing = accept_binaries()
+    if missing:
+        raise RuntimeError(f"missing executables {', '.join(missing)}; rerun dist/install.sh")
 
-    def key():
-        try:
-            usai.validate_key(env_core.private_read(usai.usai_key_path()))
-        except UnicodeError:
-            raise RuntimeError("USAi key file must contain a UTF-8 token; its value was not logged") from None
-        except FileNotFoundError:
-            raise RuntimeError(f"no private key; run {command} set-key") from None
 
-    def github():
-        if not github_signed_in():
-            raise RuntimeError(f"no GitHub login; run {env_core.RUNTIME_ROOT / 'scripts/gh-local.py'} auth login "
-                               "--hostname github.com --web --git-protocol https --insecure-storage")
+def check_submodules():
+    drift = [line.split()[1] for line in accept_command_output("submodule").splitlines()
+             if line and line[0] != " "]
+    if drift:
+        raise RuntimeError(f"not at pinned gitlinks: {', '.join(drift)}; "
+                           "run scripts/bootstrap-sources.sh after preserving local changes")
 
-    def pi():
-        config = env_core.settings(create=False)
-        env_core.verify_pi(config)
-        if config.get("pi_version") != env_core.PI_VERSION:
-            raise RuntimeError(f"saved pi_version differs from {env_core.PI_VERSION}; rerun setup")
 
-    def service(name):
-        return lambda: services.managed_service(name, required=True)
+def check_mcp(dev_tools):
+    servers = json.loads(env_core.private_read(env_core.STATE / "pi/mcp.json"))["mcpServers"]
+    output = accept_command_output("mcp")
+    absent = [name for name in env_core.DEV_TOOL_MCP_SERVERS if name not in servers and dev_tools]
+    if absent:
+        raise RuntimeError(f"not configured: {', '.join(absent)}; rerun {local_env_command()} setup")
+    if not servers:
+        return
+    missing = [name for name in servers if f"{name}: connected" not in output]
+    if missing:
+        raise RuntimeError(f"not connected: {', '.join(missing)}; "
+                           "inspect scripts/pi-local.py mcp list")
 
-    def dev_tools_config():
-        if env_core.dev_tools_installed(env_core.settings(create=False)):
-            return
-        markers = env_core.dev_tool_markers()
-        if markers:
-            raise RuntimeError(
-                f"{', '.join(markers)} exist but environment.json records no Forge binary, so Pi "
-                f"has no kata or kenn-forge tools; run {command} setup --forge-binary "
-                f"{env_core.RUNTIME_ROOT / 'forge/kenn-forge'}")
 
+def check_provider():
     try:
-        dev_tools = env_core.dev_tools_installed(env_core.settings(create=False))
-    except (OSError, ValueError, RuntimeError):
-        dev_tools = True
-    checks = [("pi", pi), ("dev-tools-config", dev_tools_config), ("pi-extensions", extensions), ("binaries", binaries),
-              ("submodules", submodules), *((("native-links", links),) if dev_tools else ()), ("mcp", mcp),
-              *((f"service:{name}", service(name)) for name in (env_core.SERVICES if dev_tools
-                                                                   else ("agentsview",))),
-              ("usai-provider", provider), ("usai-key", key),
-              *((("github-login", github),) if dev_tools else ()),
-              *((f"repo:{Path(repo).expanduser().resolve()}", lambda repo=repo: accept_repo(Path(repo)))
-                for repo in (repos if dev_tools else ()))]
-    failures = []
+        model = json.loads(env_core.private_read(env_core.STATE / "usai.json"))["model"]
+        entries = json.loads(env_core.private_read(env_core.STATE / "pi/models.json"))["providers"]["usai"]["models"]
+    except (FileNotFoundError, KeyError, TypeError) as error:
+        raise RuntimeError(f"run {local_env_command()} configure-provider") from error
+    if not any(isinstance(entry, dict) and entry.get("id") == model for entry in entries):
+        raise RuntimeError(f"saved model is missing from pi/models.json; run {local_env_command()} configure-provider")
+
+
+def check_key():
+    try:
+        usai.validate_key(env_core.private_read(usai.usai_key_path()))
+    except UnicodeError:
+        raise RuntimeError("USAi key file must contain a UTF-8 token; its value was not logged") from None
+    except FileNotFoundError:
+        raise RuntimeError(f"no private key; run {local_env_command()} set-key") from None
+
+
+def check_github():
+    if not github_signed_in():
+        raise RuntimeError(f"no GitHub login; run {env_core.RUNTIME_ROOT / 'scripts/gh-local.py'} auth login "
+                           "--hostname github.com --web --git-protocol https --insecure-storage")
+
+
+def check_pi():
+    config = env_core.settings(create=False)
+    env_core.verify_pi(config)
+    if config.get("pi_version") != env_core.PI_VERSION:
+        raise RuntimeError(f"saved pi_version differs from {env_core.PI_VERSION}; rerun setup")
+
+
+def check_dev_tools_config():
+    if env_core.dev_tools_installed(env_core.settings(create=False)):
+        return
+    markers = env_core.dev_tool_markers()
+    if markers:
+        raise RuntimeError(
+            f"{', '.join(markers)} exist but environment.json records no Forge binary, so Pi "
+            f"has no kata or kenn-forge tools; run {local_env_command()} setup --forge-binary "
+            f"{env_core.RUNTIME_ROOT / 'forge/kenn-forge'}")
+
+
+def host_checks(home, repos, dev_tools):
+    """(name, check) in report order; a check raises RuntimeError (or OSError and the like) to fail."""
+    return [("pi", check_pi), ("dev-tools-config", check_dev_tools_config),
+            ("pi-extensions", check_pi_extensions), ("binaries", check_binaries),
+            ("submodules", check_submodules),
+            *((("native-links", lambda: check_native_links(home)),) if dev_tools else ()),
+            ("mcp", lambda: check_mcp(dev_tools)),
+            *((f"service:{name}", lambda name=name: services.managed_service(name, required=True))
+              for name in (env_core.SERVICES if dev_tools else ("agentsview",))),
+            ("usai-provider", check_provider), ("usai-key", check_key),
+            *((("github-login", check_github),) if dev_tools else ()),
+            *((f"repo:{Path(repo).expanduser().resolve()}", lambda repo=repo: accept_repo(Path(repo)))
+              for repo in (repos if dev_tools else ()))]
+
+
+def report_optional_components(dev_tools):
+    """Print the SKIP lines for developer tools, GitHub login and Librarian when they are not installed."""
     if not dev_tools:
         print("SKIP developer tools: Forge, Kata and roborev were not installed (optional)")
         try:
-            github()
+            check_github()
         except RuntimeError:
             print("SKIP github-login: optional without the developer tools")
         else:
@@ -261,6 +192,18 @@ def accept(home=None, repos=()):
         librarian_bound = True
     if not librarian_bound:
         print("SKIP librarian: optional; bind later with configure-librarian --librarian-root PATH")
+
+
+def accept(home=None, repos=()):
+    """Read-only fresh-host acceptance: report each check, never print secret values."""
+    home = Path.home() if home is None else Path(home)
+    try:
+        dev_tools = env_core.dev_tools_installed(env_core.settings(create=False))
+    except (OSError, ValueError, RuntimeError):
+        dev_tools = True
+    checks = host_checks(home, repos, dev_tools)
+    failures = []
+    report_optional_components(dev_tools)
     for name, check in checks:
         try:
             check()
@@ -335,154 +278,4 @@ def verify_pi_policy(cwd):
         for problem in problems:
             print(f"  - {problem}", flush=True)
     print("Policy probe made no model call.")
-    return failures
-
-
-HANDOFF_BASES = {"forge": lambda: env_core.loopback(env_core.FORGE_PORT, "/api/v1"),
-                 "roborev": lambda: env_core.loopback(env_core.ROBOREV_PORT, "/api"),
-                 "agentsview": lambda: env_core.loopback(env_core.AGENTSVIEW_PORT, "/api/v1")}
-
-
-def handoff_get(service, path, headers=None):
-    """Read-only GET against one loopback service; isolated so tests can replace it."""
-    request = urllib.request.Request(HANDOFF_BASES[service]() + path,
-                                     headers={"Accept": "application/json", **(headers or {})})
-    with env_core.HTTP.open(request, timeout=15) as response:
-        return json.load(response)
-
-
-def roborev_jobs(**query):
-    """Yield the jobs the running roborev daemon lists for ``query``, following its pages lazily."""
-    query = {**query, "limit": 200}
-    while True:
-        page = handoff_get("roborev", f"/jobs?{urllib.parse.urlencode(query)}")
-        yield from page.get("jobs") or []
-        if not page.get("has_more") or not page.get("next_cursor"):
-            return
-        query["cursor"] = page["next_cursor"]
-
-
-def verify_handoff(workspace_id, commit=None):
-    """Check one Forge Kata workspace's task, worktree, Pi, AgentsView and roborev linkage.
-
-    Every probe is a read-only GET or git read; nothing is launched, claimed or closed.
-    """
-    failures, facts = [], {}
-
-    def check(name, probe):
-        try:
-            detail = probe()
-        except (OSError, ValueError, KeyError, TypeError, RuntimeError,
-                subprocess.SubprocessError) as error:
-            failures.append(name)
-            print(f"FAIL {name}: {error}", flush=True)
-        else:
-            print(f"PASS {name}: {detail}", flush=True)
-
-    def git(*args):
-        return subprocess.run(["git", "-C", str(facts["worktree"]), *args], text=True,
-                              capture_output=True, check=True, timeout=15).stdout.strip()
-
-    workspace = handoff_get("forge", f"/workspaces/{urllib.parse.quote(workspace_id)}")
-    kata = workspace.get("kata") or {}
-    facts["worktree"] = Path(workspace["worktree_path"]).resolve()
-
-    def task_detail():
-        path = f"/kata/daemons/{kata['daemon_id']}/issues/{kata['issue_uid']}"
-        result = handoff_get("forge", path)
-        issue = result["detail"]["issue"]
-        if result.get("daemon_health") != "connected":
-            raise RuntimeError(f"Kata daemon health is {result.get('daemon_health')}")
-        if (issue["uid"], issue["title"]) != (kata["issue_uid"], kata["title"]):
-            raise RuntimeError("Forge task detail differs from the workspace's Kata task")
-        return f"{kata['qualified_id']} {issue['title']!r}"
-
-    def task_mapping():
-        expected = f"{workspace['repo_owner']}/{workspace['repo_name']}".lower()
-        mappings = handoff_get("forge", "/kata/project-mappings",
-                               {"X-Kenn-Forge-Kata-Daemon": kata["daemon_id"]})
-        if mappings["daemon_id"] != kata["daemon_id"]:
-            raise RuntimeError(f"Forge returned daemon {mappings['daemon_id']} mappings")
-        mapping = next((project for project in mappings["projects"]
-                       if project["project_uid"] == kata["project_uid"]), None)
-        if mapping is None:
-            raise RuntimeError(f"Forge has no mapping for Kata project {kata['project_uid']}")
-        actual = (mapping.get("repo") or {}).get("repo_path", "").lower()
-        if mapping["status"] != "mapped" or actual != expected:
-            raise RuntimeError(f"project maps to {actual or mapping['status']}, not {expected}")
-        return f"{kata['project_uid']} -> {expected}"
-
-    def worktree():
-        branch = git("branch", "--show-current")
-        if branch != workspace["git_head_ref"]:
-            raise RuntimeError(f"worktree is on {branch!r}, not {workspace['git_head_ref']!r}")
-        return f"{facts['worktree']} on {branch}"
-
-    def pi_launch():
-        sessions = handoff_get("forge", f"/workspaces/{urllib.parse.quote(workspace_id)}/agent-sessions")
-        session = next((item for item in sessions["sessions"] if item["agent"] == "pi"), None)
-        if session is None:
-            raise RuntimeError("Forge reports no Pi session for this workspace")
-        facts["session"] = session["session_id"]
-        return f"target {session['target_key']} session {session['session_id']}"
-
-    def agentsview():
-        if "session" not in facts:
-            raise RuntimeError("no Pi session to look up")
-        try:
-            session = handoff_get("agentsview", f"/sessions/pi:{facts['session']}")
-        except urllib.error.HTTPError as error:
-            raise RuntimeError(f"AgentsView has not indexed pi:{facts['session']} "
-                               f"(HTTP {error.code})") from None
-        if Path(session["cwd"]).resolve() != facts["worktree"]:
-            raise RuntimeError(f"AgentsView session cwd is {session['cwd']}")
-        return session["id"]
-
-    def resume():
-        if "session" not in facts:
-            raise RuntimeError("no Pi session to resume")
-        saved = next((env_core.STATE / "pi/sessions").rglob(f"*_{facts['session']}.jsonl"), None)
-        if saved is None:
-            raise RuntimeError("no saved Pi session file; Forge cannot resume with --session")
-        return f"pi --session {facts['session']}"
-
-    def review_job():
-        sha = git("rev-parse", commit or "HEAD")
-        job = next((job for job in roborev_jobs(branch=workspace["git_head_ref"], status="done",
-                                                exclude_job_type="fix")
-                    if env_core.roborev_job_head(job) == sha and job["status"] == "done"
-                    and job.get("job_type") != "fix"
-                    and Path(job["worktree_path"]).resolve() == facts["worktree"]), None)
-        if job is None:
-            raise RuntimeError(f"no finished roborev job in this worktree ends at {sha[:12]}")
-        facts["job"] = job
-        return f"job {job['id']} verdict {job.get('verdict')} {job.get('web_url', '')}".rstrip()
-
-    def review_disposition():
-        job = facts.get("job")
-        if job is None:
-            raise RuntimeError("no review job to dispose")
-        if job.get("verdict") == "P":
-            return "passed"
-        if job.get("closed"):
-            return "closed"
-        responses = handoff_get("roborev", f"/comments?job_id={job['id']}")["responses"]
-        if not responses:
-            raise RuntimeError(f"failing job {job['id']} has no comment or close; "
-                               f"record a disposition with roborev comment {job['id']}")
-        return f"{len(responses)} stored response(s)"
-
-    for name, probe in (("task-detail", task_detail), ("task-mapping", task_mapping),
-                        ("worktree", worktree), ("pi-launch", pi_launch),
-                        ("agentsview", agentsview), ("resume", resume),
-                        ("review-job", review_job), ("review-disposition", review_disposition)):
-        check(name, probe)
-    # Forge renders its Reviews tab only for pull_request workspaces; a Kata workspace's
-    # review linkage is the roborev post-commit route and standalone review page.
-    if workspace["item_type"] == "pull_request":
-        print("PASS native-review-ui: Forge Reviews tab", flush=True)
-    else:
-        print(f"GAP native-review-ui: Forge shows no Reviews tab for {workspace['item_type']} "
-              "workspaces; use the roborev review page above", flush=True)
-    print(f"Handoff: {8 - len(failures)}/8 checks passed; read-only, no model call.")
     return failures
