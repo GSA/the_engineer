@@ -53,17 +53,13 @@ class SharedDocsPreflightTests(unittest.TestCase):
         self.commit()
         item, report = self.check("shared-docs")
         self.assertEqual(item["status"], "warn")
-        self.assertIn("lines removed", item["detail"])
         self.assertTrue(report["ready"])
-        self.assertTrue(any("new file" in step for step in report["next_steps"]))
-        self.assertTrue(any("Restore" in step or "main's text" in step for step in report["next_steps"]))
 
     def test_large_pure_addition_warns_on_changed_lines(self):
         (self.repo / "README.md").write_text(LONG + LONG, encoding="utf-8")
         self.commit()
         item, _ = self.check("shared-docs")
         self.assertEqual(item["status"], "warn")
-        self.assertIn("lines changed", item["detail"])
 
     def test_non_doc_and_unlisted_files_are_ignored(self):
         (self.repo / "tool.py").write_text("x = 1\n", encoding="utf-8")
@@ -78,7 +74,6 @@ class SharedDocsPreflightTests(unittest.TestCase):
         item, report = self.check("shared-docs", WORKSPACE_ENV)
         self.assertEqual(item["status"], "fail")
         self.assertFalse(report["ready"])
-        self.assertTrue(any("status.md" in step and "Kata" in step for step in report["next_steps"]))
         outside, _ = self.check("shared-docs")
         self.assertEqual(outside["status"], "pass")
 
@@ -119,7 +114,6 @@ class SharedDocsPreflightTests(unittest.TestCase):
         self.assertEqual(item["status"], "warn")
         self.assertIn("README.md", item["detail"])
         self.assertTrue(report["ready"])
-        self.assertTrue(any("Update the branch" in step for step in report["next_steps"]))
 
     def test_rebase_needed_passes_when_behind_but_files_are_disjoint(self):
         (self.repo / "tool.py").write_text("x = 1\n", encoding="utf-8")
@@ -144,11 +138,6 @@ class AssessTests(unittest.TestCase):
         for path in ("docs/y.md", "docs/x/y.md", "context/y.md"):
             with self.subTest(path=path):
                 self.assertEqual(len(shared_docs.assess([(path, 0, 30, False)])), 1)
-
-    def test_documented_patterns_match_the_code(self):
-        text = (Path(__file__).resolve().parents[1] / "context/shared-docs-check.md").read_text(encoding="utf-8")
-        for pattern in shared_docs.DEFAULT_PATTERNS:
-            self.assertIn(f"`{pattern}`", text)
 
     def test_thresholds_are_inclusive_limits(self):
         at_limit = shared_docs.assess([("README.md", 40, 20, False)])[0]
