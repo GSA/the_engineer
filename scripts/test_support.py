@@ -77,7 +77,10 @@ class PrivateStateCase(IsolatedStateCase):
         super().setUp()
         for name in ("", "secrets", "pi"):
             env_core.private_dir(self.state / name)
-        env_core.json_write(self.state / "environment.json", {"unit_prefix": "engineer"})
+        config = {"unit_prefix": "engineer"}
+        if env_core.PORT_OFFSET:
+            config["port_offset"] = env_core.PORT_OFFSET
+        env_core.json_write(self.state / "environment.json", config)
 
 
 class LocalEnvironmentCase(IsolatedStateCase):
