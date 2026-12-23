@@ -13,7 +13,7 @@ import { humanOnlyPublication, writesPrDescription } from "./publication-guard.t
 import { recoveryHint } from "./recovery.ts";
 import { createBudgetStore, guardReviewBudget, screenReviewResult } from "./roborev-budget.ts";
 import { rtkRewrite } from "./rtk.ts";
-import { ruffPushFailure } from "./ruff-gate.ts";
+import { lintPushFailure } from "./lint-gate.ts";
 import { isSubagentProcess, isolateWritingSubagents } from "./subagents.ts";
 import { containsBootstrap, readSkillName } from "./superpowers.ts";
 
@@ -74,11 +74,11 @@ export default function forgeWorkspaceExtension(pi: any): void {
 		if (blocked) {
 			return blocked;
 		}
-		const lint = ruffPushFailure(command, ctx.cwd);
+		const lint = lintPushFailure(command, ctx.cwd);
 		if (lint) {
 			return {
 				block: true,
-				reason: `\`ruff check\` fails, and CI would fail the same way. Fix these findings (\`ruff check --fix\` handles the fixable ones), commit the fix, then push again:\n${lint}`,
+				reason: `Repository lint checks failed. Fix the findings or required tool setup, rerun the checks, commit the fix, then push again. Report unresolved blockers to the owner; keep the lint gate enabled:\n${lint}`,
 			};
 		}
 		const compact = rtkRewrite(command);

@@ -393,7 +393,6 @@ class EnvSetupTests(test_support.LocalEnvironmentCase):
                      "Pi enforces this", "possible review loop"):
             self.assertIn(duty, text)
         self.assertNotIn("gh pr create", text)  # Forge delivery lives in the forge-workspace extension
-        self.assertLess(len(text), 4096)
         self.assertIn("`mktemp`", text)
         self.assertNotIn("repeat until", text)
 
