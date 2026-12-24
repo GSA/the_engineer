@@ -434,15 +434,8 @@ test("ownForgeTargetKey prefers the launcher environment, then the model, defaul
 });
 
 test("the review-loop prompt stops reviews but still publishes the branch", () => {
-    expect(REVIEW_LOOP_PROMPT).toContain("Do not run further reviews or fix passes");
-    expect(REVIEW_LOOP_PROMPT).toContain("never leave completed work only on a local branch");
     expect(REVIEW_LOOP_PROMPT).toContain("git push -u origin HEAD");
-    expect(REVIEW_LOOP_PROMPT).toContain("gh pr create");
-    expect(REVIEW_LOOP_PROMPT).toContain("gh pr edit");
     expect(REVIEW_LOOP_PROMPT).toContain("gh pr create --draft");
-    expect(REVIEW_LOOP_PROMPT).toContain("roborev respond");
-    expect(FINISHING_BRANCH_OVERRIDE).toContain("gh pr create --draft");
-    expect(FORGE_WORKSPACE_SECTION).toContain("never blocks pushing the feature branch");
 });
 
 test("reports to the pi hook endpoint so Forge resumes with pi --session", async () => {

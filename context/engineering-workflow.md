@@ -34,38 +34,11 @@
 
 ### Bounded delivery review and dispositions
 
-Inspect existing reviews first (`roborev list`, `roborev show <job>`). Reuse
-evidence that covers unchanged reviewed code. Otherwise run
-`roborev review --branch --wait --min-severity medium` at most once per delivery,
-followed by at most one focused fix pass for confirmed task-scoped
-medium/high/critical defects. Make additive fix commits and verify actual
-behavior with targeted tests; severity filtering removes low findings from
-delivery gates.
-The Pi Forge-workspace extension (`scripts/pi-extensions/forge-workspace/`)
-enforces the allowance for bash `roborev` commands; see "Enforced review
-budget" below.
-
-Do not launch another review just to get a passing verdict. Record reviewed
-revision, job IDs, dispositions, fix commits, verification, and any handoff in
-Kata so reloads, resumes, and skill transitions reuse evidence and do not
-restart the allowance. Background reviews of fix commits do not authorize
-another automatic fix pass. A later delivery with new implementation changes
-may need fresh review; a review fix or PR-description edit does not reset this
-delivery's allowance.
-
-- Treat findings as claims: confirm presence, reachability, and task scope
-  before changing code. Low findings do not require fixes or block delivery.
-- Record each disposition with `roborev respond <job>`, justifying every
-  skipped finding. Close a review with `roborev close <job>` only when all actionable findings are fixed with
-  evidence or confirmed stale/invalid. A disposition does not require a new
-  passing model verdict.
-- Leave valid out-of-scope findings open and ask the owner; they do not
-  automatically expand the task or block its publication.
-- Hand recurring or unresolved confirmed findings to the owner instead of
-  repeating review/fix passes. Pause publication and task completion for
-  unresolved task-scoped medium/high/critical defects. A failed or unavailable
-  review is not passing evidence; report the gap and ask the owner rather than
-  repeatedly enqueueing reviews.
+The review budget, dispositions and handoff rules are in
+`scripts/pi-coder-contract.md`. Record reviewed revision, job IDs,
+dispositions, fix commits and any handoff in Kata so reloads and resumes reuse
+the evidence. The Pi Forge-workspace extension enforces the allowance for bash
+`roborev` commands, as described next.
 
 #### Enforced review budget
 

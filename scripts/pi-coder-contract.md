@@ -27,13 +27,10 @@ https://github.com/kenn-io/constitution).
 - Bound searches by path and time, never `/`. For Linux cgo, set
   `inc="$PI_CODING_AGENT_DIR/../../include/kata"`. If `$inc/sqlite3.h`
   exists, use `CGO_CFLAGS="-O2 -g -I$inc"` only for builds missing it.
-- Run long tests and commands as one owned process with a total deadline from
-  the repository's CI budget, a durable log and a recorded exit status
-  (`scripts/bounded-run.py`; `context/bounded-waits.md`). Run focused tests
-  first and the full suite once; never stack long `sleep` waits or restart a
-  full suite after recovery without reading the existing run's status. Treat a
-  quiet log or live PID as unproven; on timeout keep the logs, stop only the
-  owned process tree and report partial coverage.
+- Test scope: run the tests for the files you changed. Run a full suite at most
+  once per delivery, and only when the change touches shared code or the owner
+  asks; CI runs the rest. For a run over 5 minutes, use `scripts/bounded-run.py`.
+  Never rerun a suite to confirm an unchanged result.
 - Preserve work from the owner and other agents; inspect state before any
   destructive step and stop mutating state when corrected.
 - Before delivery, inspect roborev evidence (`roborev list`, `roborev show
@@ -58,7 +55,7 @@ https://github.com/kenn-io/constitution).
   blockers, with a draft PR only for explicit handoff. Record commands and
   results in the PR or Kata. Passing tests or Engineer preflight do not replace
   lint checks.
-- Before pushing or opening a PR, run
+- Once, immediately before the first push, run
   `python3 scripts/workflow-gates.py preflight` (or `./engineer preflight`)
   where that script exists: a read-only report with `next_steps`; exit 1 is
   blocked (an open review never blocks a feature-branch push or draft PR).

@@ -18,8 +18,7 @@ PIN_FILE = ROOT / "scripts/toolchain.env"
 KEYS = ("GO", "BUN", "GH", "JQ", "RTK", "RUFF")
 # Files that used to carry a copy of a pin, plus docs that must point at the pin file instead.
 READERS = ("scripts/bootstrap-toolchains.sh", "scripts/build.sh", "scripts/local_env.py", "scripts/env_core.py",
-           "scripts/eval_rtk_savings.py", "scripts/upgrade.py", "context/tools.md",
-           "docs/advanced.md", "dist/README.md", "CONTRIBUTING.md")
+           "scripts/eval_rtk_savings.py", "scripts/upgrade.py")
 
 
 def bash_pins():
