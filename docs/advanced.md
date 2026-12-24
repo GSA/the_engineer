@@ -348,8 +348,9 @@ override with `ENGINEER_RUNTIME_ROOT`):
   `python3 scripts/smoke.py --forge-binary forge/kenn-forge` (or set
   `ENGINEER_PORT_OFFSET=3000` to run alongside live services), then restart.
 - **Toolchain upgrades:** `python3 scripts/upgrade.py status` checks upstream
-  drift; `upgrade.py run` snapshots state, builds and tests in an isolated
-  worktree, switches services over with automatic rollback on failure, and
+  drift; `upgrade.py run` installs the latest kenn-io release binaries (pins in
+  `scripts/service-releases.json`; source builds only for forks), tests them in an
+  isolated worktree, snapshots state, switches services over with automatic rollback on failure, and
   supports manual `upgrade.py rollback` and `upgrade.py drill`.
 
 More detail: [context/project.md](../context/project.md),

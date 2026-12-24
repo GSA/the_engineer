@@ -1,0 +1,6 @@
+{
+  "kata": {"version": "0.28.0", "sha256": "aeb438fa1f8f6495c6d26585998deeba85ed0261745c464231acab4021f5f0b0"},
+  "roborev": {"version": "0.80.0", "sha256": "d5808aad6ac7897b160062ba0891e72a8a11b68c5fbaecef9ab46ba61e0f813a"},
+  "agentsview": {"version": "0.53.0", "sha256": "875b6d56302733ed0360ab4a1bf08f61bd3133423f61fd713331d77e977bffc6"},
+  "forge": null
+}

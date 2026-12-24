@@ -3,9 +3,11 @@
 
   status    compare pinned versions with upstream (read-only)
   snapshot  save binaries, databases, private configs and pins under .local/upgrade/
-  apply     prepare a candidate worktree (.local/upgrade/tree), move its submodules to
-            upstream (rebasing carried commits) and bump its Pi pins
-  verify    build the candidate tree and run its unit suites and isolated smoke test
+  apply     prepare a candidate worktree (.local/upgrade/tree), move each submodule to its
+            latest kenn-io release (or, with --from-source, to upstream main with carried
+            commits rebased) and bump its release and Pi pins
+  verify    install the candidate's release binaries (building only source-pinned ones),
+            then run its unit suites and isolated smoke test
   cutover   stop services, move the live checkout and binaries to the verified
             candidate, install Pi and extensions, restart, gate on `local_env.py accept`
   rollback  restore a snapshot, restart services and gate again
@@ -34,6 +36,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import local_env  # noqa: E402
+import service_binaries  # noqa: E402
 
 ROOT = local_env.RUNTIME_ROOT
 STATE = local_env.STATE
@@ -41,6 +44,9 @@ UPGRADE_DIR = ROOT / ".local/upgrade"
 KEEP_SNAPSHOTS = 3
 SMOKE_PORT_OFFSET = "3000"
 SUBMODULES = ("agentsview", "forge", "kata", "roborev", "superpowers")
+# Submodules that ship a service binary; the rest (superpowers) still follow upstream main.
+RELEASED = tuple(service_binaries.SERVICES)
+DOWNLOADS = ROOT / ".local/downloads"
 SERVICES = local_env.SERVICES
 UNITS = local_env.UNITS
 DATABASES = ("kata/kata.db", "roborev/reviews.db", "roborev/reviews.search.db",
@@ -183,6 +189,26 @@ def advance_submodule(repo, *, fetch=True):
             "published": not carried or bool(git(repo, "branch", "-r", "--contains", head))}
 
 
+def advance_to_release(repo, version, *, fetch=True):
+    """Move a submodule to release tag ``v<version>`` when the tag contains HEAD.
+
+    Returns None, leaving HEAD alone, when HEAD has commits the release lacks (a fork
+    patch or a pin past the latest release); that submodule keeps building from source.
+    """
+    require_clean(repo)
+    original = git(repo, "rev-parse", "HEAD")
+    tag = f"v{version}"
+    if fetch:
+        git(repo, "fetch", "--quiet", "--no-tags", "origin", f"refs/tags/{tag}:refs/tags/{tag}")
+    target = git(repo, "rev-parse", f"{tag}^{{commit}}")
+    if subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", original, target],
+                      capture_output=True).returncode:
+        return None
+    git(repo, "checkout", "--quiet", "--detach", target)
+    return {"from": original, "to": target, "upstream": target, "carried": [], "published": True,
+            "release": version}
+
+
 def restore_submodule(repo, sha):
     if git(repo, "rev-parse", "HEAD") != sha:
         require_clean(repo)
@@ -256,7 +282,8 @@ def load_candidate():
         candidate = json.loads(candidate_marker().read_text())
     except FileNotFoundError:
         raise UpgradeError("no verified candidate; run `upgrade.py apply` and `verify` first") from None
-    if candidate["submodules"] != tree_heads() or candidate["pins"] != read_pins(tree()):
+    if (candidate["submodules"] != tree_heads() or candidate["pins"] != read_pins(tree())
+            or candidate.get("releases") != service_binaries.read_pins(tree())):
         raise UpgradeError("candidate tree changed since verify; run `upgrade.py verify` again")
     return candidate
 
@@ -325,6 +352,7 @@ def snapshot(label="manual"):
         "id": snapshot_id, "label": label, "created_at": created.isoformat(),
         "submodules": {name: git(ROOT / name, "rev-parse", "HEAD") for name in SUBMODULES},
         "pins": read_pins(),
+        "releases": service_binaries.read_pins(ROOT),
         "pi": {"executable": config["pi_executable"], "version": pi_version(config["pi_executable"])},
         "binaries": [], "databases": [], "configs": [],
     }
@@ -517,6 +545,7 @@ def cutover(manifest, gate_timeout=180):
             restore_submodule(ROOT / name, sha)
         for name, version in candidate["pins"].items():
             write_pin(name, version)
+        service_binaries.write_pins(candidate["releases"], ROOT)
         for path in map(Path, candidate["binaries"]):
             replace_file(in_tree(path), path)
         # Binaries the candidate no longer ships (rollback restores them).
@@ -563,6 +592,8 @@ def rollback(manifest, *, gate_timeout=180):
     # Rewritten unconditionally: an interrupted bump may have left mentions disagreeing.
     for name, version in manifest["pins"].items():
         write_pin(name, version)
+    if "releases" in manifest:
+        service_binaries.write_pins(manifest["releases"], ROOT)
     executable = manifest["pi"]["executable"]
     if pi_version(executable) != manifest["pi"]["version"]:
         install_pi(manifest["pi"]["version"], executable)
@@ -580,6 +611,11 @@ def rollback(manifest, *, gate_timeout=180):
 def status():
     pins = read_pins()
     rows = []
+    releases = service_binaries.read_pins(ROOT)
+    for name in RELEASED:
+        pin = releases[name]
+        rows.append((f"{name} release", pin["version"] if pin else "source build",
+                     f"latest {service_binaries.latest(name)['version']}"))
     for name in SUBMODULES:
         repo = ROOT / name
         git(repo, "fetch", "--quiet", "origin")
@@ -595,23 +631,37 @@ def status():
     return rows
 
 
-def apply(components=SUBMODULES, pi="latest", pi_subagents="latest"):
+def apply(components=SUBMODULES, pi="latest", pi_subagents="latest", from_source=()):
     """Prepare the candidate tree; the live checkout is not modified."""
     require_clean(ROOT)
     for name in SUBMODULES:
         require_clean(ROOT / name)
     path = prepare_tree()
+    releases = service_binaries.read_pins(path)
     changes = {}
     for name in components:
-        changes[name] = advance_submodule(path / name)
+        if name in RELEASED and name not in from_source:
+            pin = service_binaries.latest(name)
+            result = advance_to_release(path / name, pin["version"])
+            if result is None:
+                log(f"{name}: {git(path / name, 'describe', '--tags', '--always', 'HEAD')} is not in "
+                    f"release v{pin['version']}; keeping it and building it from source")
+                releases[name] = None
+                continue
+            releases[name] = pin
+        else:
+            result = advance_submodule(path / name)
+            if name in RELEASED:
+                releases[name] = None
+        changes[name] = result
         stage_gitlink(name, path)
-        result = changes[name]
         log(f"{name}: {result['from'][:9]} -> {result['to'][:9]}"
             + (f" ({len(result['carried'])} carried commits replayed)" if result["carried"] else ""))
         if not result["published"]:
             log(f"WARNING {name} {result['to'][:9]} exists only locally; publish it to an approved "
                 f"remote (e.g. git -C {name} push fork {result['to']}:refs/heads/<branch>) "
                 "before committing the gitlink")
+    service_binaries.write_pins(releases, path)
     current = read_pins(path)
     for name, package, requested in (("pi", PI_PACKAGE, pi),
                                      ("pi-subagents", PI_SUBAGENTS_PACKAGE, pi_subagents)):
@@ -636,15 +686,38 @@ def verify(*, build=True, smoke=True):
     config = environment_config()
     forge_binary(config)  # refuse a retired binary path before spending a build
     if build:
-        sh(["bash", "scripts/build.sh", "roborev", "kata", "agentsview", "forge"],
-           cwd=path, timeout=3600)
+        install_candidate_binaries()
     check_candidate(config, smoke)
     marker = {"submodules": tree_heads(), "pins": read_pins(path),
+              "releases": service_binaries.read_pins(path),
               "binaries": [str(binary) for binary in shipped(config)]}
     temporary = candidate_marker().with_name(".candidate.json.tmp")
     temporary.write_text(json.dumps(marker, indent=2) + "\n")
     os.replace(temporary, candidate_marker())
     log("verify passed")
+
+
+def install_candidate_binaries():
+    """Put every service binary in the tree: pinned releases are downloaded and checked;
+    a source-pinned binary is reused from the live checkout when its source is unchanged,
+    and built only when it changed."""
+    path = tree()
+    pins = service_binaries.read_pins(path)
+    build = []
+    for name in RELEASED:
+        if pins[name]:
+            service_binaries.install_release(name, pins[name], path, DOWNLOADS)
+            continue
+        live = ROOT / service_binaries.SERVICES[name]["path"]
+        if live.is_file() and git(ROOT / name, "rev-parse", "HEAD") == git(path / name, "rev-parse", "HEAD"):
+            target = path / service_binaries.SERVICES[name]["path"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(live, target)
+            log(f"{name}: source unchanged; reusing the live binary")
+        else:
+            build.append(name)
+    if build:
+        sh(["bash", "scripts/build.sh", *build], cwd=path, timeout=3600)
 
 
 def check_candidate(config, smoke):
@@ -670,14 +743,15 @@ def check_candidate(config, smoke):
            cwd=path, env={**env, "ENGINEER_PORT_OFFSET": SMOKE_PORT_OFFSET}, timeout=600)
 
 
-def run(components=SUBMODULES, pi="latest", pi_subagents="latest", gate_timeout=180):
-    manifest = snapshot("pre-upgrade")
+def run(components=SUBMODULES, pi="latest", pi_subagents="latest", gate_timeout=180, from_source=()):
     try:
-        changes = apply(components, pi, pi_subagents)
+        changes = apply(components, pi, pi_subagents, from_source)
         verify()
     except BaseException as error:
         log(f"FAILED before cutover; live services untouched, candidate kept in {tree()}: {error}")
         raise
+    # Snapshot only a verified candidate, so a failed build or test leaves no copy behind.
+    manifest = snapshot("pre-upgrade")
     cutover(manifest, gate_timeout)
     log(f"upgrade complete; snapshot {manifest['id']} remains available for `rollback`")
     return changes
@@ -711,6 +785,9 @@ def _build_parser():
         sub.add_argument("--pi", default="latest", help="Pi version, 'latest' or 'keep'")
         sub.add_argument("--pi-subagents", default="latest",
                          help="pi-subagents version, 'latest' or 'keep'")
+        sub.add_argument("--from-source", default="",
+                         help="comma-separated services to move to upstream main and build "
+                              "from source (forks carrying patches) instead of a release")
     verify_parser = commands.add_parser("verify")
     verify_parser.add_argument("--no-build", action="store_true")
     verify_parser.add_argument("--no-smoke", action="store_true")
@@ -741,9 +818,11 @@ COMMAND_HANDLERS = {
     "status": lambda _parser, _args: status(),
     "snapshot": lambda _parser, _args: snapshot(),
     "snapshots": lambda _parser, _args: _print_snapshots(),
-    "apply": lambda parser, args: apply(_parse_components(parser, args.only), args.pi, args.pi_subagents),
+    "apply": lambda parser, args: apply(_parse_components(parser, args.only), args.pi, args.pi_subagents,
+                                        _parse_components(parser, args.from_source)),
     "run": lambda parser, args: run(
-        _parse_components(parser, args.only), args.pi, args.pi_subagents, args.gate_timeout
+        _parse_components(parser, args.only), args.pi, args.pi_subagents, args.gate_timeout,
+        _parse_components(parser, args.from_source),
     ),
     "verify": lambda _parser, args: verify(build=not args.no_build, smoke=not args.no_smoke),
     "cutover": lambda _parser, args: cutover(load_snapshot(args.snapshot), args.gate_timeout),

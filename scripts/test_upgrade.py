@@ -127,6 +127,17 @@ class SubmoduleTests(TempRoot):
         self.assertEqual(git(clone, "rev-parse", "HEAD"), original)
         self.assertEqual(git(clone, "status", "--porcelain"), "")
 
+    def test_release_advance_moves_to_the_tag_only_when_it_contains_head(self):
+        upstream, clone = self.upstream_and_clone()
+        released = commit(upstream, "new.txt", "new\n", "released change")
+        git(upstream, "tag", "v1.1.0")
+        result = upgrade.advance_to_release(clone, "1.1.0")
+        self.assertEqual((result["to"], git(clone, "rev-parse", "HEAD")), (released, released))
+        # A pin past the release (or a fork patch) stays put and keeps building from source.
+        ahead = commit(clone, "local.txt", "patch\n", "fork patch")
+        self.assertIsNone(upgrade.advance_to_release(clone, "1.1.0"))
+        self.assertEqual(git(clone, "rev-parse", "HEAD"), ahead)
+
     def test_dirty_submodule_is_refused(self):
         _, clone = self.upstream_and_clone()
         (clone / "base.txt").write_text("edited\n")
@@ -174,10 +185,13 @@ class LiveRollbackTests(TempRoot):
         self.binary = self.repo / "kata"
         self.binary.write_text("old binary\n")
         (checkout / "pins.txt").write_text('PI = "1.4.0"\nnpm i pi@1.4.0\n')
+        (checkout / "scripts").mkdir()
+        (checkout / "scripts/service-releases.json").write_text("{}\n")
         # The checkout is a superproject whose committed gitlink pins kata.
         (checkout / ".gitignore").write_text(".local/\n")
         git(checkout, "init", "--quiet")
-        git(checkout, "-c", "advice.addEmbeddedRepo=false", "add", ".gitignore", "pins.txt", "kata")
+        git(checkout, "-c", "advice.addEmbeddedRepo=false", "add", ".gitignore", "pins.txt",
+            "scripts/service-releases.json", "kata")
         git(checkout, "commit", "--quiet", "-m", "pin")
         self.checkout = checkout
         self.original = git(self.repo, "rev-parse", "HEAD")
@@ -185,7 +199,7 @@ class LiveRollbackTests(TempRoot):
         self.pi = {"version": "1.4.0"}
         for name, value in {
             "ROOT": checkout, "STATE": self.state, "UPGRADE_DIR": checkout / ".local/upgrade",
-            "SUBMODULES": ("kata",), "DATABASES": ("kata/kata.db",), "CONFIGS": ("kata/config.toml",),
+            "SUBMODULES": ("kata",), "RELEASED": (), "DATABASES": ("kata/kata.db",), "CONFIGS": ("kata/config.toml",),
             "PIN_SOURCES": {"pi": (("pins.txt", rf'PI = "{upgrade.SEMVER}"'),
                                    ("pins.txt", rf"pi@{upgrade.SEMVER}"))},
             "shipped": lambda config: [self.binary],
@@ -229,8 +243,9 @@ class LiveRollbackTests(TempRoot):
         change = len(git(self.upstream, "rev-list", "HEAD").split())
         self.new = commit(self.upstream, f"new{change}.txt", "new\n", "upstream change")
         self.quiet(upgrade.apply, ("kata",), "latest", "keep")
-        build = lambda command, **kw: (upgrade.tree() / "kata/kata").write_text("new binary\n") or ""
-        with patch.object(upgrade, "sh", build), patch.object(upgrade, "check_candidate", check or MagicMock()):
+        build = lambda: (upgrade.tree() / "kata/kata").write_text("new binary\n")
+        with patch.object(upgrade, "install_candidate_binaries", build), \
+                patch.object(upgrade, "check_candidate", check or MagicMock()):
             self.quiet(upgrade.verify, smoke=False)
 
     def failing_cutover(self, manifest):
@@ -259,7 +274,7 @@ class LiveRollbackTests(TempRoot):
     def test_failed_verify_withdraws_the_previous_verification(self):
         self.apply_and_verify()
         failing = MagicMock(side_effect=upgrade.UpgradeError("tests"))
-        with patch.object(upgrade, "sh"), patch.object(upgrade, "check_candidate", failing), \
+        with patch.object(upgrade, "install_candidate_binaries"), patch.object(upgrade, "check_candidate", failing), \
                 self.assertRaisesRegex(upgrade.UpgradeError, "tests"):
             self.quiet(upgrade.verify, smoke=False)
         with self.assertRaisesRegex(upgrade.UpgradeError, "no verified candidate"):

@@ -309,6 +309,16 @@ evidence.
   bash scripts/bootstrap-toolchains.sh
   bash scripts/build.sh agentsview kata
   ```
+- Service binaries come from kenn-io release archives. `scripts/service-releases.json`
+  pins each service's version and archive SHA-256; a `null` pin builds that service
+  from its submodule source with `build.sh`. Use `null` for a fork that carries a patch
+  upstream has not released. `service_binaries.py` downloads each archive with parallel
+  range requests, checks it and keeps the newest one in `.local/downloads/`:
+  ```sh
+  python3 scripts/service_binaries.py install kata roborev agentsview forge
+  python3 scripts/service_binaries.py latest forge   # newest release and SHA-256
+  ```
+  `build.sh` fetches Go modules from the proxy only, with no `direct` git fallback.
 - Shared `scripts/` helpers: `private_io.py` (0600 `write_exclusive` for create-only, `atomic_write` for same-directory replace or `replace=False` link, `git_would_track`) and `script_loader.load_script("tool-health.py")` for hyphenated scripts, loaded once and cached. Underscore modules (`local_env`, `preflight`, `private_io`) are plain imports. `local_env.agentsview_config_lock(path, command)` holds the AgentsView `config.toml.lock` for every config edit. `src/engineer_context/storage.py` keeps its own writer because the installed package cannot import `scripts/`.
 - Engineer unit tests and lint: `dist/README.md` ("Maintainer checks"); CI (`.github/workflows/ci.yml`) runs them, including the context suite below.
 - Task-bound evidence consumer (private venv with `engineer-task-context` installed):
@@ -325,15 +335,21 @@ evidence.
   python3 scripts/upgrade.py discard    # remove the candidate worktree
   ```
   - `apply` creates the candidate worktree `.local/upgrade/tree` (submodules
-    as worktrees of the live ones; `.local/tools` and `.local/cache` linked),
-    moves its submodules to upstream `origin/main`, replays any carried
-    local commits (warns while unpublished), stages its gitlinks and bumps every tracked Pi and pi-subagents
+    as worktrees of the live ones; `.local/tools` and `.local/cache` linked).
+    It moves each service submodule to its latest release tag and pins that
+    release, unless the submodule has commits the release lacks: that one stays
+    put and becomes source-built. `--from-source NAME,...` instead moves NAME to
+    upstream `origin/main`, replays any carried local commits (warns while
+    unpublished) and source-builds it. It stages its gitlinks and bumps every tracked Pi and pi-subagents
     pin mention there (`--pi`/`--pi-subagents` `latest|keep|X.Y.Z`). The live
     checkout is not modified.
-  - `verify` builds the tree, checks each binary reports its source revision,
+  - `verify` installs the release binaries, copies a source-built binary from the
+    live checkout when its source is unchanged (builds it otherwise), checks each binary reports its source revision,
     runs the tree's Python and Bun suites and `smoke.py` (offset 3000) against
     the candidate Pi in `.local/upgrade/tree/.local/pi-<version>`, and only
     then records `.local/upgrade/candidate.json` (submodule revisions and pins).
+  - `run` takes its snapshot only after `verify` passes, so a failed attempt
+    leaves no snapshot behind.
   - `cutover` refuses a tree changed since verify, stops services, refreshes
     the snapshot's databases (SQLite backup API) and configs, moves the live
     submodules, pins and binaries to the candidate, installs Pi and
