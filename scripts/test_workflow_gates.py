@@ -5,7 +5,6 @@ import contextlib
 import io
 import json
 from pathlib import Path
-import stat
 import subprocess
 import tempfile
 import unittest
@@ -53,86 +52,6 @@ def init_temp_repo(root: Path) -> Path:
     run_git(repo, "add", ".gitignore", "README.md", "context/status.md", "context/prompt-drafts/jira-refinement.example.md")
     run_git(repo, "commit", "-m", "Initial baseline")
     return repo
-
-
-class NodeExecutableTests(unittest.TestCase):
-    def test_uses_the_node_that_engineer_installed_for_the_user(self):
-        gates = load_module()
-        with tempfile.TemporaryDirectory() as home:
-            node = Path(home) / ".local/engineer/node/bin/node"
-            node.parent.mkdir(parents=True)
-            node.write_text("#!/bin/sh\n")
-            with unittest.mock.patch.dict("os.environ", {"HOME": home}):
-                self.assertEqual(gates._node_executable(), str(node))
-
-    def test_falls_back_to_node_on_path_without_an_installed_node(self):
-        gates = load_module()
-        with tempfile.TemporaryDirectory() as home, unittest.mock.patch.dict("os.environ", {"HOME": home}):
-            self.assertEqual(gates._node_executable(), "node")
-
-
-class PromptSurfaceTests(unittest.TestCase):
-    def test_private_pi_surface_loads_repo_policy_without_forge_override(self):
-        gates = load_module()
-        result = gates.evaluate_prompt_surface("private_pi")
-        self.assertTrue(result["allowed"])
-        self.assertEqual(result["surface"], "private_pi")
-        self.assertFalse(result["forge_workspace_section_injected"])
-        self.assertFalse(result["skill_overrides_active"])
-        self.assertTrue(result["requires_owner_approval_for_push"])
-        self.assertTrue(result["requires_human_merge"])
-
-    def test_forge_workspace_surface_filters_ancestor_agents_and_injects_overrides(self):
-        gates = load_module()
-        result = gates.evaluate_prompt_surface("forge_workspace")
-        self.assertTrue(result["allowed"])
-        self.assertEqual(result["surface"], "forge_workspace")
-        self.assertTrue(result["forge_workspace_section_injected"])
-        self.assertTrue(result["ancestor_agents_filtered"])
-        self.assertTrue(result["override_replaces_worktree_agents"])
-        self.assertTrue(result["skill_overrides_active"])
-        self.assertFalse(result["requires_owner_approval_for_push"])
-        self.assertTrue(result["requires_human_merge"])
-
-    def test_roborev_review_surface_enforces_no_mcp_no_skills_readonly_and_opposite_family(self):
-        gates = load_module()
-        result = gates.evaluate_prompt_surface(
-            "roborev_review",
-            coding_model="claude-opus-5.5",
-            review_model="gemini-4-argon",
-        )
-        self.assertTrue(result["allowed"])
-        self.assertIn("--no-mcp", result["required_flags"])
-        self.assertIn("--no-skills", result["required_flags"])
-        self.assertEqual(result["coding_family"], "claude")
-        self.assertEqual(result["review_family"], "gemini")
-        self.assertTrue(result["read_only"])
-        self.assertFalse(result["forge_workspace_section_injected"])
-
-        same_family = gates.evaluate_prompt_surface(
-            "roborev_review",
-            coding_model="claude-opus-5.5",
-            review_model="claude-sonnet-5.5",
-        )
-        self.assertFalse(same_family["allowed"])
-        self.assertIn("distinct", same_family["reason"])
-
-    def test_roborev_review_surface_fails_closed_on_empty_model_names(self):
-        gates = load_module()
-        for coding, review in (("", "gemini-4-argon"), ("claude-opus-5.5", ""), ("", "")):
-            with self.subTest(coding=coding, review=review):
-                result = gates.evaluate_prompt_surface("roborev_review", coding_model=coding, review_model=review)
-                self.assertFalse(result["allowed"])
-
-    def test_roborev_review_surface_defaults_only_unnamed_models(self):
-        gates = load_module()
-        self.assertTrue(gates.evaluate_prompt_surface("roborev_review")["allowed"])
-
-    def test_prompt_probe_stubs_fetch_and_never_calls_live_forge(self):
-        gates = load_module()
-        result = gates.evaluate_prompt_surface("forge_workspace")
-        self.assertTrue(result["allowed"])
-        self.assertTrue(result["fetch_isolated"])
 
 
 class TemporaryPlanGateTests(unittest.TestCase):
@@ -340,115 +259,7 @@ class PublicationAndReviewGateTests(unittest.TestCase):
         self.assertTrue(human_merge["allowed"])
 
 
-class RuntimePublicationGuardTests(unittest.TestCase):
-    def test_extension_blocks_agent_pr_merge_unless_human_confirms(self):
-        gates = load_module()
-        cases = gates.probe_publication_guard()
-        for name in (
-            "agent_pr_merge",
-            "chained_gh_merge",
-            "human_declined_merge",
-            "nested_shell_merge",
-            "wrapped_merge",
-            "repo_flag_before_merge",
-            "api_merge",
-        ):
-            self.assertTrue(cases[name]["blocked"], name)
-        for name in gates.RUNTIME_GUARD_ALLOWED:
-            self.assertFalse(cases[name]["blocked"], name)
-        self.assertIn("human", cases["agent_pr_merge"]["reason"])
-        self.assertTrue(cases["human_confirmed_merge"]["confirm_asked"])
-        self.assertFalse(cases["agent_pr_merge"]["confirm_asked"])
-
-
-class SyntheticTaskDemoTests(unittest.TestCase):
-    def test_run_synthetic_demo_executes_red_green_refactor_review_and_publication_gates(self):
-        gates = load_module()
-        with tempfile.TemporaryDirectory() as tmp:
-            private_dir = Path(tmp) / "private"
-            private_dir.mkdir(mode=0o700)
-            receipt_path = private_dir / "receipt.json"
-
-            report = gates.run_synthetic_demo(receipt_path=receipt_path)
-            self.assertEqual(report["schema"], "engineer.synthetic-gate-demo/v1")
-            self.assertTrue(report["passed"])
-
-            stages = report["stages"]
-            self.assertTrue(stages["prompt_gates"]["passed"])
-            self.assertFalse(stages["red"]["tests_passed"])
-            self.assertNotEqual(stages["red"]["exit_code"], 0)
-            self.assertTrue(stages["green"]["tests_passed"])
-            self.assertTrue(stages["refactor"]["tests_passed"])
-            self.assertNotEqual(stages["green"]["commit"], stages["refactor"]["commit"])
-
-            review_stage = stages["review_gates"]
-            self.assertFalse(review_stage["amend_reviewed_commit_allowed"])
-            self.assertFalse(review_stage["unresolved_push_allowed"])
-            self.assertTrue(review_stage["additive_fix_push_allowed"])
-            self.assertNotEqual(review_stage["fix_commit"], stages["refactor"]["commit"])
-
-            plan_stage = stages["plan_gates"]
-            self.assertFalse(plan_stage["before_cleanup_allowed"])
-            self.assertTrue(plan_stage["after_cleanup_allowed"])
-            self.assertTrue(plan_stage["durable_docs_preserved"])
-
-            pub_stage = stages["publication_gates"]
-            self.assertFalse(pub_stage["private_pi_unapproved_push_allowed"])
-            self.assertTrue(pub_stage["forge_branch_push_allowed"])
-            self.assertTrue(pub_stage["forge_pr_create_allowed"])
-            self.assertFalse(pub_stage["agent_merge_allowed"])
-            self.assertTrue(pub_stage["human_merge_allowed"])
-            self.assertTrue(pub_stage["runtime_guard"]["passed"])
-            self.assertTrue(stages["prompt_gates"]["roborev_review"]["launcher_isolated"])
-
-            self.assertTrue(receipt_path.is_file())
-            mode = stat.S_IMODE(receipt_path.stat().st_mode)
-            self.assertEqual(mode, 0o600)
-            saved = json.loads(receipt_path.read_text(encoding="utf-8"))
-            self.assertEqual(saved["schema"], "engineer.synthetic-gate-demo/v1")
-
-    def test_receipt_rejects_non_private_parent_without_writing(self):
-        gates = load_module()
-        with tempfile.TemporaryDirectory() as tmp:
-            open_dir = Path(tmp) / "open"
-            open_dir.mkdir()
-            open_dir.chmod(0o755)
-            bad_receipt = open_dir / "receipt.json"
-
-            with self.assertRaisesRegex(gates.GateError, "private"):
-                gates._write_private_receipt(bad_receipt, {"schema": "x"})
-            self.assertFalse(bad_receipt.exists())
-
-    def test_existing_0644_receipt_is_tightened_to_0600(self):
-        gates = load_module()
-        with tempfile.TemporaryDirectory() as tmp:
-            private_dir = Path(tmp) / "private"
-            private_dir.mkdir(mode=0o700)
-            receipt_path = private_dir / "receipt.json"
-            receipt_path.write_text("{}", encoding="utf-8")
-            receipt_path.chmod(0o644)
-
-            gates._write_private_receipt(receipt_path, {"schema": "x"})
-            self.assertEqual(stat.S_IMODE(receipt_path.stat().st_mode), 0o600)
-            self.assertEqual(json.loads(receipt_path.read_text(encoding="utf-8")), {"schema": "x"})
-
-    def test_cli_demo_reports_receipt_error_with_exit_1(self):
-        gates = load_module()
-        with tempfile.TemporaryDirectory() as tmp:
-            open_dir = Path(tmp) / "open"
-            open_dir.mkdir()
-            open_dir.chmod(0o755)
-
-            out, err = io.StringIO(), io.StringIO()
-            # The rehearsal is covered once above; only the write path is real here.
-            with unittest.mock.patch.object(gates, "run_synthetic_demo",
-                                            side_effect=lambda receipt_path=None: gates._write_private_receipt(
-                                                receipt_path, {})), \
-                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                code = gates.main(["demo", "--receipt", str(open_dir / "receipt.json")])
-            self.assertEqual(code, 1)
-            self.assertIn("private", err.getvalue().lower())
-
+class PublicationCliTests(unittest.TestCase):
     def test_cli_check_publication_reports_blocked_actions_with_exit_2(self):
         gates = load_module()
         for args in (

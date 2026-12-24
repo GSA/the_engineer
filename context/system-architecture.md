@@ -10,7 +10,7 @@ corpus and upstream state outside Git:
 | --- | --- | --- | --- |
 | **Librarian** | `GSA/the_librarian` (`~/the_librarian`; instances `<instance>-librarian`) | `the_librarian` | Rust CLI (`the-librarian`) and MCP server (`librarian-mcp`, bound as `the-librarian` or `<instance>-librarian`) that indexes documentation and recorded review coverage for low-token retrieval (`catalog`, `search`, `get`, `get_many`, `coverage`, `review_events`, `status`). |
 | **Collector** | `GSA/the_collector` (`~/the_collector`; instances `<instance>-collector`) | `the_collector` | Upstream Jira and Confluence acquisition and normalization toolkit that exports receipted bundles and change feeds into private instance roots. |
-| **Engineer** | `GSA/the_engineer` | `the_engineer` | Local engineering platform combining Forge, Pi (`usai`), Superpowers, roborev, Kata, and AgentsView under `.local/environment/`, plus the task-bound Librarian evidence consumer (`engineer-context`). |
+| **Engineer** | `GSA/the_engineer` | `the_engineer` | Local engineering platform combining Forge, Pi (`usai`), Superpowers, roborev, Kata, and AgentsView under `.local/environment/`. |
 
 ## Runtime topology on the WSL host
 

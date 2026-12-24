@@ -17,7 +17,7 @@ maintainer operations. Pinned versions: Pi is `PI_VERSION` in
 - [Manual Jira-to-Kata intake](#manual-jira-to-kata-intake)
 - [Demo screenshots and PR evidence](#demo-screenshots-and-pr-evidence)
 - [Optional: connect a Librarian instance](#optional-connect-a-librarian-instance)
-- [Optional: task-bound business evidence](#optional-task-bound-business-evidence)
+- [Archived: task-bound business evidence](#archived-task-bound-business-evidence)
 - [Host checks and diagnostics](#host-checks-and-diagnostics)
 - [Forge PR association](#forge-pr-association)
 - [Bash output compression (RTK)](#bash-output-compression-rtk)
@@ -219,48 +219,22 @@ python3 scripts/local_env.py configure-librarian --librarian-root /abs/path/to/l
   into `<librarian-root>/.local/audit/<label>-mcp-access.jsonl` (`pi-forge` for
   Pi/Forge, `copilot` when `--copilot-config` is passed). Restart Pi and Copilot
   afterward so new `librarian-mcp` processes pick up the flags, and verify with
-  `node scripts/verify-audit-binding.mjs`.
-- `python3 scripts/decision-trail.py` assembles a read-only retrospective in
+  `node scripts/verify-audit-binding.mjs` (owner-only).
+- Owner-only: `python3 scripts/decision-trail.py` assembles a read-only retrospective in
   `.local/decision-trail/NAME.md` linking the approved ticket, Librarian audit
   hashes/locators, Kata task, Forge workspace, commit reviews, and PR decision
   without copying corpus prose. Its roborev and Forge URLs follow
   `ENGINEER_PORT_OFFSET`; `--roborev-url` and `--forge-url` override them.
 
-## Optional: task-bound business evidence
+## Archived: task-bound business evidence
 
-`engineer-context` (installed in a dedicated venv via
-`python3 -m venv .local/context-venv && .local/context-venv/bin/pip install -e '.[test]'`)
-provides read-only evidence collection from a bound Librarian.
-
-Create a private (`0700`) working directory — packets can hold restricted
-source text, and `engineer-context` refuses to write into group- or
-world-accessible directories — with a binding config and request file:
-
-**`.local/task-context/binding.json`:**
-
-```json
-{"schema": "engineer.context-config/v2",
- "librarian": {"project_id": "<project>", "executable": "<librarian-mcp>",
-               "root": "<instance-root>", "reader": null, "selection": null}}
-```
-
-**`.local/task-context/request.json`:**
-
-```json
-{"task": {"daemon_id": "...", "project_uid": "...", "issue_uid": "...", "workspace_id": "..."},
- "business": [{"locator": "documents/guide.md#overview", "required": true}]}
-```
-
-```sh
-install -d -m 0700 .local/task-context
-engineer-context collect --config .local/task-context/binding.json \
-  --request .local/task-context/request.json --output .local/task-context/packet.json
-engineer-context report --packet .local/task-context/packet.json
-engineer-context revalidate --config .local/task-context/binding.json \
-  --packet .local/task-context/packet.json --task .local/task-context/task.json \
-  --output .local/task-context/recheck.json
-engineer-context-mcp --config .local/task-context/binding.json   # stdio MCP server
-```
+The `engineer-task-context` package (`src/engineer_context/`, CLI
+`engineer-context`, MCP `engineer-context-mcp`) is archived: no live MCP
+configuration used it. The last commit that contains it is
+`d76ea49f86c971e0bf3d5254336a7ce9f13529b0`; recover it with
+`git checkout d76ea49 -- src tests pyproject.toml`. The removed seam scanner's
+last source is at `2021c5a0cd584cef6d2059859c77346cae656214`. That commit also
+holds the `engineer.task-context/v2` and `engineer.context-config/v2` contracts.
 
 ## Host checks and diagnostics
 
@@ -268,7 +242,7 @@ engineer-context-mcp --config .local/task-context/binding.json   # stdio MCP ser
   pins, binaries, submodules, CLI links, MCP servers, user services, USAi
   provider, key/GitHub presence, and repo hooks (wrapped by `./engineer doctor`).
 - `verify-pi-policy`, `verify-handoff`, `scripts/verify-forge-tools.mjs`,
-  `scripts/tool-health.py` and `scripts/tool-failures.py` are described in
+  and `scripts/tool-health.py` are described in
   [context/tools.md](../context/tools.md).
 
 ## Forge PR association
@@ -313,8 +287,12 @@ In Forge workspaces, `scripts/pi-extensions/forge-workspace/rtk.ts` rewrites
 supported Pi `bash` calls (`git`, `grep`, `ls`, `pytest`, `go test`, etc.)
 *after* publication and review-budget gates inspect the original command.
 `rtk recall <id>` retrieves omitted lines; set `ENGINEER_DISABLE_RTK=1` to
-bypass. Measured savings and the eval (`python3 scripts/eval_rtk_savings.py`)
-are in [context/tools.md](../context/tools.md#rtk-bash-output-compression).
+bypass. Measured on 13 representative git, search, file-listing, `pytest`,
+`go test` and `unittest` commands (RTK `1.3.0`): 59.2% fewer output bytes (59.7%
+across the 11 commands RTK rewrites), about 10 ms median overhead, every exit
+code and failure fact kept. RTK rewrote 49.1% of 2,663 recorded workspace
+`bash` calls. The evaluator script was removed; the measurement used
+`scripts/eval_rtk_savings.py` at `d76ea49`.
 
 ## Configuration reference
 

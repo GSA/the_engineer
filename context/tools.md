@@ -115,12 +115,8 @@ there, copy it here, update the pin.
   `docs/advanced.md` ("Optional: connect a Librarian instance"). It probes
   `librarian-mcp --help`, defaults to `the-librarian` on fresh installs, keeps
   existing `<instance>-librarian` bindings and reports unmanaged ones.
-  `scripts/verify-audit-binding.mjs` checks a fresh Pi client against the audit log.
-  Both verify scripts start that client through `scripts/pi-headless.mjs` (`withPiSession`, `pollUntil`).
-- `engineer_context.librarian.child_environment()`: the task-bound evidence
-  consumer starts `librarian-mcp` with the MCP SDK's safe defaults plus locale,
-  home and virtualenv variables only; tokens and keys in the host environment
-  do not reach it.
+  `scripts/verify-forge-tools.mjs` starts its Pi client through
+  `scripts/pi-headless.mjs` (`withPiSession`, `pollUntil`).
 - `python3 scripts/demo-capture.py`: PR evidence by change type: `classify`
   the diff, UI walkthrough GIFs (`capture --walkthrough`, `walkthrough`), API
   and backend test evidence (`evidence`, with `--before` output), and `publish`
@@ -197,60 +193,11 @@ adversarial pairing via `--review-model`:
   `install_forge_extension()`); read the module you change. It loads the workspace context,
   reports lifecycle to Forge's Pi hook, gates `gh pr merge`, enforces the review budget
   (`context/engineering-workflow.md`), runs repository lint before `git push`
-  (`context/forge-lint.md`), compresses bash output with RTK and overrides the Superpowers
+  (`context/forge-lint.md`), appends a `Recovery:` line to failed tool results for recurring causes
+  (`recoveryHint` in `recovery.ts`; Kata binding or daemon, `missing-path`, `edit-match`,
+  `bad-arguments`, `git-identity`), compresses bash output with RTK and overrides the Superpowers
   planning and finishing skills. `scripts/test_drift.py` checks it against the pinned Superpowers.
   `local_env.py init-repo` installs a `pre-push` guard that rejects pushes of `main`/`master`.
-
-## Task-bound evidence consumer
-
-`engineer-task-context` (`src/engineer_context/`, CLI `engineer-context`, stdio
-MCP `engineer-context-mcp`) is optional and needs a bound Librarian. It composes `engineer.task-context/v2` packets from the
-Librarian MCP server, routed explicitly per `engineer.context-config/v2`. The
-consumer never discovers providers, writes provider state, or mutates a task.
-Shared helpers: `storage.read_bounded` (every budgeted read), `revalidate.build_collect_request` / `merge_hint` / `index_by_scope` (collect requests and reread hints for `reread_plan` and `check_upstream_changes`), and `superseded_validation` in `tests/test_context_packet.py` (superseded-receipt test fixture).
-The cross-repository seam scanner (`engineer_context/seams.py`, `engineer-seams`,
-`engineer-context seams`, MCP `seams`) was removed; its last source is at commit
-`2021c5a0cd584cef6d2059859c77346cae656214` for any future reuse.
-
-Librarian facts to respect when extending it: identity is `the-librarian`
-0.3.0, it requires fresh `status` and returns exactly one JSON `TextContent`;
-`search` is discovery only. Librarian exposes no project UID or generation
-token, so configured business identity stays distinct from provider-asserted
-identity. Assertions and contributions remain unavailable pending
-`the_librarian#923h` and `the_librarian#rjr5`; do not invent those contracts.
-
-The server program path in the configuration is absolutized lexically rather
-than resolved, because dereferencing a virtual environment's entry point
-changes the child's prefix. Corpus, reader and selection paths are fully
-resolved. They are treated as paths only, so spaces are allowed and no launch
-goes through a shell. The Librarian launch sends `--root` and, when selected,
-`--manifest`; the current toolkit loads its reader from `tools.context_index`
-under that root and rejects `--reader`, so `librarian.reader` and `setup
---librarian-reader` stay optional and exist only for a legacy release that
-requires that argument.
-
-Actual-provider verification is an opt-in owner run in `tests/integration/`
-(outside default test discovery); it fails rather than skips when
-`ENGINEER_LIBRARIAN_SOURCE` is absent. Fixtures are built only
-through the owning Librarian `package.release_paths` plus `tools/initialize.py`
-with non-identifying content; never point tests at a live project corpus or a
-production index.
-
-`scripts/verify-context-runtime.mjs` proves actual Pi discovery and a qualified
-read with zero model requests. Pi SDK facts it depends on: passing `tools: []`
-to `createAgentSession` is an empty allowlist that hides `codemode` and all
-`mcp__*` tools; nested tool execution needs a last assistant message, which the
-probe supplies through `SessionManager.inMemory` preloaded entries; MCP servers
-connect in the background, so a direct `tool.execute` must poll
-`session.getAllTools()` first; and MCP tools resolve to `CallToolResult`, so
-content text must be parsed and `isError` surfaced. The MCP extension's default
-configuration loader and log path read `getAgentDir()`
-(`PI_CODING_AGENT_DIR` or `~/.pi/agent`) rather than the session's `agentDir`,
-so the probe passes an explicit empty `loadConfig` and a private `logPath`;
-otherwise operator-configured servers launch and a saved `component-context`
-entry would shadow the registered provider. The receipt records
-`configured_mcp_servers: 0` alongside `model_requests: 0` as that isolation
-evidence.
 
 ## RTK bash output compression
 
@@ -281,13 +228,8 @@ evidence.
   python3 scripts/service_binaries.py latest forge   # newest release and SHA-256
   ```
   `build.sh` fetches Go modules from the proxy only, with no `direct` git fallback.
-- Shared `scripts/` helpers: `private_io.py` (0600 `write_exclusive` for create-only, `atomic_write` for same-directory replace or `replace=False` link, `git_would_track`) and `script_loader.load_script("tool-health.py")` for hyphenated scripts, loaded once and cached. Underscore modules (`local_env`, `preflight`, `private_io`) are plain imports. `local_env.agentsview_config_lock(path, command)` holds the AgentsView `config.toml.lock` for every config edit. `src/engineer_context/storage.py` keeps its own writer because the installed package cannot import `scripts/`.
-- Engineer unit tests and lint: `dist/README.md` ("Maintainer checks"); CI (`.github/workflows/ci.yml`) runs them, including the context suite below.
-- Task-bound evidence consumer (private venv with `engineer-task-context` installed):
-  ```sh
-  python -m unittest discover -s tests -p 'test_context_*.py'
-  ENGINEER_LIBRARIAN_SOURCE=~/the_librarian PYTHONPATH=tests/integration python -m unittest test_context_real_providers
-  ```
+- Shared `scripts/` helpers: `private_io.py` (0600 `write_exclusive` for create-only, `atomic_write` for same-directory replace or `replace=False` link, `git_would_track`) and `script_loader.load_script("tool-health.py")` for hyphenated scripts, loaded once and cached. Underscore modules (`local_env`, `preflight`, `private_io`) are plain imports. `local_env.agentsview_config_lock(path, command)` holds the AgentsView `config.toml.lock` for every config edit.
+- Engineer unit tests and lint: `dist/README.md` ("Maintainer checks"); CI (`.github/workflows/ci.yml`) runs them.
 - Upgrades (`scripts/upgrade.py`; one backup in ignored `.local/upgrade/backup`):
   ```sh
   python3 scripts/upgrade.py status          # pinned vs latest releases, Pi and pi-subagents
@@ -308,16 +250,7 @@ evidence.
   of Kata daemon reachability, the directory's Kata project binding and
   Librarian index freshness; prints a `fix:` line per failure (exit 1). Run it
   when a `kata` or Librarian MCP call fails before retrying.
-- `scripts/tool-failures.py`: mines Pi and Copilot session history for failed tool
-  calls by tool and cause; the latest report and fixes are in
-  `context/tool-failures.md`. The Forge extension appends a `Recovery:` line to
-  failed tool results for the recurring causes (`recoveryHint`).
-- `scripts/decision-trail.py`: read-only per-task retrospective into
-  `.local/decision-trail/` joining Kata, intake approval, audit log, Forge
-  workspace, Pi session, git, roborev and `gh`; absent links print `MISSING`.
-- `python3 scripts/eval_rtk_savings.py [--runs N] [--json] [--sessions-dir DIR]`: compares raw
-  and rewritten commands for bytes, tokens and exit codes (tests: `scripts/test_eval_rtk_savings.py`).
 - `python3 scripts/local_env.py status` (service health) and `accept [--repo PATH ...]` (whole-host PASS/FAIL; needs a login shell for `systemctl --user`).
-- `verify-pi-policy [--cwd PATH]` checks the policy coder and review Pi load (`context/engineering-workflow.md#loaded-policy-by-surface`); `scripts/verify-forge-tools.mjs PI_EXECUTABLE AGENT_DIR` proves a fresh Pi client can call the Kata and Forge target tools; `scripts/verify-audit-binding.mjs` and `scripts/verify-context-runtime.mjs` check the Librarian audit binding and context runtime.
+- `verify-pi-policy [--cwd PATH]` checks the policy coder and review Pi load (`context/engineering-workflow.md#loaded-policy-by-surface`); `scripts/verify-forge-tools.mjs PI_EXECUTABLE AGENT_DIR` proves a fresh Pi client can call the Kata and Forge target tools.
 - `python3 scripts/local_env.py verify-handoff WORKSPACE_ID [--commit SHA]` joins a Forge Kata workspace's task, Pi, AgentsView and roborev linkage by Kata issue UID, worktree, branch, session and commit; Kata workspaces show reviews through the roborev hook (`GAP native-review-ui`).
 - `smoke.py` starts isolated loopback services and checks every shifted port.

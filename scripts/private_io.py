@@ -3,8 +3,7 @@
 Exclusive create (`O_EXCL`) never overwrites. Atomic write goes through a
 same-directory temporary file (always 0600) and `fsync`, then replaces the
 destination, or links it so an existing destination is kept. Callers pass
-text (written as UTF-8) or bytes. The installed `engineer_context` package
-cannot import `scripts/` and keeps its own writer.
+text (written as UTF-8) or bytes.
 """
 
 import os

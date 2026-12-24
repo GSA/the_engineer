@@ -18,7 +18,7 @@ PIN_FILE = ROOT / "scripts/toolchain.env"
 KEYS = ("GO", "BUN", "GH", "JQ", "RTK", "RUFF")
 # Files that used to carry a copy of a pin, plus docs that must point at the pin file instead.
 READERS = ("scripts/bootstrap-toolchains.sh", "scripts/build.sh", "scripts/local_env.py", "scripts/env_core.py",
-           "scripts/eval_rtk_savings.py", "scripts/upgrade.py")
+           "scripts/upgrade.py")
 
 
 def bash_pins():
@@ -51,10 +51,6 @@ class PinFileTests(unittest.TestCase):
     def test_ci_bun_matches_the_pin_file(self):
         match = re.search(r'bun-version: "([^"]+)"', (ROOT / ".github/workflows/ci.yml").read_text())
         self.assertEqual(match.group(1), local_env.toolchain_pins()["BUN_VERSION"])
-
-    def test_eval_uses_the_same_rtk_pin(self):
-        import eval_rtk_savings
-        self.assertEqual(eval_rtk_savings.RTK_VERSION, local_env.RTK_VERSION)
 
 
 @unittest.skipUnless(shutil.which("npm") and os.uname().machine == "x86_64", "needs Linux x86_64 and npm")

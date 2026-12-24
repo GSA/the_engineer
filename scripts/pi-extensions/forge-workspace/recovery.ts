@@ -3,7 +3,7 @@ const RECOVERY_MARK = "Recovery:";
 
 /**
  * One-line recovery advice for the tool failures that recur in agent session
- * history (context/tool-failures.md). Advice only: nothing is retried or run.
+ * history. Advice only: nothing is retried or run.
  */
 export function recoveryHint(toolName: string, input: any, text: string, cwd: string): string | null {
 	if (!text || text.includes(RECOVERY_MARK)) {

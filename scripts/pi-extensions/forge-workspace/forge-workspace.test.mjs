@@ -848,7 +848,7 @@ test("workspace policy explains how to land subagent patches and clean up leftov
 });
 
 // Recovery hints: a failed tool result gets one line saying how to recover,
-// for the causes that recur in session history (context/tool-failures.md).
+// for the causes that recur in session history.
 const failed = (h, toolName, input, text, ctx = makeCtx({ mode: "print" })) =>
     h.tool_result({ toolName, toolCallId: "f1", isError: true, input, content: [{ type: "text", text }] }, ctx);
 const hintText = (out) => (out?.content ?? []).map((part) => part.text).join("\n");

@@ -3,10 +3,8 @@
 ## Scope
 
 The 1.0 scope is Engineer (`GSA/the_engineer`, Ubuntu 26.04 LTS, Python `>=3.14`)
-alongside optional Librarian (`GSA/the_librarian`), with Engineer's stdlib-only
-cross-repository seam scanner (`engineer-context seams`) for code that crosses
-repository boundaries. Knowitall is archived. Librarian is owner-only and
-optional (`context/project.md`).
+alongside optional Librarian (`GSA/the_librarian`). Knowitall is archived.
+Librarian is owner-only and optional (`context/project.md`).
 
 ## Current priorities (`the_engineer`)
 
@@ -29,10 +27,6 @@ shortcuts on WSL (see `README.md`, "Windows desktop shortcuts").
   `docs/upstream/forge-kata-closure-proposal.md`. The owner set the gate: PR
   merge and a closed workspace. Nothing is implemented or filed upstream until
   the owner answers the remaining open questions.
-- `8s8d` (P3): extract `engineer_context/seams.py` to `the_explorer`. The
-  Medallion boundary docs are shipped. Once `the_explorer#p0yt` lands, mark the
-  `seams` CLI/MCP surface an archived shim for one release, then remove it. Any Explorer
-  binding stays optional, like Librarian.
 - `64mb` (P3, blocked, deferred): host Forge, Kata and roborev on an always-on
   machine with stable networking.
 - `jmga` (P3, deferred): plan approved private hosting for Engineer and a
@@ -47,7 +41,7 @@ shortcuts on WSL (see `README.md`, "Windows desktop shortcuts").
   manage it with `scripts/local_env.py` (`./engineer install`/`uninstall`
   refuse it).
 - Services, pinned versions, ports and models: `context/tools.md` (URLs in
-  `README.md`). Pi `1.10.0` runs with `pi-subagents` `0.91.0`.
+  `README.md`). Pi `1.11.0` runs with `pi-subagents` `0.91.0`.
 - Registered Forge repositories: `gsa/the_engineer` (`~/engineer`) and
   `gsa/the_librarian` (`~/the_librarian`). Forge Kata mappings:
   `gsa/the_engineer` -> `the_engineer`, `gsa/the_librarian` -> `the_librarian`,
@@ -75,5 +69,5 @@ shortcuts on WSL (see `README.md`, "Windows desktop shortcuts").
 | Services, versions, CLIs, configuration | `context/tools.md` |
 | Workflow, review budget, PR evidence | `context/engineering-workflow.md` |
 | Runtime topology | `context/system-architecture.md` |
-| Jira intake, demo capture, tool failures | `context/jira-intake.md`, `context/demo-capture.md`, `context/tool-failures.md` |
+| Jira intake, demo capture | `context/jira-intake.md`, `context/demo-capture.md` |
 | Teammate and installer usage | `README.md`, `docs/advanced.md`, `dist/README.md` |
