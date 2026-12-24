@@ -167,16 +167,20 @@ def _verified(path, sha256):
     return digest.hexdigest() == sha256
 
 
-def install_release(name, pin, root, cache):
-    """Put the pinned release binary at its checkout path under ``root``."""
+def fetch(name, pin, cache):
+    """Return the verified release archive in ``cache``, downloading it when missing."""
     archive = cache / asset_name(name, pin["version"])
     if not _verified(archive, pin["sha256"]):
         download(asset_url(name, pin["version"]), pin["sha256"], archive)
-    # One cached archive per service: older versions are only needed again through a snapshot.
+    # One cached archive per service; a rollback restores the previous binary itself.
     for old in cache.glob(f"{SERVICES[name]['repo']}_*_linux_{arch()}.tar.gz"):
         if old != archive:
             old.unlink()
-    destination = root / SERVICES[name]["path"]
+    return archive
+
+
+def extract(name, archive, destination):
+    """Write the service binary from ``archive`` to ``destination`` (atomic replace)."""
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_name(f".{destination.name}.release")
     with tarfile.open(archive) as bundle:
@@ -190,6 +194,12 @@ def install_release(name, pin, root, cache):
             shutil.copyfileobj(source, out)
     temporary.chmod(0o755)
     os.replace(temporary, destination)
+    return destination
+
+
+def install_release(name, pin, root, cache):
+    """Put the pinned release binary at its checkout path under ``root``."""
+    destination = extract(name, fetch(name, pin, cache), root / SERVICES[name]["path"])
     log(f"{name} {pin['version']} -> {destination}")
     return destination
 

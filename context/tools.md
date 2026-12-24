@@ -326,40 +326,19 @@ evidence.
   python -m unittest discover -s tests -p 'test_context_*.py'
   ENGINEER_LIBRARIAN_SOURCE=~/the_librarian PYTHONPATH=tests/integration python -m unittest test_context_real_providers
   ```
-- Upgrades (`scripts/upgrade.py`; state in ignored `.local/upgrade/`):
+- Upgrades (`scripts/upgrade.py`; one backup in ignored `.local/upgrade/backup`):
   ```sh
-  python3 scripts/upgrade.py status     # pins vs upstream/npm latest
-  python3 scripts/upgrade.py run        # snapshot, apply, verify, cutover
-  python3 scripts/upgrade.py rollback [SNAPSHOT]
-  python3 scripts/upgrade.py drill      # rehearse a live rollback on current versions
-  python3 scripts/upgrade.py discard    # remove the candidate worktree
+  python3 scripts/upgrade.py status          # pinned vs latest releases, Pi and pi-subagents
+  python3 scripts/upgrade.py run [NAME...]   # update to the latest releases and Pi
+  python3 scripts/upgrade.py rollback        # restore the last run's backup
   ```
-  - `apply` creates the candidate worktree `.local/upgrade/tree` (submodules
-    as worktrees of the live ones; `.local/tools` and `.local/cache` linked).
-    It moves each service submodule to its latest release tag and pins that
-    release, unless the submodule has commits the release lacks: that one stays
-    put and becomes source-built. `--from-source NAME,...` instead moves NAME to
-    upstream `origin/main`, replays any carried local commits (warns while
-    unpublished) and source-builds it. It stages its gitlinks and bumps every tracked Pi and pi-subagents
-    pin mention there (`--pi`/`--pi-subagents` `latest|keep|X.Y.Z`). The live
-    checkout is not modified.
-  - `verify` installs the release binaries, copies a source-built binary from the
-    live checkout when its source is unchanged (builds it otherwise), checks each binary reports its source revision,
-    runs the tree's Python and Bun suites and `smoke.py` (offset 3000) against
-    the candidate Pi in `.local/upgrade/tree/.local/pi-<version>`, and only
-    then records `.local/upgrade/candidate.json` (submodule revisions and pins).
-  - `run` takes its snapshot only after `verify` passes, so a failed attempt
-    leaves no snapshot behind.
-  - `cutover` refuses a tree changed since verify, stops services, refreshes
-    the snapshot's databases (SQLite backup API) and configs, moves the live
-    submodules, pins and binaries to the candidate, installs Pi and
-    extensions, restarts, and gates on `accept` plus running revisions; any
-    failure restores binaries, sources, pins, Pi, data and configs, keeping
-    the failed state as `pre-rollback-*`. Success removes the tree.
-  - A failed `apply` or `verify` changes nothing live; fix and rerun, or
-    `discard`.
-  - Snapshots keep the newest 3. A database migrated by a newer service cannot
-    be opened by the older one, so roll back from the pre-upgrade snapshot only.
+  `run` checks each release SHA-256 before any change, stops the services, backs up
+  the binaries, databases, gitlinks and pin files, swaps the binaries, moves each
+  submodule to its release tag, installs Pi and extensions, migrates Kata, and
+  restarts. If `accept` or a version check fails, it restores the backup. It runs
+  no test suites. CI tests Engineer's code, and the release checksum covers the
+  binaries. A source-built (`null`) service is left alone. Commit the changed pins
+  and gitlinks afterwards.
 - Librarian (owner install only, `~/the_librarian`):
   ```sh
   cargo test --manifest-path ~/the_librarian/Cargo.toml
