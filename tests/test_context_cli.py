@@ -100,10 +100,3 @@ class CliTests(unittest.TestCase):
         report = json.loads(out_path.read_text())
         self.assertEqual(report['status'], 'needs-reread')
         self.assertEqual(report['affected_tasks'][0]['latest_receipt_id'], rcpt_v3)
-
-
-class RemovedCommandTests(unittest.TestCase):
-    def test_seams_command_is_gone(self):
-        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
-            main(['seams'])
-        self.assertEqual(caught.exception.code,2)

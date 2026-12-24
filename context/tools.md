@@ -46,36 +46,15 @@ upstream `main`.
 services and defaults the CA variables to the system bundle shared with
 `host_setup.SYSTEM_CA_BUNDLE` (`docs/advanced.md#tls-inspecting-corporate-proxies`).
 
-Check live health across all four services with:
-
-```sh
-python3 scripts/local_env.py status
-```
-
-Verify a whole host read-only with `python3 scripts/local_env.py accept
-[--repo PATH ...]` (PASS/FAIL per check, nonzero until every check passes;
-needs a login shell for `systemctl --user`).
-
 The coder contract is `scripts/pi-coder-contract.md`; `setup` installs it as
-the private `pi/AGENTS.md`. `verify-pi-policy [--cwd PATH]` (see
-`context/engineering-workflow.md#loaded-policy-by-surface`) checks the policy
-that coder and review Pi load.
+the private `pi/AGENTS.md`.
 
 `setup` without `--forge-binary` keeps the saved Forge binary (and so Pi's `kata` and
 `kenn-forge` MCP entries); `--without-dev-tools` removes them, and the installer and
 `scripts/upgrade.py` pass the matching flag. `accept` fails `dev-tools-config` when Forge
-service markers exist but `environment.json` records no binary. `node
-scripts/verify-forge-tools.mjs PI_EXECUTABLE AGENT_DIR` proves a fresh Pi client can call the
-Kata and Forge target tools. After `gh pr create` the Forge workspace extension
-(`pr-association.ts`) reads the workspace targets and appends a `Forge PR association` note
-(Verified or NOT verified, never a republish); recovery is in
-`docs/advanced.md#forge-pr-association`.
-
-Check a Forge Kata workspace's task, Pi, AgentsView and roborev linkage with
-`python3 scripts/local_env.py verify-handoff WORKSPACE_ID [--commit SHA]`.
-Linkage is joined by Kata issue UID, worktree path, branch, Pi session ID and
-commit SHA; Kata workspaces show reviews only through the roborev hook and
-review page (no Forge Reviews tab), reported as `GAP native-review-ui`.
+service markers exist but `environment.json` records no binary. After `gh pr create` the
+Forge workspace extension (`pr-association.ts`) appends a `Forge PR association` note
+(Verified or NOT verified, never a republish); recovery is in `docs/advanced.md#forge-pr-association`.
 
 ## Windows desktop shortcuts
 
@@ -119,10 +98,6 @@ there, copy it here, update the pin.
 - `python3 scripts/gh-local.py`: runs `gh` with `GH_CONFIG_DIR` set to
   `.local/environment/gh` so Forge and operator GitHub checks share isolated
   authentication.
-- `python3 scripts/tool-health.py [--cwd DIR] [--project NAME]`: read-only check
-  of Kata daemon reachability, the directory's Kata project binding and
-  Librarian index freshness; prints a `fix:` line per failure (exit 1). Run it
-  when a `kata` or Librarian MCP call fails before retrying.
 - `python3 scripts/workflow-gates.py preflight [--repo PATH] [--base REF]
   [--kata REF] [--workspace ID] [--json]` (also `./engineer preflight`): one
   read-only, model-free delivery readiness report; exit 0 ready, 1 blocked
@@ -134,10 +109,6 @@ there, copy it here, update the pin.
 - `python3 scripts/bounded-run.py run|wait|status|stop`: owned command with a total
   deadline, durable log, exit status and process-tree cleanup; usage in
   `context/bounded-waits.md`.
-- `scripts/tool-failures.py`: mines Pi and Copilot session history for failed tool
-  calls by tool and cause; the latest report and fixes are in
-  `context/tool-failures.md`. The Forge extension appends a `Recovery:` line to
-  failed tool results for the recurring causes (`recoveryHint`).
 - `scripts/jira-intake.py`: manual one-ticket Jira XML export to approved Kata
   tasks (`init`, `check`, `record --apply`); contract in `context/jira-intake.md`.
 - `local_env.py configure-librarian`: usage and `--audit` flags are in
@@ -150,9 +121,6 @@ there, copy it here, update the pin.
   consumer starts `librarian-mcp` with the MCP SDK's safe defaults plus locale,
   home and virtualenv variables only; tokens and keys in the host environment
   do not reach it.
-- `scripts/decision-trail.py`: read-only per-task retrospective into
-  `.local/decision-trail/` joining Kata, intake approval, audit log, Forge
-  workspace, Pi session, git, roborev and `gh`; absent links print `MISSING`.
 - `python3 scripts/demo-capture.py`: PR evidence by change type: `classify`
   the diff, UI walkthrough GIFs (`capture --walkthrough`, `walkthrough`), API
   and backend test evidence (`evidence`, with `--before` output), and `publish`
@@ -225,18 +193,13 @@ adversarial pairing via `--review-model`:
   `pre-push`) in each repo's `.git/hooks/`. Global `core.hooksPath` and Copilot
   CLI's `~/.copilot/hooks/agenthook.json` remain unset/removed to prevent
   recursive review loops.
-- Forge workspace execution (`scripts/pi-extensions/forge-workspace/`, modules: `index.ts` hooks, `prompts.ts`, `shell.ts` tokenizer and the single `walkCommands` walker every guard uses (heredoc bodies are data, `-c` scripts recurse, wrappers are skipped), `exec.ts` (`tryExec`), `publication-guard.ts` PR-merge gate, `roborev-budget.ts`, `pr-summary.ts`, `pr-association.ts` (post-publication Forge link read-back), `recovery.ts`, `subagents.ts`, `superpowers.ts` skill-name and bootstrap-marker matching, `forge-api.ts`; installed as a directory by `install_forge_extension()`):
-  - Skill overrides key on the `name:` in a read `SKILL.md`'s frontmatter, not a path suffix; `scripts/test_drift.py` fails when the pinned Superpowers submodule's bootstrap marker or overridden skill names differ from this extension's copy, or when no override names are configured. Locally the submodule is optional and those checks skip; under CI (`GITHUB_ACTIONS`, or `ENGINEER_REQUIRE_SUPERPOWERS=1`) a missing or off-pin `superpowers` checkout fails, and the `python` job initializes only that gitlink (`git submodule update --init --depth 1 -- superpowers`). `local_env.py list-models` warns about discovered models whose family `usai_model_family` cannot classify; `llama` is classified but deliberately not adversarial-eligible (pinned by a test).
-  - Preserves `KENN_FORGE_RUNTIME_SESSION_KEY` across `scripts/pi-local.py` (with API fallback by workspace ID) so Forge tracks live Pi session activity.
-  - Reports lifecycle to Forge's native Pi hook profile (`/api/v1/agent-hooks/pi`), so Forge resumes a saved conversation with `pi --session <id>`; workspace context still comes from the Claude `SessionStart` renderer without a runtime key. Only interactive (`tui`) sessions with a saved session file report; earlier events are held until Pi saves the file. Reports post in order.
-  - Maps Pi events: `session_start` → `SessionStart` (`resume`/`fork`/`clear`, or `resume` when startup opens a saved file), turns → `UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`Stop` (aborted turns also settle to `Stop`), dialogs during a turn → `Notification elicitation_dialog` (Forge `input`). `session_shutdown` sends `SessionEnd` only for replacement (`new`/`fork` → `clear`, `resume` → `resume`) or SIGTERM/SIGHUP (`other`, so Forge resumes instead of forgetting); `/quit` and `/reload` keep the conversation resumable.
-  - Gates agent `gh pr merge` (including `gh-local.py` and `gh api .../pulls/N/merge`, through wrappers, subshells and `bash -c`) behind human confirmation in the Pi UI; print/JSON sessions always block. Pushing `main`/`master` is enforced by git, not by parsing shell: `local_env.py init-repo` installs a `pre-push` guard in each repository's common hooks directory (`scripts/repo_init.py`), shared by every worktree, which rejects the push unless a person types `yes` on `/dev/tty`. `accept --repo` reports a missing guard; GitHub branch protection is the backstop (README, "Initialize the platform in another repository").
-  - Enforces the roborev review budget on bash `roborev` commands (`roborev-budget.ts`); rules in `context/engineering-workflow.md#enforced-review-budget`.
-  - Filters parent repo `AGENTS.md` files from child worktrees under `.local/environment/forge/worktrees/`.
-  - Overrides `superpowers:brainstorming`, `superpowers:writing-plans`, and `superpowers:finishing-a-development-branch` so workspace agents execute autonomously without mid-task approval stops, share the bounded delivery review policy in `context/engineering-workflow.md`, format PR descriptions via `gemini-4-argon` (recording body-free token usage as an AgentsView Direct API session file in `$AGENTSVIEW_DIRECT_API_DIR`, default `~/.agentsview/direct-api`), and register PR/Kata targets with Forge. Coder, finishing and formatter prompts share content-led guidance: no size tiers or paragraph/bullet quotas, concise prose for focused changes, optional lists/sections for independent concerns, and retained task references and actionable caveats.
-  - Compresses allowed `bash` calls with RTK (`rtk.ts`): after the publication guard and roborev budget judge the original command, `rtk rewrite -- <cmd>` (exit 0 or 3) swaps in the compact form. PR create/edit and `roborev` commands are left alone, and the rewrite is skipped when `rtk` is absent, `RTK_TELEMETRY_DISABLED` is not `1`, `RTK_DB_PATH` is unset, or `ENGINEER_DISABLE_RTK=1`.
-  - Runs repository lint checks before an agent `git push` (`lint-gate.ts`). Explicit `.engineer-lint.json` commands override detection; otherwise it detects Ruff, Go lint and package lint scripts. Failed checks and missing tools block the push. The coder contract also requires all relevant CI checks before PR creation/update; setup and handoff rules are in `context/forge-lint.md`.
-  - Seeds `.local/environment/home/.gitconfig` and `.config/git/ignore`, and exposes `jq` (`.local/tools/jq-<version>/bin`) and shared Python test dependencies (`.local/tools/pydeps`) on `PATH`/`PYTHONPATH`.
+- Forge workspace execution lives in `scripts/pi-extensions/forge-workspace/` (installed by
+  `install_forge_extension()`); read the module you change. It loads the workspace context,
+  reports lifecycle to Forge's Pi hook, gates `gh pr merge`, enforces the review budget
+  (`context/engineering-workflow.md`), runs repository lint before `git push`
+  (`context/forge-lint.md`), compresses bash output with RTK and overrides the Superpowers
+  planning and finishing skills. `scripts/test_drift.py` checks it against the pinned Superpowers.
+  `local_env.py init-repo` installs a `pre-push` guard that rejects pushes of `main`/`master`.
 
 ## Task-bound evidence consumer
 
@@ -293,8 +256,7 @@ evidence.
 
 - Toolchain: Apache-2.0 `rtk-oss` (`rtk-oss-x86_64-unknown-linux-musl.tar.gz`; version and SHA-256 in `scripts/toolchain.env`, no BUSL code) at `.local/tools/rtk-<version>/bin/rtk` (`RTK_BINARY` in `scripts/local_env.py`), installed and verified by `scripts/bootstrap-toolchains.sh`. Use only the `rtk-oss` assets.
 - Environment (`base_environment()`): `rtk` on `PATH`, `RTK_TELEMETRY_DISABLED=1`, `RTK_DB_PATH=.local/environment/rtk/history.db`. `ENGINEER_DISABLE_RTK=1` turns the Pi rewrite off.
-- Eval: `python3 scripts/eval_rtk_savings.py [--runs N] [--json] [--sessions-dir DIR] [--skip-path-part TEXT ...]` (tests: `scripts/test_eval_rtk_savings.py`) compares raw and rewritten commands on a synthetic repository for bytes, estimated tokens (`ceil(bytes/4)`), wall-clock overhead, exit codes and key facts, and with `--sessions-dir` counts the recorded Pi `bash` calls that `rtk rewrite` would compress (never executed; sensitive and corpus paths matching `DEFAULT_SKIPPED_PATH_PARTS`, `ENGINEER_RTK_SKIP_PATH_PARTS`, or `--skip-path-part` are skipped).
-- Measured (pinned `rtk-oss`, 13 commands): 95,343 to 38,863 bytes (23,840 to 9,721 tokens), 59.2% saved (59.7% on the 11 RTK rewrites; `git status` 64.5%, `git log` 59.3%, `grep -rn` 78.2%, `pytest` 64-73%, `go test -v` 93-99%, dense `git diff` 0.8%, `python3 -m unittest` unfiltered); all exit codes and failure facts preserved; about 10 ms overhead. 49.1% of 2,663 recorded workspace `bash` calls (124 sessions) were eligible. Usage: `docs/advanced.md#bash-output-compression-rtk`.
+- Measurements and usage: `docs/advanced.md#bash-output-compression-rtk`.
 
 ## Build and test commands
 
@@ -339,7 +301,23 @@ evidence.
   no test suites. CI tests Engineer's code, and the release checksum covers the
   binaries. A source-built (`null`) service is left alone. Commit the changed pins
   and gitlinks afterwards.
-- Librarian (owner install only, `~/the_librarian`):
-  ```sh
-  cargo test --manifest-path ~/the_librarian/Cargo.toml
-  ```
+
+### Owner diagnostics (run only when asked or when the named subsystem fails)
+
+- `python3 scripts/tool-health.py [--cwd DIR] [--project NAME]`: read-only check
+  of Kata daemon reachability, the directory's Kata project binding and
+  Librarian index freshness; prints a `fix:` line per failure (exit 1). Run it
+  when a `kata` or Librarian MCP call fails before retrying.
+- `scripts/tool-failures.py`: mines Pi and Copilot session history for failed tool
+  calls by tool and cause; the latest report and fixes are in
+  `context/tool-failures.md`. The Forge extension appends a `Recovery:` line to
+  failed tool results for the recurring causes (`recoveryHint`).
+- `scripts/decision-trail.py`: read-only per-task retrospective into
+  `.local/decision-trail/` joining Kata, intake approval, audit log, Forge
+  workspace, Pi session, git, roborev and `gh`; absent links print `MISSING`.
+- `python3 scripts/eval_rtk_savings.py [--runs N] [--json] [--sessions-dir DIR]`: compares raw
+  and rewritten commands for bytes, tokens and exit codes (tests: `scripts/test_eval_rtk_savings.py`).
+- `python3 scripts/local_env.py status` (service health) and `accept [--repo PATH ...]` (whole-host PASS/FAIL; needs a login shell for `systemctl --user`).
+- `verify-pi-policy [--cwd PATH]` checks the policy coder and review Pi load (`context/engineering-workflow.md#loaded-policy-by-surface`); `scripts/verify-forge-tools.mjs PI_EXECUTABLE AGENT_DIR` proves a fresh Pi client can call the Kata and Forge target tools; `scripts/verify-audit-binding.mjs` and `scripts/verify-context-runtime.mjs` check the Librarian audit binding and context runtime.
+- `python3 scripts/local_env.py verify-handoff WORKSPACE_ID [--commit SHA]` joins a Forge Kata workspace's task, Pi, AgentsView and roborev linkage by Kata issue UID, worktree, branch, session and commit; Kata workspaces show reviews through the roborev hook (`GAP native-review-ui`).
+- `smoke.py` starts isolated loopback services and checks every shifted port.
