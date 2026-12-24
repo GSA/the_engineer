@@ -645,7 +645,7 @@ class InstallerTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             installer.install(self.root, None, "user", dev_tools=False)
         commands = [call.args[0] for call in run.call_args_list]
-        self.assertEqual(commands[2], ["bash", "scripts/build.sh", "agentsview"])
+        self.assertEqual(commands[2], [sys.executable, "scripts/service_binaries.py", "install", "agentsview"])
         setup = next(command for command in commands if "setup" in command)
         self.assertNotIn("--forge-binary", setup)
         self.assertIn("--without-dev-tools", setup)

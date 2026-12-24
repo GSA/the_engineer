@@ -309,6 +309,16 @@ evidence.
   bash scripts/bootstrap-toolchains.sh
   bash scripts/build.sh agentsview kata
   ```
+- Service binaries come from kenn-io release archives. `scripts/service-releases.json`
+  pins each service's version and archive SHA-256; a `null` pin builds that service
+  from its submodule source with `build.sh`. Use `null` for a fork that carries a patch
+  upstream has not released. `service_binaries.py` downloads each archive with parallel
+  range requests, checks it and keeps the newest one in `.local/downloads/`:
+  ```sh
+  python3 scripts/service_binaries.py install kata roborev agentsview forge
+  python3 scripts/service_binaries.py latest forge   # newest release and SHA-256
+  ```
+  `build.sh` fetches Go modules from the proxy only, with no `direct` git fallback.
 - Shared `scripts/` helpers: `private_io.py` (0600 `write_exclusive` for create-only, `atomic_write` for same-directory replace or `replace=False` link, `git_would_track`) and `script_loader.load_script("tool-health.py")` for hyphenated scripts, loaded once and cached. Underscore modules (`local_env`, `preflight`, `private_io`) are plain imports. `local_env.agentsview_config_lock(path, command)` holds the AgentsView `config.toml.lock` for every config edit. `src/engineer_context/storage.py` keeps its own writer because the installed package cannot import `scripts/`.
 - Engineer unit tests and lint: `dist/README.md` ("Maintainer checks"); CI (`.github/workflows/ci.yml`) runs them, including the context suite below.
 - Task-bound evidence consumer (private venv with `engineer-task-context` installed):
@@ -316,34 +326,19 @@ evidence.
   python -m unittest discover -s tests -p 'test_context_*.py'
   ENGINEER_LIBRARIAN_SOURCE=~/the_librarian PYTHONPATH=tests/integration python -m unittest test_context_real_providers
   ```
-- Upgrades (`scripts/upgrade.py`; state in ignored `.local/upgrade/`):
+- Upgrades (`scripts/upgrade.py`; one backup in ignored `.local/upgrade/backup`):
   ```sh
-  python3 scripts/upgrade.py status     # pins vs upstream/npm latest
-  python3 scripts/upgrade.py run        # snapshot, apply, verify, cutover
-  python3 scripts/upgrade.py rollback [SNAPSHOT]
-  python3 scripts/upgrade.py drill      # rehearse a live rollback on current versions
-  python3 scripts/upgrade.py discard    # remove the candidate worktree
+  python3 scripts/upgrade.py status          # pinned vs latest releases, Pi and pi-subagents
+  python3 scripts/upgrade.py run [NAME...]   # update to the latest releases and Pi
+  python3 scripts/upgrade.py rollback        # restore the last run's backup
   ```
-  - `apply` creates the candidate worktree `.local/upgrade/tree` (submodules
-    as worktrees of the live ones; `.local/tools` and `.local/cache` linked),
-    moves its submodules to upstream `origin/main`, replays any carried
-    local commits (warns while unpublished), stages its gitlinks and bumps every tracked Pi and pi-subagents
-    pin mention there (`--pi`/`--pi-subagents` `latest|keep|X.Y.Z`). The live
-    checkout is not modified.
-  - `verify` builds the tree, checks each binary reports its source revision,
-    runs the tree's Python and Bun suites and `smoke.py` (offset 3000) against
-    the candidate Pi in `.local/upgrade/tree/.local/pi-<version>`, and only
-    then records `.local/upgrade/candidate.json` (submodule revisions and pins).
-  - `cutover` refuses a tree changed since verify, stops services, refreshes
-    the snapshot's databases (SQLite backup API) and configs, moves the live
-    submodules, pins and binaries to the candidate, installs Pi and
-    extensions, restarts, and gates on `accept` plus running revisions; any
-    failure restores binaries, sources, pins, Pi, data and configs, keeping
-    the failed state as `pre-rollback-*`. Success removes the tree.
-  - A failed `apply` or `verify` changes nothing live; fix and rerun, or
-    `discard`.
-  - Snapshots keep the newest 3. A database migrated by a newer service cannot
-    be opened by the older one, so roll back from the pre-upgrade snapshot only.
+  `run` checks each release SHA-256 before any change, stops the services, backs up
+  the binaries, databases, gitlinks and pin files, swaps the binaries, moves each
+  submodule to its release tag, installs Pi and extensions, migrates Kata, and
+  restarts. If `accept` or a version check fails, it restores the backup. It runs
+  no test suites. CI tests Engineer's code, and the release checksum covers the
+  binaries. A source-built (`null`) service is left alone. Commit the changed pins
+  and gitlinks afterwards.
 - Librarian (owner install only, `~/the_librarian`):
   ```sh
   cargo test --manifest-path ~/the_librarian/Cargo.toml

@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 
 
 ROOT = Path(__file__).resolve().parent.parent
-PI_VERSION = "1.10.0"
+PI_VERSION = "1.11.0"
 PROJECTS = ("forge", "kata", "roborev", "agentsview", "superpowers")
 MANAGED_SERVICES = ("kata", "agentsview", "roborev", "forge")
 # Without the developer tools (Forge, Kata, roborev) only the AgentsView usage dashboard runs.
@@ -36,6 +36,7 @@ KATA_DAEMON_URL = f"http://127.0.0.1:{DEFAULT_PORTS['kata']}"
 REQUIRED_FILES = (
     ".gitmodules", "scripts/bootstrap-sources.sh", "scripts/bootstrap-toolchains.sh",
     "scripts/build.sh", "scripts/local_env.py", "scripts/toolchain.env",
+    "scripts/service_binaries.py", "scripts/service-releases.json",
 )
 TOOLS = {
     "bash": "bash",
@@ -690,10 +691,10 @@ def install(checkout, corpus, choice, librarian_executable=None,
     print("\nInstalling workspace-local Go/Bun/GitHub CLI/jq/RTK toolchains...")
     with RECEIPT.phase("toolchains"):
         run(["bash", "scripts/bootstrap-toolchains.sh"], cwd=checkout, env=child)
-    print("\nBuilding services...")
+    print("\nInstalling service binaries (pinned releases; source builds only where unpinned)...")
     with RECEIPT.phase("build"):
-        run(["bash", "scripts/build.sh", *(name for name in BUILD_ORDER if name in services)],
-            cwd=checkout, env=child)
+        run([sys.executable, "scripts/service_binaries.py", "install",
+             *(name for name in BUILD_ORDER if name in services)], cwd=checkout, env=child)
     forge = checkout / "forge/kenn-forge"
     binaries = {"forge": forge, "roborev": checkout / "roborev/bin/roborev",
                 "kata": checkout / "kata/kata", "agentsview": checkout / "agentsview/agentsview"}
