@@ -173,8 +173,7 @@ assumptions live beside them.
 ## Grounding and launch
 
 - Where a Librarian is bound (owner install only today), ground each task with
-  qualified Librarian (`the-librarian` / `<instance>-librarian`) references in `grounding`, and collect an `engineer.task-context/v2` packet before acting
-  (see `engineering-workflow.md`).
+  qualified Librarian (`the-librarian` / `<instance>-librarian`) references in `grounding`.
 - A person launches each recorded task from **Forge > Workspaces > New
   workspace**; the intake creates tasks only.
 

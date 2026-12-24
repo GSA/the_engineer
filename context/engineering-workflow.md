@@ -134,26 +134,6 @@ TDD, design, planning and verification discipline.
 | [Wes McKinney, agentic engineering (2026)](https://wesmckinney.com/blog/agentic-engineering-aug-2026/) | human-owned intent, design and publication; agents execute | role pipelines (Forge workspaces and Superpowers cover execution) |
 | [Richard Gill, Pi setup](https://github.com/richardgill/pi-extensions/blob/main/PI_SETUP.md) | automatic project trust (already seeded in `pi/trust.json`) | his extensions and tmux orchestration (Forge owns workspaces and sessions) |
 
-## Task-bound evidence before acting
-
-When a Librarian is bound (owner install only today) and a task depends on
-business requirements, collect one `engineer.task-context/v2` packet with
-`engineer-context collect` and read its report. Treat the packet as an observation, not authorization: a ready
-packet records that required evidence was present at observation time, not that
-an assertion, review or approval exists.
-
-Recheck with `engineer-context revalidate` immediately before acting, and stop
-when it reports blocked. A corrected source passage or a changed Librarian
-binding must block, because a historical packet is never rewritten to follow
-current provider state. Required missing scope blocks readiness; optional gaps
-are reported but do not.
-
-Packets and revalidation receipts can carry restricted source text and exact
-code locations. Keep them in private paths such as ignored `.local/`, never in
-Git, chat, logs or command arguments. Publishing restricted evidence, using a
-real corpus or ticket, or running model traffic against it needs separate owner
-authorization.
-
 ## Writing context and instructions
 
 - Write `AGENTS.md`, `README.md`, `context/*.md`, and `.roborev.toml`
@@ -206,8 +186,7 @@ authorization.
 ## Prompt, temporary-plan, and publication gate verification
 
 `python3 scripts/workflow-gates.py` checks these gates without model traffic:
-`check-prompts --surface <private_pi|forge_workspace|roborev_review>` (prompt
-and tool isolation), `check-plans --repo . --base main` (no temporary plans
-under `.local/plans/` or `docs/superpowers/`), `check-publication` (read-only
-review, additive fixes, human-only `main` push and PR merge) and `demo` (an
-end-to-end synthetic task). Usage: `docs/advanced.md`, "Maintenance".
+`check-plans --repo . --base main` (no temporary plans under `.local/plans/` or
+`docs/superpowers/`) and `check-publication` (read-only review, additive fixes,
+human-only `main` push and PR merge). `verify-pi-policy` checks the loaded
+prompts. Usage: `docs/advanced.md`, "Maintenance".

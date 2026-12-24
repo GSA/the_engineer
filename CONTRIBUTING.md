@@ -62,10 +62,9 @@ Run the checks relevant to the files and behavior you changed (Python 3.14+ and
 the Bun version in `scripts/toolchain.env`):
 
 ```bash
-python3 -m pip install '.[test]'   # in a virtual environment
+python3 -m pip install 'pillow>=10'   # in a virtual environment
 python3 -m unittest discover -s dist -p 'test_*.py'
 python3 -m unittest discover -s scripts -p 'test_*.py'
-python3 -m unittest discover -s tests -p 'test_context_*.py'
 bun test scripts/audit-compare.test.mjs scripts/pi-extensions
 for f in dist/install.sh dist/container/run-acceptance.sh engineer; do bash -n "$f"; done
 ```
