@@ -6,6 +6,11 @@ Your job is to record traceable Kata work, not to implement it. A human audits
 the Katas during the ticket debrief when moving from To Do to Ready for Test.
 Do not wait for approval to create a Kata. Do not impersonate an approver.
 
+Strictly stick to the scope of the ticket(s) given. Do not add adjacent
+improvements, refactors, or extra deliverables on your own; if you find
+something of value outside the ticket's scope that you want to add, ask the
+human before including it.
+
 1. Discover tickets from Collector; the caller need not supply a Jira key.
    Run `collector bucket list --bucket "$JIRA_COLLECTOR_BUCKET" --connector jira --latest-only`.
    Use `upstream_id` and `receipt_id` from the listing. Consider only tickets

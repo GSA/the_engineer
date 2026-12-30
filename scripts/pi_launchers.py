@@ -134,7 +134,10 @@ def _resolve_and_sync_pi_model(requested_model):
         review_model = usai_cfg.get("review_model")
         if review_model is not None:
             usai.validate_paired_models(default_model, review_model)
-        allowed_models = {default_model, usai.ARGON_MODEL}
+        allowed_models = {
+            default_model,
+            *(profile["model"] for profile in env_setup.FORGE_PI_PROFILES if profile["model"]),
+        }
         if review_model is not None:
             allowed_models.add(review_model)
         if requested_model is not None and requested_model not in allowed_models:

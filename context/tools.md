@@ -136,15 +136,15 @@ passes; any other saved difference still aborts without mutation.
 
 `scripts/local_env.py` writes `default_pi_subagents_settings()` into
 `.local/environment/pi/settings.json` (and mirrors it in `~/.pi/agent/settings.json`
-for standalone `pi` invocations), populates all 26 advertised USAi chat models
+for standalone `pi` invocations), populates all 30 advertised USAi chat models
 into `.local/environment/pi/models.json` (excluding embedding models
 `cohere_english_v3`, `cohere-v4` and `text-embedding-005`), and supports opposite-family
 adversarial pairing via `--review-model`:
 
 - `defaultProvider`: `"usai"`
 - Coder default (`usai.json.model` / `pi/settings.json.defaultModel`): `"claude-sonnet-5.5"`
-- Forge coder launch targets (`forge/config.toml`): `key = "pi-sonnet"` (`Pi (Sonnet)`, the saved coder model) and `key = "pi-argon"` (`Pi (Gemini 4 Argon)`, `"gemini-4-argon"`). Builtin `pi`, `claude`, `codex`, `gemini`, `opencode` and `aider` are disabled; `LEGACY_FORGE_PI_KEY`/`LEGACY_FORGE_PI_LABEL` in `scripts/local_env.py` only drive `migrate_forge_agents()`, which `setup` and `configure-provider` run on an existing file. Each profile's `env` records `KENN_FORGE_TARGET_KEY`, `ENGINEER_MODEL`, `ENGINEER_MODEL_CONTEXT_WINDOW` and `ENGINEER_MODEL_MAX_TOKENS` from `resolve_model_limits()`; `pi_launch()` applies them up to the tracked limits
-- Model limits: `usai-models.json` keeps `models` plus provider-advertised `model_limits`; `USAI_MODEL_LIMITS` caps Claude 5.x at 400k, GPT Sol at 272k and `gemini-4-argon` at 200k (32k output each); `resolve_model_limits()` combines them for `pi/models.json`, Forge `env` and Copilot
+- Forge coder launch targets (`forge/config.toml`): `key = "pi-sonnet"` (`Pi (Sonnet)`, the saved coder model), `key = "pi-argon"` (`Pi (Gemini 4 Argon)`, `"gemini-4-argon"`), and `key = "pi-jira-intake"` (`Pi (Jira intake)`, `"gemini-4-neon"`). Builtin `pi`, `claude`, `codex`, `gemini`, `opencode` and `aider` are disabled; `LEGACY_FORGE_PI_KEY`/`LEGACY_FORGE_PI_LABEL` in `scripts/local_env.py` only drive `migrate_forge_agents()`, which `setup` and `configure-provider` run on an existing file. Each profile's `env` records `KENN_FORGE_TARGET_KEY`, `ENGINEER_MODEL`, `ENGINEER_MODEL_CONTEXT_WINDOW` and `ENGINEER_MODEL_MAX_TOKENS` from `resolve_model_limits()`; `pi_launch()` applies them up to the tracked limits
+- Model limits: `usai-models.json` keeps `models` plus provider-advertised `model_limits`; `USAI_MODEL_LIMITS` caps Claude 5.x at 400k, GPT Sol at 272k and `gemini-4-argon`/`gemini-4-neon` at 200k (32k output each); `resolve_model_limits()` combines them for `pi/models.json`, Forge `env` and Copilot
 - Reviewer default (`usai.json.review_model` / `roborev/config.toml`): `"gpt-6.1-sol-latest-guardrails-defaultv2"`
 - Subagent `defaultModel`: `"inherit"`
 - Subagent `toolActivation`: `"eager"`
