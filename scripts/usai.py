@@ -34,6 +34,8 @@ DEFAULT_REVIEWER_MODEL = "gpt-6.1-sol-latest-guardrails-defaultv2"
 
 ARGON_MODEL = "gemini-4-argon"
 
+NEON_MODEL = "gemini-4-neon"
+
 # Coder the workflow gates assume when none is named (scripts/workflow-gates.py).
 GATE_CODER_MODEL = "claude-opus-5.5"
 
@@ -62,6 +64,10 @@ USAI_CHAT_MODELS = (
     "gemini-3.5-flash",
     "gemini-3.8-flash",
     "gemini-4-argon",
+    "gemini-4-carbon",
+    "gemini-4-hydrogen",
+    "gemini-4-neon",
+    "gemini-helium",
     "gpt-5.6-luna",
     "gpt-5.6-sol-latest-guardrails-defaultv2",
     "gpt-5.6-terra",
@@ -88,7 +94,9 @@ USAI_MODEL_LIMITS = {
     **{model: {"contextWindow": 400_000, "maxTokens": 32_000} for model in (
         "claude-haiku-5.5", "claude-opus-5", "claude-opus-5.5", "claude-sonnet-5.5",
     )},
-    ARGON_MODEL: {"contextWindow": 200_000, "maxTokens": 32_000},
+    **{model: {"contextWindow": 200_000, "maxTokens": 32_000} for model in (
+        ARGON_MODEL, NEON_MODEL,
+    )},
     **{model: {"contextWindow": 272_000, "maxTokens": 32_000} for model in (
         "gpt-5.6-sol-latest-guardrails-defaultv2", "gpt-6.1-sol-latest-guardrails-defaultv2",
     )},

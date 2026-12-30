@@ -216,6 +216,8 @@ class PiLauncherTests(test_support.LocalEnvironmentCase):
                 self.assertEqual(reviewer_cmd[5:], ["-p", "--no-session"])
                 argon_cmd, _ = local_env.pi_launch(["--model", "gemini-4-argon", "-p", "--no-session"])
                 self.assertEqual(argon_cmd[1:5], ["--provider", "usai", "--model", "gemini-4-argon"])
+                neon_cmd, _ = local_env.pi_launch(["--model", "gemini-4-neon", "-p", "--no-session"])
+                self.assertEqual(neon_cmd[1:5], ["--provider", "usai", "--model", "gemini-4-neon"])
                 routing = local_env.model_routing()
                 self.assertEqual(
                     routing,

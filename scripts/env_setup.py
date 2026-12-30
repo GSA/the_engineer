@@ -36,7 +36,7 @@ JIRA_INTAKE_TARGET = "pi-jira-intake"
 FORGE_PI_PROFILES = (
     {"key": "pi-sonnet", "label": "Pi (Sonnet)", "model": None},
     {"key": "pi-argon", "label": "Pi (Gemini 4 Argon)", "model": usai.ARGON_MODEL},
-    {"key": JIRA_INTAKE_TARGET, "label": "Pi (Jira intake)", "model": usai.ARGON_MODEL},
+    {"key": JIRA_INTAKE_TARGET, "label": "Pi (Jira intake)", "model": usai.NEON_MODEL},
 )
 
 FORGE_PI_PROFILE_KEYS = tuple(profile["key"] for profile in FORGE_PI_PROFILES)
@@ -403,6 +403,10 @@ def migrate_forge_agents(path, wrapper):
             agent = {"key": LEGACY_FORGE_PI_KEY, "enabled": False}
         if agent.get("key") in profile_keys:
             profile = profiles[agent["key"]]
+            command = agent.get("command")
+            if (profile["model"] and isinstance(command, list) and command
+                    and isinstance(command[0], str) and Path(command[0]).name == "pi-local.py"):
+                agent["command"] = [command[0], "--model", profile["model"]]
             env = agent.get("env") if isinstance(agent.get("env"), dict) else {}
             env = {key: value for key, value in env.items()
                    if key not in (FORGE_CONTEXT_ENV, FORGE_MAX_TOKENS_ENV)}
