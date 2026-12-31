@@ -28,7 +28,7 @@ PI_DISABLED_BUILTIN_SUBAGENTS = (
 # The one home of the USAi endpoint and the default models; other scripts import these.
 USAI_BASE_URL = "https://api.gsa.usai.gov/api/v1"
 
-DEFAULT_CODER_MODEL = "claude-sonnet-5.5"
+DEFAULT_CODER_MODEL = "claude-sonnet-5.6"
 
 DEFAULT_REVIEWER_MODEL = "gpt-6.1-sol-latest-guardrails-defaultv2"
 
@@ -55,6 +55,7 @@ USAI_CHAT_MODELS = (
     "claude-opus-5.5",
     "claude-sonnet-5",
     "claude-sonnet-5.5",
+    "claude-sonnet-5.6",
     "claude_4_5_haiku",
     "claude_4_5_sonnet",
     "claude_4_6_sonnet",
@@ -85,7 +86,7 @@ USAI_CHAT_MODELS = (
 # Deliberate caps: Pi compacts at contextWindow - compaction.reserveTokens, and a model
 # with no entry defaults to 128k. Evidence per model is on Kata the_engineer#8hxj.
 # - Claude 5.x: vendor window 1M; 400k stays well inside streams that completed
-#   (381k on claude-opus-5.5, 396k on claude-sonnet-5.6) and USAi returns cache reads.
+#   (381k on claude-opus-5.5; a 396k prompt on claude-sonnet-5.6) and USAi returns cache reads.
 # - Claude 4.5 haiku/sonnet: the vendor's real 200k window; USAi rejects larger prompts.
 # - Claude 4.6-4.8: vendor 1M, but no long stream is on record, so 200k until measured.
 # - GPT stays at 272k, below the long-context price tier (2x input above 272K); USAi
@@ -96,11 +97,10 @@ USAI_CHAT_MODELS = (
 # - llama_4_maverick: unresolved (USAi states a 1,048,576 window; no coder use), so unset.
 # Models without an entry use the limits their provider advertises (usai-models.json
 # `model_limits`), else Pi's 128k/16k defaults, and setup warns about them.
-# claude-sonnet-5.6 (400k/32k) is added by Kata s8fd.
 USAI_MODEL_LIMITS = {
     **{model: {"contextWindow": 400_000, "maxTokens": 32_000} for model in (
         "claude-haiku-5.5", "claude-opus-5", "claude-opus-5.5", "claude-opus-5.6",
-        "claude-sonnet-5", "claude-sonnet-5.5",
+        "claude-sonnet-5", "claude-sonnet-5.5", "claude-sonnet-5.6",
     )},
     **{model: {"contextWindow": 200_000, "maxTokens": 32_000} for model in (
         "claude_4_5_haiku", "claude_4_5_sonnet", "claude_4_6_sonnet", "claude_4_7_opus", "claude_4_8_opus",

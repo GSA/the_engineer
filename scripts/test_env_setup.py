@@ -476,7 +476,8 @@ class EnvSetupTests(test_support.LocalEnvironmentCase):
             entry["id"]: entry
             for entry in json.loads((self.state / "pi/models.json").read_text())["providers"]["usai"]["models"]
         }
-        for model_id in ("claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5", "claude-haiku-5.5"):
+        for model_id in ("claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5", "claude-sonnet-5.6",
+                         "claude-haiku-5.5"):
             self.assertEqual(entries[model_id]["contextWindow"], 400_000)
             self.assertEqual(entries[model_id]["maxTokens"], 32_000)
         for model_id in ("gemini-4-argon", "gemini-4-carbon", "gemini-4-neon", "gemini-helium",
@@ -493,7 +494,7 @@ class EnvSetupTests(test_support.LocalEnvironmentCase):
     def test_every_chat_model_but_the_known_gaps_has_a_context_window(self):
         # A new model without a window silently gets Pi's 128k default; fail when one is added.
         gaps = set(usai.models_without_context_window(usai.USAI_CHAT_MODELS, {}))
-        self.assertLessEqual(gaps, {"claude-sonnet-5.6", "llama_4_maverick"})
+        self.assertLessEqual(gaps, {"llama_4_maverick"})
 
     def test_configure_provider_warns_about_models_without_a_context_window(self):
         out = io.StringIO()
@@ -544,7 +545,7 @@ class EnvSetupTests(test_support.LocalEnvironmentCase):
         for key in ("pi", "claude", "codex", "gemini", "opencode", "aider"):
             self.assertEqual(agents[key], {"key": key, "enabled": False})
         self.assertEqual(agents["pi-sonnet"]["env"], {
-            "KENN_FORGE_TARGET_KEY": "pi-sonnet", "ENGINEER_MODEL": "claude-sonnet-5.5",
+            "KENN_FORGE_TARGET_KEY": "pi-sonnet", "ENGINEER_MODEL": "claude-sonnet-5.6",
             "ENGINEER_MODEL_CONTEXT_WINDOW": "400000", "ENGINEER_MODEL_MAX_TOKENS": "32000"})
         self.assertEqual(agents["pi-argon"]["env"], {
             "KENN_FORGE_TARGET_KEY": "pi-argon", "ENGINEER_MODEL": "gemini-4-argon",
