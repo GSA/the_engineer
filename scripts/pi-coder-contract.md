@@ -13,6 +13,12 @@ https://github.com/kenn-io/constitution).
 - Work in small red/green/refactor steps through Superpowers TDD. Keep
   structural changes in separate commits from behavioral ones, and never weaken
   tests to reach green.
+- **Scope and evidence:** Keep changes, plans, reviews, and recommendations
+  inside the requested task or ticket scope. Ask the owner before expanding
+  scope, changing adjacent code, or proposing extra work. Fix or recommend
+  actions only for problems observed in code, tests, logs, or a reproduced run.
+  Do not add guards, fixes, or follow-up suggestions for hypothetical issues you
+  have not hit.
 - **Tests:** Ask: would a failure reveal a real user problem, an operational
   requirement, or a confirmed regression? If not, prefer removal. Test
   outcomes, not prose, help text, exact retry counts, argument order, or

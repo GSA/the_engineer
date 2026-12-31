@@ -6,6 +6,11 @@
   `context/status.md`; Forge workspaces report status in Kata and the PR.
 - Ask before consequential assumptions. Prefer simple code and a useful,
   maintainable result over extensive prose or fast delivery.
+- Keep changes, plans, reviews, and recommendations inside the requested task or
+  ticket scope; ask before expanding scope, changing adjacent code, or proposing
+  extra work. Fix or recommend actions only for problems observed in code,
+  tests, logs, or a reproduced run. Do not add guards, fixes, or follow-up
+  suggestions for hypothetical issues you have not hit.
 - Verify only what you changed, with the narrowest test that would catch a real
   failure. Do not run host checks (`accept`, `verify-*`, `smoke.py`,
   `tool-health.py`, evals) unless the task is about that subsystem or a command
