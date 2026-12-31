@@ -28,7 +28,7 @@ PI_DISABLED_BUILTIN_SUBAGENTS = (
 # The one home of the USAi endpoint and the default models; other scripts import these.
 USAI_BASE_URL = "https://api.gsa.usai.gov/api/v1"
 
-DEFAULT_CODER_MODEL = "claude-sonnet-5.5"
+DEFAULT_CODER_MODEL = "claude-sonnet-5.6"
 
 DEFAULT_REVIEWER_MODEL = "gpt-6.1-sol-latest-guardrails-defaultv2"
 
@@ -55,6 +55,7 @@ USAI_CHAT_MODELS = (
     "claude-opus-5.5",
     "claude-sonnet-5",
     "claude-sonnet-5.5",
+    "claude-sonnet-5.6",
     "claude_4_5_haiku",
     "claude_4_5_sonnet",
     "claude_4_6_sonnet",
@@ -95,6 +96,7 @@ USAI_CHAT_MODELS = (
 USAI_MODEL_LIMITS = {
     **{model: {"contextWindow": 400_000, "maxTokens": 32_000} for model in (
         "claude-haiku-5.5", "claude-opus-5", "claude-opus-5.5", "claude-sonnet-5.5",
+        "claude-sonnet-5.6",
     )},
     **{model: {"contextWindow": 200_000, "maxTokens": 32_000} for model in (
         ARGON_MODEL, CARBON_MODEL, "gemini-4-neon",

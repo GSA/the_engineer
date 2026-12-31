@@ -37,7 +37,7 @@ bundle.
 ```sh
 bash dist/install.sh --check                      # prerequisites only; changes nothing
 bash dist/install.sh --services user \
-  --usai-base-url https://api.gsa.usai.gov/api/v1 --usai-model claude-sonnet-5.5 \
+  --usai-base-url https://api.gsa.usai.gov/api/v1 --usai-model claude-sonnet-5.6 \
   --usai-review-model gpt-6.1-sol-latest-guardrails-defaultv2 \
   --register-repo ~/some-repo
 ```

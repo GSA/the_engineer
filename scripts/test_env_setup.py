@@ -475,7 +475,8 @@ class EnvSetupTests(test_support.LocalEnvironmentCase):
             entry["id"]: entry
             for entry in json.loads((self.state / "pi/models.json").read_text())["providers"]["usai"]["models"]
         }
-        for model_id in ("claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5", "claude-haiku-5.5"):
+        for model_id in ("claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5", "claude-sonnet-5.6",
+                         "claude-haiku-5.5"):
             self.assertEqual(entries[model_id]["contextWindow"], 400_000)
             self.assertEqual(entries[model_id]["maxTokens"], 32_000)
         for model_id in ("gemini-4-argon", "gemini-4-carbon", "gemini-4-neon"):
@@ -530,7 +531,7 @@ class EnvSetupTests(test_support.LocalEnvironmentCase):
         for key in ("pi", "claude", "codex", "gemini", "opencode", "aider"):
             self.assertEqual(agents[key], {"key": key, "enabled": False})
         self.assertEqual(agents["pi-sonnet"]["env"], {
-            "KENN_FORGE_TARGET_KEY": "pi-sonnet", "ENGINEER_MODEL": "claude-sonnet-5.5",
+            "KENN_FORGE_TARGET_KEY": "pi-sonnet", "ENGINEER_MODEL": "claude-sonnet-5.6",
             "ENGINEER_MODEL_CONTEXT_WINDOW": "400000", "ENGINEER_MODEL_MAX_TOKENS": "32000"})
         self.assertEqual(agents["pi-argon"]["env"], {
             "KENN_FORGE_TARGET_KEY": "pi-argon", "ENGINEER_MODEL": "gemini-4-argon",
