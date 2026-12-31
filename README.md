@@ -147,7 +147,7 @@ approval step. Audit them at the Ready for Test debrief. See the
 - **Key rotation:** Paste the new key at the hidden prompt. Engineer tests it
   with USAi before overwriting `.local/environment/secrets/usai-api-key`.
   Reopen any running Pi or Copilot terminals so they use the new key.
-- **Cross-family review:** Default models are `claude-sonnet-5.5` for coding
+- **Cross-family review:** Default models are `claude-sonnet-5.6` for coding
   and `gpt-6.1-sol-latest-guardrails-defaultv2` for review. Coding and review
   deliberately use different model families so one model checks another's blind
   spots.
