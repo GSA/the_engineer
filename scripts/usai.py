@@ -34,7 +34,7 @@ DEFAULT_REVIEWER_MODEL = "gpt-6.1-sol-latest-guardrails-defaultv2"
 
 ARGON_MODEL = "gemini-4-argon"
 
-NEON_MODEL = "gemini-4-neon"
+CARBON_MODEL = "gemini-4-carbon"
 
 # Coder the workflow gates assume when none is named (scripts/workflow-gates.py).
 GATE_CODER_MODEL = "claude-opus-5.5"
@@ -88,14 +88,16 @@ USAI_CHAT_MODELS = (
 # gemini-4-argon is capped at 200k: it gets no prompt-cache reads on USAi's
 # openai-completions route, and USAi drops the SSE stream (`Stream ended without
 # finish_reason`) at roughly 275k-340k uncached input tokens, so Pi must compact
-# well before that. Models without an entry use the limits their provider
-# advertises (usai-models.json `model_limits`), else Pi's 128k/16k defaults.
+# well before that. gemini-4-carbon gets no cache reads either; left unset, Pi's
+# 128k default made it compact every few turns. Models without an entry use the
+# limits their provider advertises (usai-models.json `model_limits`), else Pi's
+# 128k/16k defaults.
 USAI_MODEL_LIMITS = {
     **{model: {"contextWindow": 400_000, "maxTokens": 32_000} for model in (
         "claude-haiku-5.5", "claude-opus-5", "claude-opus-5.5", "claude-sonnet-5.5",
     )},
     **{model: {"contextWindow": 200_000, "maxTokens": 32_000} for model in (
-        ARGON_MODEL, NEON_MODEL,
+        ARGON_MODEL, CARBON_MODEL, "gemini-4-neon",
     )},
     **{model: {"contextWindow": 272_000, "maxTokens": 32_000} for model in (
         "gpt-5.6-sol-latest-guardrails-defaultv2", "gpt-6.1-sol-latest-guardrails-defaultv2",

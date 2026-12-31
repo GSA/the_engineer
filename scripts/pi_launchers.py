@@ -187,8 +187,8 @@ def pi_launch(args):
         return [executable, *args], env
     requested_model, cleaned_args = _parse_pi_launch_args(args)
     model = _resolve_and_sync_pi_model(requested_model)
-    if env.get(env_setup.FORGE_TARGET_KEY_ENV) == env_setup.JIRA_INTAKE_TARGET:
-        env["KATA_AUTHOR"] = env_setup.JIRA_INTAKE_TARGET
+    if env.get(env_setup.FORGE_TARGET_KEY_ENV) == env_setup.JIRA_REFINEMENT_TARGET:
+        env["KATA_AUTHOR"] = env_setup.JIRA_REFINEMENT_TARGET
         env["JIRA_COLLECTOR_BUCKET"] = str((env_core.STATE / "forge/jira-collector-bucket").resolve())
         cleaned_args = [*REVIEW_ISOLATION_FLAGS, "--append-system-prompt",
                         str(env_core.RUNTIME_ROOT / "context/jira-intake.md"), *cleaned_args]

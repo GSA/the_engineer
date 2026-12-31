@@ -239,7 +239,7 @@ class SingleHomeTests(unittest.TestCase):
                 local_env.json_write(state / "usai.json", {"model": "saved-model"})
                 self.assertEqual(local_env.forge_profile_model({"model": None}), "saved-model")
         self.assertEqual({profile["model"] for profile in local_env.FORGE_PI_PROFILES} - {None},
-                         {local_env.ARGON_MODEL, local_env.NEON_MODEL})
+                         {local_env.ARGON_MODEL, local_env.CARBON_MODEL})
 
 
 class IdentityTests(unittest.TestCase):

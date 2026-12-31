@@ -10,7 +10,7 @@ For example:
 ```sh
 cases=scripts/fixtures/intake-evals
 cat "$cases/prompt.txt" "$cases/library.md" |
-  KENN_FORGE_TARGET_KEY=pi-jira-intake scripts/pi-local.py \
+  KENN_FORGE_TARGET_KEY=pi-jira-refinement scripts/pi-local.py \
     --model gemini-4-argon --no-tools --no-session -p
 ```
 

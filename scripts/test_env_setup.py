@@ -358,17 +358,17 @@ class EnvSetupTests(test_support.LocalEnvironmentCase):
                          sorted(path.name for path in source.glob("*.ts")))
         self.assertNotIn("forge-workspace.test.mjs", [path.name for path in (extensions / "forge-workspace").iterdir()])
 
-    def test_intake_profile_loads_intake_contract_not_coder_context(self):
+    def test_refinement_profile_loads_intake_contract_not_coder_context(self):
         self.provider()
         self.key()
         _, agents = self.forge_agents()
-        profile = agents[local_env.JIRA_INTAKE_TARGET]
+        profile = agents[local_env.JIRA_REFINEMENT_TARGET]
         bucket = self.state / "private-bucket"
         bucket.mkdir()
         (self.state / "forge/jira-collector-bucket").symlink_to(bucket, target_is_directory=True)
         with patch.dict(os.environ, profile["env"]):
             cmd, env = local_env.pi_launch(profile["command"][1:])
-        self.assertEqual(cmd[1:5], ["--provider", "usai", "--model", "gemini-4-neon"])
+        self.assertEqual(cmd[1:5], ["--provider", "usai", "--model", "gemini-4-carbon"])
         self.assertIn("--no-context-files", cmd)
         self.assertIn("--no-extensions", cmd)
         self.assertEqual(Path(cmd[cmd.index("--append-system-prompt") + 1]).name, "jira-intake.md")
@@ -478,7 +478,7 @@ class EnvSetupTests(test_support.LocalEnvironmentCase):
         for model_id in ("claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5", "claude-haiku-5.5"):
             self.assertEqual(entries[model_id]["contextWindow"], 400_000)
             self.assertEqual(entries[model_id]["maxTokens"], 32_000)
-        for model_id in ("gemini-4-argon", "gemini-4-neon"):
+        for model_id in ("gemini-4-argon", "gemini-4-carbon", "gemini-4-neon"):
             self.assertEqual(entries[model_id]["contextWindow"], 200_000)
             self.assertEqual(entries[model_id]["maxTokens"], 32_000)
         for model_id in ("gpt-6.1-sol-latest-guardrails-defaultv2",
@@ -598,23 +598,39 @@ class EnvSetupTests(test_support.LocalEnvironmentCase):
         self.assertEqual(agents["pi"], {"key": "pi", "enabled": False})
         self.assertEqual(agents["pi-sonnet"]["label"], "Mine")
 
-    def test_migration_updates_managed_profile_model_command_and_env(self):
+    def test_migration_renames_the_jira_profile_and_updates_its_model(self):
         wrapper = str(local_env.RUNTIME_ROOT / "scripts/pi-local.py")
         forge = self.state / "forge/config.toml"
         local_env.private_write(forge, (
             '[[agents]]\nkey = "pi-jira-intake"\nlabel = "Pi (Jira intake)"\nenabled = true\n'
-            f'command = ["{wrapper}", "--model", "gemini-4-argon"]\n'
-            '[agents.env]\nENGINEER_MODEL = "gemini-4-argon"\nKENN_FORGE_TARGET_KEY = "pi-jira-intake"\n'
+            f'command = ["{wrapper}", "--model", "gemini-4-neon"]\n'
+            '[agents.env]\nENGINEER_MODEL = "gemini-4-neon"\nKENN_FORGE_TARGET_KEY = "pi-jira-intake"\n'
         ), replace=True)
         local_env.migrate_forge_agents(forge, Path(wrapper))
         _, agents = self.forge_agents()
-        self.assertEqual(agents["pi-jira-intake"]["command"], [wrapper, "--model", "gemini-4-neon"])
-        self.assertEqual(agents["pi-jira-intake"]["env"], {
-            "KENN_FORGE_TARGET_KEY": "pi-jira-intake",
-            "ENGINEER_MODEL": "gemini-4-neon",
-            "ENGINEER_MODEL_CONTEXT_WINDOW": "200000",
-            "ENGINEER_MODEL_MAX_TOKENS": "32000",
+        self.assertNotIn("pi-jira-intake", agents)
+        self.assertEqual(agents["pi-jira-refinement"], {
+            "key": "pi-jira-refinement", "label": "Pi (Jira refinement)", "enabled": True,
+            "command": [wrapper, "--model", "gemini-4-carbon"],
+            "env": {
+                "KENN_FORGE_TARGET_KEY": "pi-jira-refinement",
+                "ENGINEER_MODEL": "gemini-4-carbon",
+                "ENGINEER_MODEL_CONTEXT_WINDOW": "200000",
+                "ENGINEER_MODEL_MAX_TOKENS": "32000",
+            },
         })
+
+    def test_migration_keeps_a_disabled_jira_profile_disabled(self):
+        wrapper = str(local_env.RUNTIME_ROOT / "scripts/pi-local.py")
+        forge = self.state / "forge/config.toml"
+        local_env.private_write(forge, (
+            '[[agents]]\nkey = "pi-jira-intake"\nlabel = "Mine"\nenabled = false\n'
+            f'command = ["{wrapper}"]\n'), replace=True)
+        local_env.migrate_forge_agents(forge, Path(wrapper))
+        _, agents = self.forge_agents()
+        self.assertNotIn("pi-jira-intake", agents)
+        self.assertEqual(agents["pi-jira-refinement"]["label"], "Mine")
+        self.assertIs(agents["pi-jira-refinement"]["enabled"], False)
 
     def test_migration_leaves_a_user_owned_pi_agent_alone(self):
         forge = self.state / "forge/config.toml"

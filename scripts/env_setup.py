@@ -29,19 +29,24 @@ LEGACY_FORGE_PI_KEY = "pi"
 
 LEGACY_FORGE_PI_LABEL = "Pi (USAi)"
 
-JIRA_INTAKE_TARGET = "pi-jira-intake"
+JIRA_REFINEMENT_TARGET = "pi-jira-refinement"
+
+# LEGACY (migration only): the refinement profile's key and label before its rename.
+LEGACY_JIRA_TARGET = "pi-jira-intake"
+
+LEGACY_JIRA_LABEL = "Pi (Jira intake)"
 
 # Managed Forge Pi launchers. `model` None launches the saved coder model
 # (usai.json) with no --model argument; otherwise the profile pins that model.
 FORGE_PI_PROFILES = (
     {"key": "pi-sonnet", "label": "Pi (Sonnet)", "model": None},
     {"key": "pi-argon", "label": "Pi (Gemini 4 Argon)", "model": usai.ARGON_MODEL},
-    {"key": JIRA_INTAKE_TARGET, "label": "Pi (Jira intake)", "model": usai.NEON_MODEL},
+    {"key": JIRA_REFINEMENT_TARGET, "label": "Pi (Jira refinement)", "model": usai.CARBON_MODEL},
 )
 
 FORGE_PI_PROFILE_KEYS = tuple(profile["key"] for profile in FORGE_PI_PROFILES)
 
-MANAGED_LAUNCHER_KEYS = (LEGACY_FORGE_PI_KEY, *FORGE_PI_PROFILE_KEYS)
+MANAGED_LAUNCHER_KEYS = (LEGACY_FORGE_PI_KEY, LEGACY_JIRA_TARGET, *FORGE_PI_PROFILE_KEYS)
 
 FORGE_DISABLED_BUILTINS = ("claude", "codex", "gemini", "opencode", "aider", LEGACY_FORGE_PI_KEY)
 
@@ -367,8 +372,9 @@ def migrate_forge_agents(path, wrapper):
     """Bring an existing ``forge/config.toml`` to the managed Pi launcher layout in place.
 
     The legacy ``key = "pi"`` launcher (``LEGACY_FORGE_PI_KEY``, a ``pi-local.py`` command)
-    becomes the ``pi-sonnet`` profile, builtin ``pi`` and the other Forge builtins are
-    disabled when no agent defines them, missing managed profiles are added, and each
+    becomes the ``pi-sonnet`` profile, ``pi-jira-intake`` becomes ``pi-jira-refinement``
+    (either is disabled instead when its new profile already exists), builtin ``pi`` and
+    the other Forge builtins are disabled when no agent defines them, missing managed profiles are added, and each
     managed profile's ``env`` records its target key, model and resolved context limits
     (other ``env`` entries and agent fields are kept). Only the affected ``[[agents]]``
     tables are rewritten; every other table, ``[[repos]]`` and ``[[kata_projects]]``
@@ -385,22 +391,31 @@ def migrate_forge_agents(path, wrapper):
     profiles = {profile["key"]: profile for profile in FORGE_PI_PROFILES}
     profile_keys = {profile["key"] for profile in FORGE_PI_PROFILES}
 
+    renames = {
+        LEGACY_FORGE_PI_KEY: ("pi-sonnet", (None, LEGACY_FORGE_PI_LABEL, "Pi")),
+        LEGACY_JIRA_TARGET: (JIRA_REFINEMENT_TARGET, (None, LEGACY_JIRA_LABEL)),
+    }
+
     def legacy_launcher(agent):
         command = agent.get("command")
-        return (agent.get("key") == LEGACY_FORGE_PI_KEY and agent.get("enabled") is not False
+        # A disabled `pi` is the builtin switched off; a disabled Jira profile is the owner's choice to keep.
+        return (agent.get("key") in renames
+                and (agent["key"] != LEGACY_FORGE_PI_KEY or agent.get("enabled") is not False)
                 and isinstance(command, list) and command and isinstance(command[0], str)
                 and Path(command[0]).name == "pi-local.py")
 
-    sonnet_exists = "pi-sonnet" in {agent.get("key") for agent in agents}
+    existing = {agent.get("key") for agent in agents}
     desired = []
     for agent in agents:
         agent = dict(agent)
-        if legacy_launcher(agent) and not sonnet_exists:
-            agent["key"] = "pi-sonnet"
-            if agent.get("label") in (None, LEGACY_FORGE_PI_LABEL, "Pi"):
-                agent["label"] = profiles["pi-sonnet"]["label"]
-        elif legacy_launcher(agent):
-            agent = {"key": LEGACY_FORGE_PI_KEY, "enabled": False}
+        if legacy_launcher(agent):
+            new_key, default_labels = renames[agent["key"]]
+            if new_key in existing:
+                agent = {"key": agent["key"], "enabled": False}
+            else:
+                agent["key"] = new_key
+                if agent.get("label") in default_labels:
+                    agent["label"] = profiles[new_key]["label"]
         if agent.get("key") in profile_keys:
             profile = profiles[agent["key"]]
             command = agent.get("command")
