@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import env_core
 import local_env
+import usai
 import test_support
 
 
@@ -479,7 +480,8 @@ class EnvSetupTests(test_support.LocalEnvironmentCase):
                          "claude-haiku-5.5"):
             self.assertEqual(entries[model_id]["contextWindow"], 400_000)
             self.assertEqual(entries[model_id]["maxTokens"], 32_000)
-        for model_id in ("gemini-4-argon", "gemini-4-carbon", "gemini-4-neon"):
+        for model_id in ("gemini-4-argon", "gemini-4-carbon", "gemini-4-neon", "gemini-helium",
+                         "claude_4_5_sonnet"):
             self.assertEqual(entries[model_id]["contextWindow"], 200_000)
             self.assertEqual(entries[model_id]["maxTokens"], 32_000)
         for model_id in ("gpt-6.1-sol-latest-guardrails-defaultv2",
@@ -488,6 +490,18 @@ class EnvSetupTests(test_support.LocalEnvironmentCase):
             self.assertEqual(entries[model_id]["maxTokens"], 32_000)
         self.assertNotIn("contextWindow", entries["llama_4_maverick"])
         self.assertNotIn("maxTokens", entries["llama_4_maverick"])
+
+    def test_every_chat_model_but_the_known_gaps_has_a_context_window(self):
+        # A new model without a window silently gets Pi's 128k default; fail when one is added.
+        gaps = set(usai.models_without_context_window(usai.USAI_CHAT_MODELS, {}))
+        self.assertLessEqual(gaps, {"llama_4_maverick"})
+
+    def test_configure_provider_warns_about_models_without_a_context_window(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            local_env.configure_provider("https://usai.example.test/v1", "claude-opus-5.5", "openai-completions")
+        self.assertRegex(out.getvalue(), r"WARN no context window .*llama_4_maverick")
+        self.assertNotIn("gemini-4-carbon", out.getvalue().split("WARN no context window")[1])
 
     def test_output_only_advertised_limit_reaches_pi_models_forge_env_and_copilot(self):
         self.save_catalog({"llama_4_maverick": {"maxTokens": 4_000}})

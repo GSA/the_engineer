@@ -523,6 +523,7 @@ def configure_provider(base_url, model, api, *, review_model=None):
             entry["compat"] = {**(compat if isinstance(compat, dict) else {}), "supportsDeveloperRole": False}
             entry.update(usai.resolve_model_limits(entry["id"], catalog_limits))
     env_core.json_write(path, models, replace=True)
+    usai.warn_models_without_context_window([entry["id"] for entry in entries if entry.get("id")], catalog_limits)
     settings_path = env_core.STATE / "pi/settings.json"
     pi_settings = json.loads(env_core.private_read(settings_path)) if settings_path.exists() else {}
     pi_settings.update({"defaultProvider": "usai", "defaultModel": model})
