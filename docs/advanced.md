@@ -134,10 +134,12 @@ Model rules enforced by `configure-provider`:
   pass `--review-model` when changing `--model` if you want to preserve
   cross-family review; omitting `--review-model` clears any saved reviewer
   pairing from `usai.json` and `roborev/config.toml`.
-- **Context caps (`resolve_model_limits`):** Main Claude models cap at
-  400k context, GPT Sol at 272k, and `gemini-4-argon`, `gemini-4-carbon` and
-  `gemini-4-neon` at 200k (each with 32k max output), combined with the smaller
-  of any provider-advertised limits in `usai-models.json` so Pi compacts before hitting stream cutoffs.
+- **Context caps (`resolve_model_limits`):** Every chat model has an explicit cap in
+  `USAI_MODEL_LIMITS` (`scripts/usai.py`, with the evidence in its comment): Claude 5.x at
+  400k, older Claude and all Gemini at 200k, GPT at 272k (each with 32k max output),
+  combined with the smaller of any provider-advertised limits in `usai-models.json` so Pi
+  compacts before hitting stream cutoffs. `configure-provider` and `list-models` print a
+  `WARN no context window` line for any model without one, since Pi would use 128k.
 - **Allowed direct launches:** `scripts/pi-local.py --model` accepts the
   configured coder model, reviewer model, `gemini-4-argon`, or `gemini-4-carbon`.
 

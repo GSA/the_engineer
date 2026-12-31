@@ -82,25 +82,36 @@ USAI_CHAT_MODELS = (
     "llama_4_maverick",
 )
 
-# Deliberate caps below the providers' ~1M windows: Pi compacts at
-# contextWindow - compaction.reserveTokens, and unset models default to 128k.
-# GPT stays at 272k, below the providers' higher-priced long-context tier.
-# gemini-4-argon is capped at 200k: it gets no prompt-cache reads on USAi's
-# openai-completions route, and USAi drops the SSE stream (`Stream ended without
-# finish_reason`) at roughly 275k-340k uncached input tokens, so Pi must compact
-# well before that. gemini-4-carbon gets no cache reads either; left unset, Pi's
-# 128k default made it compact every few turns. Models without an entry use the
-# limits their provider advertises (usai-models.json `model_limits`), else Pi's
-# 128k/16k defaults.
+# Deliberate caps: Pi compacts at contextWindow - compaction.reserveTokens, and a model
+# with no entry defaults to 128k. Evidence per model is on Kata the_engineer#8hxj.
+# - Claude 5.x: vendor window 1M; 400k stays well inside streams that completed
+#   (381k on claude-opus-5.5, 396k on claude-sonnet-5.6) and USAi returns cache reads.
+# - Claude 4.5 haiku/sonnet: the vendor's real 200k window; USAi rejects larger prompts.
+# - Claude 4.6-4.8: vendor 1M, but no long stream is on record, so 200k until measured.
+# - GPT stays at 272k, below the long-context price tier (2x input above 272K); USAi
+#   states 922k input for most GPT models and 272k for gpt_5_2_default_v2.
+# - Gemini: vendor 1M, no prompt-cache reads on USAi's openai-completions route, and
+#   USAi dropped gemini-4-argon streams (`Stream ended without finish_reason`) at roughly
+#   275k-340k uncached input tokens, so every Gemini stays at 200k.
+# - llama_4_maverick: unresolved (USAi states a 1,048,576 window; no coder use), so unset.
+# Models without an entry use the limits their provider advertises (usai-models.json
+# `model_limits`), else Pi's 128k/16k defaults, and setup warns about them.
+# claude-sonnet-5.6 (400k/32k) is added by Kata s8fd.
 USAI_MODEL_LIMITS = {
     **{model: {"contextWindow": 400_000, "maxTokens": 32_000} for model in (
-        "claude-haiku-5.5", "claude-opus-5", "claude-opus-5.5", "claude-sonnet-5.5",
+        "claude-haiku-5.5", "claude-opus-5", "claude-opus-5.5", "claude-opus-5.6",
+        "claude-sonnet-5", "claude-sonnet-5.5",
     )},
     **{model: {"contextWindow": 200_000, "maxTokens": 32_000} for model in (
-        ARGON_MODEL, CARBON_MODEL, "gemini-4-neon",
+        "claude_4_5_haiku", "claude_4_5_sonnet", "claude_4_6_sonnet", "claude_4_7_opus", "claude_4_8_opus",
+        "gemini-3-7-flash", "gemini-3.5-flash", "gemini-3.8-flash",
+        ARGON_MODEL, CARBON_MODEL, "gemini-4-hydrogen", "gemini-4-neon", "gemini-helium",
     )},
     **{model: {"contextWindow": 272_000, "maxTokens": 32_000} for model in (
-        "gpt-5.6-sol-latest-guardrails-defaultv2", "gpt-6.1-sol-latest-guardrails-defaultv2",
+        "gpt-5.6-luna", "gpt-5.6-sol-latest-guardrails-defaultv2", "gpt-5.6-terra",
+        "gpt-6-astra", "gpt-6-luna", "gpt-6-luna-guardrails-high", "gpt-6-sol-latest-guardrails-defaultv2",
+        "gpt-6.1-sol-latest-guardrails-defaultv2",
+        "gpt_5_2_default_v2", "gpt_5_4_default_v2", "gpt_5_5_default_v2",
     )},
 }
 
@@ -403,6 +414,23 @@ def resolve_model_limits(model, catalog=None):
     return {"contextWindow": context_window, "maxTokens": min(max_tokens, context_window // 2)}
 
 
+def models_without_context_window(models, catalog=None):
+    """Return the chat models in ``models`` for which Engineer sets no ``contextWindow``.
+
+    Pi gives such a model its 128k default and compacts at about 112k tokens.
+    """
+    return [model for model in models if model not in USAI_EMBEDDING_MODELS
+            and "contextWindow" not in resolve_model_limits(model, catalog)]
+
+
+def warn_models_without_context_window(models, catalog=None):
+    missing = models_without_context_window(models, catalog)
+    if missing:
+        print("WARN no context window (Pi falls back to 128k and compacts near 112k; "
+              "add them to USAI_MODEL_LIMITS in scripts/usai.py): " + ", ".join(missing))
+    return missing
+
+
 def list_models(base_url):
     env_core.settings()
     catalog = fetch_usai_catalog(base_url, load_usai_key())
@@ -415,6 +443,7 @@ def list_models(base_url):
     if unknown:
         print("WARN unclassified models (add a family in usai_model_family or exclude them): "
               + ", ".join(unknown))
+    warn_models_without_context_window(ids, catalog["model_limits"])
     print("Discovery only: this does not verify a model's chat, streaming or tool-call protocol.")
     return ids
 
