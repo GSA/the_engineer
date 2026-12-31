@@ -549,7 +549,7 @@ source_sha256 = {_toml_str(digest)}
 # grounding = []         # Librarian qualified references, e.g. "D123#section"
 # adopt = "project#abcd" # attach to an existing Kata task instead of creating one
 # pull_request = "..."   # existing PR implementing this task
-# generated_by = "pi-jira-intake"
+# generated_by = "pi-jira-refinement"
 # OR, for manual intake:
 # approved_by = "owner"
 # approved_at = "YYYY-MM-DD"

@@ -8,7 +8,7 @@ Librarian is owner-only and optional (`context/project.md`).
 
 ## Current priorities (`the_engineer`)
 
-Forge's `pi-jira-intake` profile records agent-attributed Katas. Audit them
+Forge's `pi-jira-refinement` profile records agent-attributed Katas. Audit them
 by Jira key at Ready for Test; see `context/jira-intake.md`.
 
 List live work with `kata list --agent` or
